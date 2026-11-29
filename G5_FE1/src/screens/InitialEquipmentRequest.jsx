@@ -10,13 +10,13 @@ import './initial-equipment-request.css';
 const endpoint = '/api/workspace/equipment-initial-requests';
 const maxStudents = 50;
 const fields = forms.AddEquipmentRequest
-  .filter(field => ['title', 'neededOn', 'description'].includes(field.key))
+  .filter(field => ['title', 'equipmentGroupId', 'neededOn', 'description'].includes(field.key))
   .map(field => {
     if (field.key === 'title') return {...field, wide: true, maxLength: 160};
     if (field.key === 'description') return {...field, maxLength: 2000};
     return field;
   });
-const defaultValues = {title: 'Cấp thiết bị ban đầu', neededOn: '', description: ''};
+const defaultValues = {title: 'Cấp thiết bị ban đầu', equipmentGroupId: '', neededOn: '', description: ''};
 const classLabel = selected => [selected?.code, selected?.name].filter(Boolean).join(' · ');
 const enrollmentDate = new Intl.DateTimeFormat('vi-VN', {dateStyle: 'short', timeZone: 'Asia/Ho_Chi_Minh'});
 
@@ -78,6 +78,7 @@ export default function InitialEquipmentRequest({onLogout, onCreated}) {
   }, [classId, filter, revision, onLogout]);
 
   const rows = data?.items || [];
+  const equipmentTypes = data?.equipmentTypes || [];
   const checkedOnPage = rows.filter(row => selection.has(row.id)).length;
   const allChecked = rows.length > 0 && checkedOnPage === rows.length;
   const selectedClass = classes.find(option => option.id === classId);
@@ -193,10 +194,11 @@ export default function InitialEquipmentRequest({onLogout, onCreated}) {
       <form className="admin-dialog-body initial-equipment-confirm" aria-busy={submitting} onSubmit={submit}>
         <AdminMessage error={submitError}/>
         <p><strong>{classLabel(selectedClass)}</strong> · {selection.size} học viên</p>
-        <p>Mỗi học viên được cấp <strong>1 thiết bị</strong>. Chọn ngày cần thiết bị từ ngày mai.</p>
+        <p>Mỗi học viên được cấp <strong>1 thiết bị</strong> cùng loại. Chọn ngày cần thiết bị từ ngày mai.</p>
         <details><summary>Xem học viên đã chọn</summary><ul>{[...selection.values()].map(row => <li key={row.id}>{row.name} · {row.studentCode}</li>)}</ul></details>
         <fieldset disabled={submitting || conflict}>
           <Fields fields={fields.map(field => field.key === 'neededOn' ? {...field, min: nextVietnamDay()} : field)} values={values} errors={fieldErrors}
+            options={{equipmentTypes}}
             setValue={(key, value) => setValues(current => ({...current, [key]: value}))}/>
         </fieldset>
         <div className="admin-dialog-actions">

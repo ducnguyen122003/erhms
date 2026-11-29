@@ -24,7 +24,7 @@ import static org.junit.jupiter.api.Assertions.*;
 
 class FreshDatabaseMigrationTest {
     private static final String PASSWORD = "Demo@123456";
-    private static final int LATEST_MIGRATION = 36;
+    private static final int LATEST_MIGRATION = 38;
 
     @Test
     void confirmsExistingPaidClassReservationsWithoutChangingPaymentsOrReassigningStudents() throws Exception {
@@ -166,6 +166,30 @@ class FreshDatabaseMigrationTest {
                 VALUES (?,?,?,?,?,?)
                 """, UUID.randomUUID(), contract, kind, amount, status,
                 status.equals("CONFIRMED") ? OffsetDateTime.parse("2029-12-10T10:00:00+07:00") : null);
+    }
+
+    @Test
+    void equipmentTypesBackfillInventoryFromNamesWhilePreservingExistingLinks() throws Exception {
+        String url=databaseUrl();
+        Flyway.configure().dataSource(url,"sa","").locations("classpath:db/migration").target("37").load().migrate();
+        UUID knownType=UUID.randomUUID(), legacyRequest=UUID.randomUUID();
+        try(Connection c=connection(url)){
+            execute(c,"INSERT INTO m_equipment_group(id,code,name,name_key) VALUES (?,'T-KNOWN','Loại cũ','loại cũ')",knownType);
+            execute(c,"INSERT INTO equipment_assets(id,code,name,status,equipment_group_id) VALUES (?,'T-LINKED','Tên khác','AVAILABLE',?)",UUID.randomUUID(),knownType);
+            execute(c,"INSERT INTO equipment_assets(id,code,name,status) VALUES (?,'T-FIRST','Bộ Kít','AVAILABLE'),(?,'T-SECOND',' bộ kít ','ASSIGNED')",
+                    UUID.randomUUID(),UUID.randomUUID());
+            execute(c,"INSERT INTO equipment_assets(id,code,name,status) VALUES (?,'T-LONG',?,'AVAILABLE')",UUID.randomUUID(),"A".repeat(160));
+            long actor=scalarLong(c,"SELECT MIN(user_id) FROM m_user");
+            execute(c,"INSERT INTO equipment_requests(id,requested_by,title,quantity,status) VALUES (?,?,'Yêu cầu cũ',1,'NEW')",legacyRequest,actor);
+        }
+        assertEquals(1,flyway(url).migrate().migrationsExecuted);
+        try(Connection c=connection(url)){
+            assertEquals(1,scalarLong(c,"SELECT COUNT(DISTINCT equipment_group_id) FROM equipment_assets WHERE code IN ('T-FIRST','T-SECOND')"));
+            assertEquals(2,scalarLong(c,"SELECT COUNT(*) FROM equipment_assets a JOIN m_equipment_group g ON g.id=a.equipment_group_id WHERE a.code IN ('T-FIRST','T-SECOND') AND g.name_key='bộ kít'"));
+            assertEquals(1,scalarLong(c,"SELECT COUNT(*) FROM equipment_assets WHERE code='T-LINKED' AND equipment_group_id='"+knownType+"'"));
+            assertEquals(1,scalarLong(c,"SELECT COUNT(*) FROM equipment_assets a JOIN m_equipment_group g ON g.id=a.equipment_group_id WHERE a.code='T-LONG' AND LENGTH(g.name)=160"));
+            assertEquals(1,scalarLong(c,"SELECT COUNT(*) FROM equipment_requests WHERE id='"+legacyRequest+"' AND equipment_group_id IS NULL AND status='NEW'"));
+        }
     }
 
     @Test

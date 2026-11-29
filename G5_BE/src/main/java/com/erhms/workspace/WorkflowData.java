@@ -170,6 +170,7 @@ public class WorkflowData {
         String order=switch(resource){
             case "admissions"->"created_date DESC, id";
             case "notifications"->"scheduled_at DESC, id";
+            case "requests"->"created_at DESC, id";
             default->"id";
         };
         return rows(sql+" ORDER BY "+order+" LIMIT ? OFFSET ?",args.toArray());

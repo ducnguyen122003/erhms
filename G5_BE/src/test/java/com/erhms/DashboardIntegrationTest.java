@@ -397,11 +397,17 @@ class DashboardIntegrationTest {
                         "received_at", OffsetDateTime.now(), "return_status", "ACTIVE");
             }
         }
+        User lecturer = account("LECTURER");
+        for (String state : List.of("NEW","PREPARING","READY","DELIVERED","REJECTED"))
+            insert("equipment_requests","requested_by",lecturer.id,"title","Equipment "+state,"quantity",1,"status",state);
         JsonNode dashboard = dashboard(login(support.email), "/api/dashboard");
         assertStat(dashboard, "equipment", 3);
         assertStat(dashboard, "assigned", 1);
         assertStat(dashboard, "available", 1);
         assertStat(dashboard, "maintenance", 1);
+        JsonNode handovers = dashboard.path("highlights").get(1);
+        assertEquals("handovers", handovers.path("key").asText());
+        assertEquals(2, handovers.path("value").asInt());
     }
 
     private User account(String roleCode) {

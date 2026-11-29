@@ -22,6 +22,10 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.Callable;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.*;
@@ -48,6 +52,7 @@ class EquipmentAssetIntegrationTest {
 
     @AfterEach void cleanup() {
         jdbc.update("DELETE FROM equipment_assets WHERE name=?",assetName);
+        jdbc.update("DELETE FROM m_equipment_group WHERE name_key=LOWER(?)",assetName);
         users.deleteById(it.id);
     }
 
@@ -75,6 +80,7 @@ class EquipmentAssetIntegrationTest {
         assertEquals("ListAsset",result.path("screen").asText());assertEquals(3,result.path("createdCount").asInt());
         assertEquals(List.of("BK001","BK002","BK003"),codes());
         assertEquals(3,jdbc.queryForObject("SELECT COUNT(DISTINCT id) FROM equipment_assets WHERE name=?",Integer.class,assetName));
+        assertEquals(1,jdbc.queryForObject("SELECT COUNT(DISTINCT equipment_group_id) FROM equipment_assets WHERE name=?",Integer.class,assetName));
         assertEquals(3,jdbc.queryForObject("SELECT COUNT(*) FROM equipment_assets WHERE name=? AND status='AVAILABLE' AND asset_condition IS NULL AND purchased_on=DATE '2026-11-01' AND recorded_value=1500000 AND accessories='Dây kết nối'",Integer.class,assetName));
         assertEquals(0,new BigDecimal("4500000").compareTo(jdbc.queryForObject("SELECT SUM(recorded_value) FROM equipment_assets WHERE name=?",BigDecimal.class,assetName)));
     }
@@ -140,5 +146,32 @@ class EquipmentAssetIntegrationTest {
     @Test void creationUsesAvailableStatusEvenIfAnOldClientSendsAnotherStatus()throws Exception {
         var p=input("BK",2);p.put("status","ASSIGNED");save(p);
         assertEquals(2,jdbc.queryForObject("SELECT COUNT(*) FROM equipment_assets WHERE name=? AND status='AVAILABLE'",Integer.class,assetName));
+    }
+
+    @Test void simultaneousAcceptancesCanReserveTheLastDeviceOnlyOnce()throws Exception {
+        String assetId=save(input("RESERVE",1)).path("id").asText();
+        UUID type=jdbc.queryForObject("SELECT equipment_group_id FROM equipment_assets WHERE id=?",UUID.class,UUID.fromString(assetId));
+        List<UUID> requests=List.of(UUID.randomUUID(),UUID.randomUUID());
+        var pool=Executors.newFixedThreadPool(2);
+        try {
+            for(UUID request:requests)jdbc.update("""
+                    INSERT INTO equipment_requests(id,requested_by,title,quantity,status,equipment_group_id)
+                    VALUES (?,?,'Yêu cầu cùng loại',1,'NEW',?)
+                    """,request,it.id,type);
+            var bothReady=new CountDownLatch(2);
+            List<Callable<Integer>> attempts=requests.stream().<Callable<Integer>>map(request->()->{
+                bothReady.countDown();
+                assertTrue(bothReady.await(10,TimeUnit.SECONDS));
+                return write("EquipmentRequestDetail_IT",request+"/actions/prepare",Map.of("version",0))
+                        .andReturn().getResponse().getStatus();
+            }).toList();
+            var results=pool.invokeAll(attempts,30,TimeUnit.SECONDS);
+            int first=results.get(0).get(),second=results.get(1).get();
+            assertEquals(List.of(200,409),List.of(first,second).stream().sorted().toList());
+            assertEquals(1,jdbc.queryForObject("SELECT COUNT(*) FROM equipment_requests WHERE equipment_group_id=? AND status='PREPARING'",Integer.class,type));
+        } finally {
+            pool.shutdownNow();
+            for(UUID request:requests)jdbc.update("DELETE FROM equipment_requests WHERE id=?",request);
+        }
     }
 }

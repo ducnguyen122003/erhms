@@ -34,26 +34,40 @@ const editableClass=classroom=>!['COMPLETED','CANCELLED'].includes(classroom.sta
 function weekRange(value=new Date()){const monday=new Date(value);monday.setHours(12,0,0,0);monday.setDate(monday.getDate()-(monday.getDay()+6)%7);const sunday=new Date(monday);sunday.setDate(sunday.getDate()+6);const day=date=>new Date(date.getTime()-date.getTimezoneOffset()*60000).toISOString().slice(0,10);return {from:day(monday),to:day(sunday)};}
 const sectionNames={history:'Lịch sử xử lý',enrollments:'Lớp học đang tham gia',contracts:'Hợp đồng liên quan',classes:'Các lớp học',students:'Danh sách học viên',sessions:'Lịch học',transactions:'Giao dịch theo hợp đồng',loans:'Biên bản thiết bị',maintenance:'Phiếu bảo trì',incidents:'Sự cố liên quan',settlements:'Kết quả quyết toán',assessments:'Cấu hình đầu điểm',lecturers:'Giảng viên đủ điều kiện',instruction:'Hướng dẫn thanh toán'};
 sectionNames.signingHistory='Lịch sử ký hợp đồng';
-function Badge({value}){return <span className={'admin-badge '+(['PENDING','NEW','NOT_PROCEEDING','DOCUMENTS_INCOMPLETE','MISMATCH','ABSENT','OPEN','RETURN_DUE','WITHDRAWN','FAILED','SENT_FOR_SIGNATURE','SIGNATURE_REVIEW'].includes(value)?'is-warning':'')}>{display(value)}</span>;}
+const requestStatusLabels={NEW:'Chờ tiếp nhận',PREPARING:'Đã tiếp nhận'};
+const statusLabel=(value,resource)=>(resource==='requests'&&requestStatusLabels[value])||display(value);
+function Badge({value,resource}){
+ const tone=value==='REJECTED'?'is-danger':(['PENDING','NEW','NOT_PROCEEDING','DOCUMENTS_INCOMPLETE','MISMATCH','ABSENT','OPEN','RETURN_DUE','WITHDRAWN','FAILED','SENT_FOR_SIGNATURE','SIGNATURE_REVIEW'].includes(value)?'is-warning':'');
+ return <span className={['admin-badge',tone].filter(Boolean).join(' ')}>{statusLabel(value,resource)}</span>;
+}
 function AdmissionBadges({record}){const primary=admissionStatus(record);return <div className="admission-status-badges"><Badge value={primary}/>{record.documentStatus&&primary!==record.documentStatus&&<Badge value={record.documentStatus}/>}</div>;}
 function destination(result){const kind=screens[result.screen]?.kind;return screenPath(result.screen,['list','notifications','timetable','report'].includes(kind)?null:result.id);}
-function Facts({record,showManager=true,hideEquipmentCatalogs=false}){return <dl className="screen-facts">{Object.entries(record).filter(([key,value])=>labels[key]&&value!==null&&value!==undefined&&!['status','state','content','profileEvidence'].includes(key)&&(showManager||key!=='managerName')&&!(hideEquipmentCatalogs&&['category','location','groupName'].includes(key))).map(([key,value])=><div key={key}>
+function Facts({record,showManager=true,hideStorageLocation=false}){return <dl className="screen-facts">{Object.entries(record).filter(([key,value])=>labels[key]&&value!==null&&value!==undefined&&!['status','state','content','profileEvidence'].includes(key)&&(showManager||key!=='managerName')&&!(hideStorageLocation&&key==='location')).map(([key,value])=><div key={key} className={key==='rejectionReason'?'screen-field-wide':undefined}>
  <dt>{key==='signatureApprovedAt'&&record.signatureMethod==='RETAKE_ACCEPTANCE'?'Ngày xác nhận trực tuyến':labels[key]}</dt>
- <dd>{/Evidence$|^evidence$|^approvalReference$/.test(key)?<Evidence value={value}/>:display(value,key)}
+ <dd>{/Evidence$|^evidence$|^approvalReference$/.test(key)?<Evidence value={value}/>:key==='rejectionReason'?value:display(value,key)}
   {key==='email'&&record.emailHasAccount&&<span className="admission-email-warning"><TriangleAlert size={13} aria-hidden="true"/>Email này đã được dùng để tạo tài khoản.</span>}
  </dd>
 </div>)}</dl>;}
 function RelatedTable({rows,title,onOpen}){if(!rows?.length)return <section className="screen-related"><h3>{title}</h3><p className="admin-muted">Chưa có dữ liệu được ghi nhận.</p></section>;const keys=[...new Set(rows.flatMap(Object.keys))].filter(key=>labels[key]).slice(0,7);return <section className="screen-related"><h3>{title}</h3><div className="admin-table-scroll"><table className="admin-table"><thead><tr>{keys.map(key=><th key={key}>{labels[key]}</th>)}{onOpen&&<th>Thao tác</th>}</tr></thead><tbody>{rows.map((row,index)=><tr key={row.id||index}>{keys.map(key=><td key={key}>{/Evidence$|^evidence$|^approvalReference$/.test(key)?<Evidence value={row[key]}/>:display(row[key],key)}</td>)}{onOpen&&<td><button type="button" className="admin-text-button" onClick={()=>onOpen(row)}>Xem<ArrowUpRight size={13}/></button></td>}</tr>)}</tbody></table></div></section>;}
 function ActionEditor({title,action,fields,record,options,code,busy,errors,error,onSave,onClose}){
- const [values,setValues]=useState(()=>({...defaults,...record,returnedAt:localDateTime(new Date().toISOString()),assets:[],recipients:[]})),[uploading,setUploading]=useState(false);const dirty=useUnsavedChanges();
+ const [values,setValues]=useState(()=>({...defaults,...record,returnedAt:localDateTime(new Date().toISOString()),assets:[],recipients:[]})),[uploading,setUploading]=useState(false);
+ const [reasonError,setReasonError]=useState(''),dirty=useUnsavedChanges();
  const submit=event=>{
   event.preventDefault();
+  const clearDirty=()=>{dirty.current=false;};
+  if(action==='reject'){
+   if(fields[0]?.readOnly){onSave({version:values.version,automaticRejection:true},clearDirty);return;}
+   const rejectionReason=values.rejectionReason?.trim();
+   if(!rejectionReason){setReasonError('Vui lòng nhập lý do từ chối.');return;}
+   onSave({version:values.version,rejectionReason},clearDirty);
+   return;
+  }
   const payload=action==='update-email'?{version:values.version,email:values.email}:prepareValues(values,fields);
-  onSave(payload,()=>{dirty.current=false;});
+  onSave(payload,clearDirty);
  };
- const submitLabel=action==='request-refund'?'Gửi kế toán':action==='update-email'?'Lưu email':'Xác nhận';
+ const submitLabel={'request-refund':'Gửi kế toán','update-email':'Lưu email',reject:'Xác nhận từ chối'}[action]||'Xác nhận';
  return <AdminDialog title={title} onClose={onClose} busy={busy||uploading}><form className="admin-dialog-body screen-action-form" onSubmit={submit} aria-busy={busy||uploading}><AdminMessage error={error}/>
-  <fieldset disabled={busy||uploading}><Fields fields={fields} values={values} setValue={(key,value)=>{dirty.current=true;setValues(current=>({...current,[key]:value}));}} options={options} errors={errors} code={code} disabled={busy} onUploading={setUploading}/></fieldset><div className="admin-dialog-actions"><button type="button" className="admin-secondary" onClick={onClose} disabled={busy||uploading} data-initial-focus>Hủy</button><button type="submit" disabled={busy||uploading}><Check size={14}/>{busy||uploading?'Đang xử lý…':submitLabel}</button></div></form></AdminDialog>;
+  <fieldset disabled={busy||uploading}><Fields fields={fields} values={values} setValue={(key,value)=>{dirty.current=true;if(key==='rejectionReason')setReasonError('');setValues(current=>({...current,[key]:value}));}} options={options} errors={reasonError?{...errors,rejectionReason:reasonError}:errors} code={code} disabled={busy} onUploading={setUploading}/></fieldset><div className="admin-dialog-actions"><button type="button" className="admin-secondary" onClick={onClose} disabled={busy||uploading} data-initial-focus>Hủy</button><button type="submit" disabled={busy||uploading}><Check size={14}/>{busy||uploading?'Đang xử lý…':submitLabel}</button></div></form></AdminDialog>;
 }
 
 export default function BusinessScreen({code,accountId:id,user,functions=[],onNavigate,onLogout,onChanged,initialNotice='',listNavigation=null}){
@@ -63,6 +77,13 @@ export default function BusinessScreen({code,accountId:id,user,functions=[],onNa
  const [gradebookRefreshPending,setGradebookRefreshPending]=useState(false);
  const [draftSelection,setDraftSelection]=useState(()=>new Map()),[draftDialog,setDraftDialog]=useState(null);
  const isReport=spec.kind==='report',record=data?.record,related=data?.related||empty,options=data?.options||empty,can=target=>canScreen(target,user,functions);
+ const equipmentInventory=code==='EquipmentRequestDetail_IT'?related.inventory:null;
+ const handoverAccepted=['PREPARING','READY'].includes(record?.status);
+ const handoverComplete=record?.status==='DELIVERED'||related.handover?.remainingQuantity===0;
+ const handoverUnavailable=code==='AssetHandover'&&(!handoverAccepted||handoverComplete||!options.assets?.length);
+ const handoverMessage=handoverComplete?'Yêu cầu đã được bàn giao đủ thiết bị.'
+  :handoverAccepted?'Chưa có thiết bị khả dụng để bàn giao cho yêu cầu này.'
+  :record?.status==='REJECTED'?'Yêu cầu này đã bị từ chối.':'Hãy tiếp nhận yêu cầu trước khi chuẩn bị bàn giao.';
  const managesContractList=code==='ListTrainingContract'&&user.role==='MANAGER';
  const canSendDrafts=managesContractList&&can('ContractSignature'),canDeleteDrafts=managesContractList&&can('EditTrainingContract');
  const refundContext=related.refundContext||empty,refundReview=related.refundReview?.[0],depositSettlement=related.settlements?.[0];
@@ -145,7 +166,7 @@ export default function BusinessScreen({code,accountId:id,user,functions=[],onNa
    if(target==='ClassAttendance')continue; // A session is selected from the actual timetable below.
    if(['list','timetable','notifications','report'].includes(screens[target]?.kind))nextId=null;
    if(data.resource==='students'&&target==='TuitionDetail_Student')nextId=null;
-   if(target==='AssetHandover'&&!['READY','PREPARING'].includes(record.status))continue;
+   if(target==='AssetHandover'&&!handoverAccepted)continue;
    if(target==='EditClass'&&data.resource==='assignments')nextId=record.classId;
    if(target==='EditClass'&&data.resource==='classes'&&['COMPLETED','CANCELLED'].includes(record.status))continue;
    if(target==='TrainingContractDetail'&&data.resource==='students')continue;
@@ -156,7 +177,13 @@ export default function BusinessScreen({code,accountId:id,user,functions=[],onNa
   }
   if(code==='TrainingContractDetail'&&canSendContract(record)&&can('ContractSignature'))addButton('send-for-signature','Gửi tuyển sinh in & ký',()=>openDraftDialog('send',[record]));
   if(code==='TrainingContractDetail'&&canProvisionContract(record)&&!record.studentId&&can('ListStudentAccount'))addButton('create-account','Tạo tài khoản theo email hợp đồng',()=>onNavigate(screenPath('ListStudentAccount')+'?q='+encodeURIComponent(record.studentEmail||'')));
-  if(code==='EquipmentRequestDetail_IT'&&data.canWrite){if(record.status==='NEW'){addButton('prepare','Tiếp nhận & chuẩn bị',()=>run('prepare'));addButton('reject','Từ chối yêu cầu',()=>run('reject'));}if(record.status==='PREPARING')addButton('ready','Xác nhận sẵn sàng',()=>run('ready'));}
+  if(code==='EquipmentRequestDetail_IT'&&data.canWrite&&record.status==='NEW'){
+   const automaticReason=equipmentInventory?.automaticRejectionReason;
+   const rejectionFields=automaticReason?actionForms.reject.map(field=>({...field,readOnly:true})):actionForms.reject;
+   addButton('prepare','Tiếp nhận yêu cầu',()=>run('prepare'),!equipmentInventory?.canAccept);
+   addButton('reject','Từ chối yêu cầu',()=>openAction('reject','Từ chối yêu cầu cấp thiết bị',
+    rejectionFields,{rejectionReason:automaticReason||''}));
+  }
   if(code==='AutoAssignmentDetail'&&data.canWrite)addButton('confirm','Xác nhận đã kiểm tra',()=>run('confirm'),record.assignmentStatus==='CONFIRMED');
   if(code==='ClassDetail'&&!record.planFixed&&can('TimeTable_EditSession')&&['PLANNED','ACTIVE'].includes(record.status))addButton('add-session','Xếp lịch học cho lớp',()=>openClassSession());
   if(code==='AssetDetail'&&data.canWrite&&related.maintenance?.some(item=>item.status==='OPEN'))addButton('complete-maintenance','Hoàn tất bảo trì',()=>openAction('complete-maintenance','Hoàn tất bảo trì'));
@@ -190,7 +217,8 @@ export default function BusinessScreen({code,accountId:id,user,functions=[],onNa
   user={user} onLogout={onLogout} busy={saving} error={action?'':error} errors={fieldErrors} notice={notice}
   onSave={depositTransfer?(values,clear)=>mutate(refundTransferPayload(values),clear):mutate}
   onBack={back} saveLabel={saveLabel}
-  extra={failureCode==='TIMETABLE_CONFLICT'?<TimetableConflictNotice/>:null}
+  submitDisabled={handoverUnavailable}
+  extra={failureCode==='TIMETABLE_CONFLICT'?<TimetableConflictNotice/>:handoverUnavailable?<p className="admin-message">{handoverMessage}</p>:null}
  />;
  return <AdminPage title={screenTitle(code,user)} description={code==='ClassGradebook'&&!id?'Chọn lớp để mở bảng điểm.':spec.description} eyebrow={dashboardRoles[user.role]?.category} code={code}>
   {!showForm&&<AdminMessage error={action||draftDialog?'':error} notice={notice}/>}
@@ -214,31 +242,39 @@ export default function BusinessScreen({code,accountId:id,user,functions=[],onNa
     {code==='ListPayment'&&user.role==='ACCOUNTANT'&&<StudentPaymentReview canReview={can('PaymentDetail')} onLogout={onLogout} onUpdated={paymentUpdated}/>}
     {data.stats?.length===4?<AdminStats labels={data.stats.map(metric=>metric.label)} values={data.stats.map(metric=>metric.value)}/>:<div className="screen-count"><ShieldCheck size={15}/>{data.total} bản ghi trong phạm vi truy cập</div>}
     <section className="admin-card admin-list-card"><header className="admin-card-heading"><div><h2>{spec.title}</h2><p>Tìm kiếm, lọc và mở hồ sơ theo phân công.</p></div><div className="screen-actions">{code==='ListAdmissionApplication'&&data.canImport&&<AdmissionExcelImport disabled={search!==filter.q} onLogout={onLogout} onError={setError} onImported={handleAdmissionImported}/>}{spec.action&&can(spec.action[1])&&<button type="button" onClick={()=>go(spec.action[1])}><Plus size={15}/>{spec.action[0]}</button>}{code==='ListPayment'&&data.canWrite&&<button type="button" onClick={()=>openAction('import','Tiếp nhận chứng từ giao dịch ngân hàng')}><Plus size={15}/>Tiếp nhận giao dịch</button>}{code==='ListAssetIncident'&&data.canWrite&&<button type="button" onClick={()=>openAction('create','Ghi nhận sự cố',[{key:'assetId',label:'Thiết bị',type:'select',source:'assets',required:true},{key:'loanId',label:'Biên bản bàn giao liên quan',type:'select',source:'loans'},...actionForms.incident])}><Plus size={15}/>Ghi nhận sự cố</button>}{code==='ListNotification'&&can('SendNotification')&&<button type="button" onClick={()=>go('SendNotification')}><Plus size={15}/>Gửi thông báo</button>}{code==='TimeTable_Manager'&&can('TimeTable_EditSession')&&<button type="button" onClick={()=>go('TimeTable_EditSession')}><Plus size={15}/>Thêm buổi học</button>}</div></header>
-    <div className={"screen-toolbar"+(code==='ListClass'?' class-plan-toolbar':'')}><label className="screen-search"><Search size={16}/><input aria-label="Tìm kiếm hồ sơ" type="search" placeholder="Tìm theo mã, tên hoặc nội dung liên quan…" maxLength={200} value={search} onChange={e=>setSearch(e.target.value)}/></label>{code==='ListClass'&&<select aria-label="Năm kế hoạch" value={filter.year} onChange={event=>setFilter(current=>({...current,year:event.target.value,page:0}))}><option value="">Tất cả năm kế hoạch</option>{(options.planYears||[]).map(year=><option key={year} value={year}>{year}</option>)}</select>}{!['grades','sessions'].includes(data.resource)&&<select aria-label="Lọc trạng thái" value={filter.status} onChange={e=>setFilter(current=>({...current,status:e.target.value,page:0}))}><option value="">Tất cả trạng thái</option>{(filterStates[data.resource]||[]).map(key=><option key={key} value={key}>{statuses[key]}</option>)}</select>}</div>
+    <div className={"screen-toolbar"+(code==='ListClass'?' class-plan-toolbar':'')}><label className="screen-search"><Search size={16}/><input aria-label="Tìm kiếm hồ sơ" type="search" placeholder="Tìm theo mã, tên hoặc nội dung liên quan…" maxLength={200} value={search} onChange={e=>setSearch(e.target.value)}/></label>{code==='ListClass'&&<select aria-label="Năm kế hoạch" value={filter.year} onChange={event=>setFilter(current=>({...current,year:event.target.value,page:0}))}><option value="">Tất cả năm kế hoạch</option>{(options.planYears||[]).map(year=><option key={year} value={year}>{year}</option>)}</select>}{!['grades','sessions'].includes(data.resource)&&<select aria-label="Lọc trạng thái" value={filter.status} onChange={e=>setFilter(current=>({...current,status:e.target.value,page:0}))}><option value="">Tất cả trạng thái</option>{(filterStates[data.resource]||[]).map(key=><option key={key} value={key}>{statusLabel(key,data.resource)}</option>)}</select>}</div>
     {spec.kind==='timetable'?<Timetable rows={data.items} from={filter.from} onWeek={value=>setFilter(current=>({...current,...weekRange(value),page:0}))} onOpen={openRow}/>
      :canSendDrafts||canDeleteDrafts?<ContractDraftList rows={data.items||[]} canSend={canSendDrafts} canDelete={canDeleteDrafts} canOpen={can('TrainingContractDetail')}
       selection={draftSelection} busy={saving} renderStatus={status=><Badge value={status}/>} onOpen={openRow}
       onSend={row=>openDraftDialog('send',[row])} onDelete={row=>openDraftDialog('delete',[row])}
       onBatch={()=>openDraftDialog('batch',[...draftSelection.values()])} onSelect={(rows,checked)=>setDraftSelection(current=>changeDraftSelection(current,rows,checked))}
       onClear={()=>setDraftSelection(new Map())}/>
-     :<div className="admin-table-scroll"><table className="admin-table"><thead><tr>{(columns[data.resource]||[]).map(key=><th key={key}>{labels[key]}</th>)}<th>Thao tác</th></tr></thead><tbody>{data.items?.map(row=><tr key={row.id}>{(columns[data.resource]||[]).map(key=><td key={key}>{key==='status'&&data.resource==='admissions'?<AdmissionBadges record={row}/>:['status','state','returnStatus'].includes(key)?<Badge value={row[key]}/>:display(row[key],key)}</td>)}<td>{targetFor(row)&&can(targetFor(row))?<button type="button" className="admin-text-button" onClick={()=>openRow(row)}>{rowActionLabel(row)}<ArrowUpRight size={13}/></button>:<span className="admin-muted">Chỉ xem</span>}</td></tr>)}</tbody></table></div>}
+     :<div className="admin-table-scroll"><table className="admin-table"><thead><tr>{(columns[data.resource]||[]).map(key=><th key={key}>{labels[key]}</th>)}<th>Thao tác</th></tr></thead><tbody>{data.items?.map(row=><tr key={row.id}>{(columns[data.resource]||[]).map(key=><td key={key}>{key==='status'&&data.resource==='admissions'?<AdmissionBadges record={row}/>:['status','state','returnStatus'].includes(key)?<Badge value={row[key]} resource={data.resource}/>:display(row[key],key)}</td>)}<td>{targetFor(row)&&can(targetFor(row))?<button type="button" className="admin-text-button" onClick={()=>openRow(row)}>{rowActionLabel(row)}<ArrowUpRight size={13}/></button>:<span className="admin-muted">Chỉ xem</span>}</td></tr>)}</tbody></table></div>}
     {!data.items?.length&&<div className="admin-empty">Chưa có dữ liệu phù hợp. Các bản ghi sẽ xuất hiện khi được cập nhật vào hệ thống.</div>}
     <AdminPagination page={data.page||0} total={data.total||0} size={25} totalPages={data.totalPages||0} onPage={page=>setFilter(current=>({...current,page}))}/></section>
    </>:record?<>
-    <section className="admin-card screen-summary"><div><span>{spec.fe}</span><h2>{record.name||record.fullName||record.title||record.code||record.studentName||spec.title}</h2><p>{record.code||record.classCode||record.contractCode||''}</p></div>{data.resource==='admissions'?<AdmissionBadges record={record}/>:(record.status||record.state||record.returnStatus)&&<Badge value={record.state||record.returnStatus||record.status}/>}</section>
+    <section className="admin-card screen-summary"><div><span>{spec.fe}</span><h2>{record.name||record.fullName||record.title||record.code||record.studentName||spec.title}</h2><p>{record.code||record.classCode||record.contractCode||''}</p></div>{data.resource==='admissions'?<AdmissionBadges record={record}/>:(record.status||record.state||record.returnStatus)&&<Badge value={record.state||record.returnStatus||record.status} resource={data.resource}/>}</section>
     {code==='TuitionDetail_Student'&&user.role==='STUDENT'&&<StudentContractPayment key={record.id} contractId={record.id} user={user} onLogout={onLogout} onUpdated={paymentUpdated}/>}
     {code==='ClassAttendance'?<Attendance record={record} related={related} editable={data.canWrite} onBack={back} onSave={(values,clear)=>mutate(values,clear,'save')} busy={saving} onCorrection={student=>{const params=attendanceDetailSearch(new URLSearchParams(window.location.search));params.set('studentId',student);onNavigate(screenPath('Attendance_Correction',id)+'?'+params);}} canCorrect={can('Attendance_Correction')}/>
     :code==='ClassGradebook'?<Gradebook key={record.id} record={record} related={related} editable={data.canWrite&&editableClass(record)} busy={saving||loading||gradebookRefreshPending} onBack={back}
      onReload={!loading&&error&&(gradebookRefreshPending||failureCode==='CONFLICT')?()=>setRevision(current=>current+1):undefined}
      onSave={(values,clear,operation)=>mutate(values,clear,operation)}/>
-    :<div className="screen-detail-grid"><section className="admin-card screen-detail"><h2>Thông tin hồ sơ</h2><Facts record={data.resource==='admissions'?{...record,enrollmentCourse:record.enrollmentCourse||'Chưa chọn'}:record} showManager={data.resource!=='classes'} hideEquipmentCatalogs={['assets','requests'].includes(data.resource)}/>{code==='ListAdmissionApplicationDetail'&&<p className="admin-muted">{record.forwardedAt?'Khóa học đăng ký đã chốt khi chuyển hồ sơ sang học vụ.':'Có thể chọn và thay đổi khóa học đăng ký đến khi chuyển hồ sơ sang học vụ.'}</p>}{record.content&&<p className="screen-body">{record.content}</p>}{!editingProfile&&<ProfileDocuments documents={related.documents||[]} legacyEvidence={record.profileEvidence} showCompleteness={Boolean(record.documentStatus)}/>}
+    :<div className="screen-detail-grid"><section className="admin-card screen-detail"><h2>Thông tin hồ sơ</h2><Facts record={data.resource==='admissions'?{...record,enrollmentCourse:record.enrollmentCourse||'Chưa chọn'}:record} showManager={data.resource!=='classes'} hideStorageLocation={data.resource==='assets'}/>{code==='ListAdmissionApplicationDetail'&&<p className="admin-muted">{record.forwardedAt?'Khóa học đăng ký đã chốt khi chuyển hồ sơ sang học vụ.':'Có thể chọn và thay đổi khóa học đăng ký đến khi chuyển hồ sơ sang học vụ.'}</p>}{record.content&&<p className="screen-body">{record.content}</p>}{!editingProfile&&<ProfileDocuments documents={related.documents||[]} legacyEvidence={record.profileEvidence} showCompleteness={Boolean(record.documentStatus)}/>}
      {code==='ListAdmissionApplicationDetail'&&(data.canSubmitProfile||(data.canEditProfile&&editingProfile))&&<AdmissionDocumentUpload key={record.id+':'+editingProfile} record={record} busy={saving} errors={fieldErrors} error={error} onLogout={onLogout} editing={editingProfile} initialDocuments={editingProfile?related.documents||[]:[]} onCancel={()=>setEditingProfile(false)} onSave={(values,clear)=>mutate(values,()=>{clear();setEditingProfile(false);},editingProfile?'update-profile':'submit-profile')}/>}
      {code==='TrainingContractDetail'&&<ContractSigningDetails record={record} onLogout={onLogout} disabled={saving}/>}
      {isEquipmentReturn&&record.returnedAt&&related.refundContext&&user.role==='IT_SUPPORT'&&<RefundReview context={refundContext} review={refundReview} showStatus/>}
      {Object.entries(related).filter(([name,rows])=>Array.isArray(rows)&&!['conditions','unassignedStudents','documents','refundReview'].includes(name)&&!(code==='ClassDetail'&&name==='sessions')&&!(data.resource==='sessions'&&name==='attendance')).map(([name,rows])=><RelatedTable key={name} rows={rows} title={sectionNames[name]||name} onOpen={openRelated(name)}/>)}
      {code==='ClassDetail'&&user.role==='MANAGER'&&data.canWrite&&['PLANNED','ACTIVE'].includes(record.status)&&<ClassEnrollment record={record} students={related.unassignedStudents||[]} busy={saving} error={fieldErrors.students} onSave={(values,clear)=>mutate(values,clear,'add-students')} onReload={()=>{setFieldErrors({});setRevision(current=>current+1);}}/>}
      {code==='ClassDetail'&&<ClassSchedule record={record} sessions={related.sessions||[]} canEdit={can('TimeTable_EditSession')} busy={saving} onAdd={()=>openClassSession()} onEdit={openClassSession}/>}
-    </section><aside className="admin-card screen-side-actions"><h2>Thao tác hồ sơ</h2><p className="admin-muted">Các thao tác hiển thị theo quyền và trạng thái hiện tại.</p>{data.canExportContract===true&&<ContractPdfActions key={record.id} record={record} metadata={options.contractTemplate} disabled={saving} onLogout={onLogout} onEdit={record.status==='DRAFT'&&can('EditTrainingContract')?()=>go('EditTrainingContract',record.id):undefined}/>}{actionButtons}{related.conditions&&<ClosureConditions
+    </section><aside className="admin-card screen-side-actions"><h2>Thao tác hồ sơ</h2>
+    {equipmentInventory?<div className="equipment-request-stock">
+     <p role="status">{equipmentInventory.hasType
+      ?<>Tồn kho có thể cấp <strong>{equipmentInventory.available}</strong> · Yêu cầu <strong>{equipmentInventory.required}</strong></>
+      :'Yêu cầu cũ chưa chọn loại thiết bị. Giảng viên cần gửi lại yêu cầu.'}</p>
+     {equipmentInventory.automaticRejectionReason&&<p className="field-error">{equipmentInventory.automaticRejectionReason}</p>}
+     <button type="button" className="admin-text-button" disabled={saving} onClick={()=>setRevision(current=>current+1)}>Kiểm tra lại tồn kho</button>
+    </div>:<p className="admin-muted">Các thao tác hiển thị theo quyền và trạng thái hiện tại.</p>}
+    {data.canExportContract===true&&<ContractPdfActions key={record.id} record={record} metadata={options.contractTemplate} disabled={saving} onLogout={onLogout} onEdit={record.status==='DRAFT'&&can('EditTrainingContract')?()=>go('EditTrainingContract',record.id):undefined}/>}{actionButtons}{related.conditions&&<ClosureConditions
      record={record}
      conditions={related.conditions}
      showAcademicDetails={user.role==='MANAGER'}

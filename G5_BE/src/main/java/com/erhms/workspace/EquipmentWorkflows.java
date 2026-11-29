@@ -6,6 +6,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import java.math.BigDecimal;
 import java.time.*;
+import java.time.format.DateTimeFormatter;
 import java.util.*;
 import static com.erhms.workspace.WorkflowData.*;
 import static com.erhms.workspace.TrainingWorkflows.saved;
@@ -15,7 +16,13 @@ public class EquipmentWorkflows {
     private static final int INITIAL_REQUEST_LIMIT = 50;
     private static final int INITIAL_REQUEST_QUANTITY = 1;
     private static final ZoneId EQUIPMENT_ZONE = ZoneId.of("Asia/Ho_Chi_Minh");
+    private static final DateTimeFormatter RETURN_DATE_LABEL = DateTimeFormatter.ofPattern("dd/MM/uuuu");
     private static final int CANDIDATE_PAGE_SIZE = 25;
+    private static final String STOCK_SHORTAGE = "Không đủ thiết bị để cấp";
+    private static final String AVAILABLE_ASSET = """
+            a.status='AVAILABLE' AND NOT EXISTS (
+                SELECT 1 FROM equipment_loans l WHERE l.asset_id=a.id AND l.returned_at IS NULL)
+            """;
     private static final String INITIAL_CANDIDATES = """
             FROM training_enrollments e JOIN m_user student ON student.user_id=e.student_id
             WHERE e.class_id=? AND e.status='ACTIVE' AND e.closed_at IS NULL AND e.academic_completed_at IS NULL AND e.academic_failed_at IS NULL
@@ -32,15 +39,19 @@ public class EquipmentWorkflows {
         role(u,"IT_SUPPORT");
         if(id==null)return createAssets(p);
         UUID key=uuid(id);
-        d.record("assets",id,u);d.lock("equipment_assets",key,p);
         String code=text(p,"code",40,true),name=text(p,"name",160,true),status=choice(p,"status","AVAILABLE","ASSIGNED","MAINTENANCE","RETIRED");
+        UUID currentType=equipmentType(d.record("assets",id,u));
+        UUID type=assetType(p,name,currentType);
+        lockEquipmentTypes(Arrays.asList(currentType,type));
+        d.lock("equipment_assets",key,p);
+        requireUnchangedAssetType(key,currentType);
         boolean assigned=d.count("SELECT COUNT(*) FROM equipment_loans WHERE asset_id=? AND returned_at IS NULL",key)>0;
         if(assigned&&!status.equals("ASSIGNED"))throw invalid("status","Thiết bị đang bàn giao. Thu hồi trước khi thay đổi trạng thái");
         if(!assigned&&status.equals("ASSIGNED"))throw invalid("status","Trạng thái đang cấp phát được tạo bởi biên bản bàn giao");
         if(d.count("SELECT COUNT(*) FROM equipment_assets WHERE code=? AND id<>?",code,key)>0)throw invalid("code","Mã thiết bị đã tồn tại");
         Object[] fields={code,name,text(p,"serialNumber",120,false),date(p,"purchasedOn",true),money(p,"recordedValue"),
-                text(p,"assetCondition",500,true),text(p,"accessories",1000,false),status,key};
-        d.jdbc.update("UPDATE equipment_assets SET code=?,name=?,serial_number=?,purchased_on=?,recorded_value=?,asset_condition=?,accessories=?,status=?,version=version+1 WHERE id=?",fields);
+                text(p,"assetCondition",500,true),text(p,"accessories",1000,false),status,type,key};
+        d.jdbc.update("UPDATE equipment_assets SET code=?,name=?,serial_number=?,purchased_on=?,recorded_value=?,asset_condition=?,accessories=?,status=?,equipment_group_id=?,version=version+1 WHERE id=?",fields);
         return saved("AssetDetail",key);
     }
     private Map<String,Object> createAssets(Map<String,Object> p){
@@ -53,14 +64,67 @@ public class EquipmentWorkflows {
         String serial=text(p,"serialNumber",120,false),condition=text(p,"assetCondition",500,false),accessories=text(p,"accessories",1000,false);
         var duplicates=d.rows("SELECT code FROM equipment_assets WHERE code IN ("+String.join(",",Collections.nCopies(codes.size(),"?"))+") ORDER BY code",codes.toArray());
         if(!duplicates.isEmpty())throw invalid("code","Mã thiết bị "+duplicates.get(0).get("code")+" đã tồn tại. Vui lòng chọn mã bắt đầu khác.");
+        UUID type=assetType(p,name,null);
         UUID first=null;
         for(String next:codes){
             UUID key=UUID.randomUUID();if(first==null)first=key;
-            d.jdbc.update("INSERT INTO equipment_assets(code,name,serial_number,purchased_on,recorded_value,asset_condition,accessories,status,id) VALUES (?,?,?,?,?,?,?,'AVAILABLE',?)",
-                    next,name,serial,purchasedOn,recordedValue,condition.isEmpty()?null:condition,accessories,key);
+            d.jdbc.update("""
+                    INSERT INTO equipment_assets(code,name,serial_number,purchased_on,recorded_value,asset_condition,accessories,status,equipment_group_id,id)
+                    VALUES (?,?,?,?,?,?,?,'AVAILABLE',?,?)
+                    """,next,name,serial,purchasedOn,recordedValue,condition.isEmpty()?null:condition,accessories,type,key);
         }
         return Map.of("screen",quantity==1?"AssetDetail":"ListAsset","id",first.toString(),"createdCount",quantity,
                 "notice","Đã thêm "+quantity+" thiết bị ("+codes.get(0)+(quantity>1?" – "+codes.get(codes.size()-1):"")+").");
+    }
+
+    List<Map<String,Object>> equipmentTypes(UUID assetId) {
+        return d.rows("""
+                SELECT id,name FROM m_equipment_group
+                WHERE status='ACTIVE' OR id=(SELECT equipment_group_id FROM equipment_assets WHERE id=?)
+                ORDER BY name,id
+                """,assetId);
+    }
+
+    private UUID activeEquipmentType(String selection) {
+        UUID id;
+        try {
+            id=UUID.fromString(selection);
+        } catch(IllegalArgumentException invalidId) {
+            throw invalid("equipmentGroupId","Chọn loại thiết bị hợp lệ.");
+        }
+        if(d.count("SELECT COUNT(*) FROM m_equipment_group WHERE id=? AND status='ACTIVE'",id)==0)
+            throw invalid("equipmentGroupId","Loại thiết bị không còn được sử dụng.");
+        return id;
+    }
+
+    private static UUID equipmentType(Map<String,Object> record) {
+        Object type=record.get("equipmentGroupId");
+        return type==null?null:uuid(type.toString());
+    }
+
+    private UUID assetType(Map<String,Object> input,String name,UUID current) {
+        String selected=text(input,"equipmentGroupId",100,false);
+        if(!selected.isEmpty()&&(current==null||!current.toString().equalsIgnoreCase(selected)))
+            return activeEquipmentType(selected);
+        if(current!=null)return current;
+        UUID newType=UUID.randomUUID();
+        d.jdbc.update("""
+                INSERT INTO m_equipment_group(id,code,name,name_key) VALUES (?,?,?,LOWER(?))
+                ON CONFLICT DO NOTHING
+                """,newType,"TB-"+newType.toString().replace("-",""),name,name);
+        return uuid(d.one("SELECT id FROM m_equipment_group WHERE name_key=LOWER(?)",name).get("id").toString());
+    }
+
+    private void lockEquipmentTypes(Collection<UUID> types) {
+        // Stock-changing operations lock types before locking individual equipment rows.
+        types.stream().filter(Objects::nonNull).distinct().sorted().forEach(type->
+                d.one("SELECT id FROM m_equipment_group WHERE id=? FOR UPDATE",type));
+    }
+
+    private void requireUnchangedAssetType(UUID asset,UUID expectedType) {
+        var row=d.one("SELECT equipment_group_id FROM equipment_assets WHERE id=?",asset);
+        if(!Objects.equals(expectedType,equipmentType(row)))
+            throw conflict("Loại thiết bị vừa thay đổi. Hãy tải lại thông tin.");
     }
     @Transactional(readOnly=true)
     public Map<String,Object> initialCandidates(String classId, String q, int page, User actor) {
@@ -79,7 +143,7 @@ public class EquipmentWorkflows {
             students = d.rows("SELECT student.user_id AS id,"+code+" AS student_code,student.full_name AS name,e.created_at AS enrolled_at "
                     + query + " ORDER BY student.full_name,student.user_id LIMIT ? OFFSET ?", key, search, CANDIDATE_PAGE_SIZE, page*CANDIDATE_PAGE_SIZE);
         }
-        return Map.of("classes", classes, "items", students, "total", total, "page", page,
+        return Map.of("classes", classes, "equipmentTypes", equipmentTypes(null), "items", students, "total", total, "page", page,
                 "totalPages", (total+CANDIDATE_PAGE_SIZE-1)/CANDIDATE_PAGE_SIZE, "size", CANDIDATE_PAGE_SIZE);
     }
 
@@ -139,7 +203,7 @@ public class EquipmentWorkflows {
         }
     }
 
-    private record RequestInfo(String title, long quantity, LocalDate neededOn, String description) {}
+    private record RequestInfo(String title, long quantity, LocalDate neededOn, String description, UUID equipmentType) {}
 
     private RequestInfo requestInfo(Map<String,Object> input, String type) {
         boolean initial = type.equals("INITIAL");
@@ -147,24 +211,136 @@ public class EquipmentWorkflows {
         LocalDate neededOn = date(input,"neededOn",true);
         if (initial && !neededOn.isAfter(LocalDate.now(EQUIPMENT_ZONE)))
             throw invalid("neededOn", "Chọn ngày cần thiết bị từ ngày mai trở đi.");
-        return new RequestInfo(text(input,"title",160,true), quantity, neededOn, text(input,"description",2000,true));
+        UUID equipmentType=activeEquipmentType(text(input,"equipmentGroupId",100,true));
+        return new RequestInfo(text(input,"title",160,true), quantity, neededOn, text(input,"description",2000,true), equipmentType);
     }
 
     private UUID insertRequest(UUID classId, long student, String type, RequestInfo info, User actor) {
         UUID key = UUID.randomUUID();
-        d.jdbc.update("INSERT INTO equipment_requests(id,requested_by,class_id,title,quantity,status,student_id,request_type,needed_on,description) VALUES (?,?,?,?,?,'NEW',?,?,?,?)",
-                key,actor.id,classId,info.title(),info.quantity(),student,type,info.neededOn(),info.description());
+        d.jdbc.update("""
+                INSERT INTO equipment_requests(id,requested_by,class_id,title,quantity,status,student_id,request_type,needed_on,description,equipment_group_id)
+                VALUES (?,?,?,?,?,'NEW',?,?,?,?,?)
+                """,key,actor.id,classId,info.title(),info.quantity(),student,type,info.neededOn(),info.description(),info.equipmentType());
         return key;
     }
+    private long availableToRequest(UUID type,UUID requestId) {
+        return Math.max(0,d.count("""
+                SELECT (SELECT COUNT(*) FROM equipment_assets a WHERE a.equipment_group_id=? AND
+                """+AVAILABLE_ASSET+"""
+                ) - COALESCE((
+                    SELECT SUM(GREATEST(0,r.quantity-(SELECT COUNT(*) FROM equipment_loans l WHERE l.request_id=r.id)))
+                    FROM equipment_requests r
+                    WHERE r.equipment_group_id=? AND r.id<>? AND r.status IN ('PREPARING','READY')
+                ),0)
+                """,type,type,requestId));
+    }
+
+    Map<String,Object> requestInventory(Map<String,Object> request) {
+        UUID type=equipmentType(request);
+        long required=((Number)request.get("quantity")).longValue();
+        long available=type==null?0:availableToRequest(type,uuid(request.get("id").toString()));
+        boolean enough=available>=required;
+        var inventory=new LinkedHashMap<String,Object>();
+        inventory.put("hasType",type!=null);
+        inventory.put("required",required);
+        inventory.put("available",available);
+        inventory.put("canAccept",type!=null&&enough);
+        if(type!=null&&!enough)inventory.put("automaticRejectionReason",STOCK_SHORTAGE);
+        return inventory;
+    }
+
+    private static boolean awaitingHandover(Map<String,Object> request) {
+        return List.of("PREPARING","READY").contains(request.get("status"));
+    }
+
+    List<Map<String,Object>> handoverAssets(Map<String,Object> request) {
+        if(!awaitingHandover(request))return List.of();
+        UUID requestId=uuid(request.get("id").toString());
+        UUID type=equipmentType(request);
+        String query="SELECT a.id,a.code,a.name,a.equipment_group_id FROM equipment_assets a WHERE "+AVAILABLE_ASSET;
+        var assets=type==null?d.rows(query+" ORDER BY a.code"):d.rows(query+" AND a.equipment_group_id=? ORDER BY a.code",type);
+        var availableByType=new HashMap<UUID,Long>();
+        return assets.stream().filter(asset->{
+            UUID assetType=equipmentType(asset);
+            return assetType==null||availableByType.computeIfAbsent(assetType,group->availableToRequest(group,requestId))>0;
+        }).toList();
+    }
+
+    Map<String,Object> handoverLimits(Map<String,Object> request,long delivered) {
+        var limits=new LinkedHashMap<String,Object>();
+        limits.put("remainingQuantity",handoverRemaining(request,delivered));
+        if(request.get("classId")!=null){
+            LocalDate endsOn=handoverCourseEnd(uuid(request.get("classId").toString()));
+            if(endsOn!=null){
+                limits.put("courseEndsOn",endsOn.toString());
+                limits.put("latestReturnDueAt",endsOn.atTime(23,59).atZone(EQUIPMENT_ZONE).toOffsetDateTime().toString());
+            }
+        }
+        return limits;
+    }
+
+    private static long handoverRemaining(Map<String,Object> request,long delivered) {
+        return Math.max(0,((Number)request.get("quantity")).longValue()-delivered);
+    }
+
+    private LocalDate handoverCourseEnd(UUID classId) {
+        var schedule=d.one("""
+                SELECT cl.ends_on,cl.starts_on,co.duration_months,
+                       CASE WHEN cl.ends_on IS NULL THEN
+                         (SELECT MAX(s.ends_at) FROM training_sessions s WHERE s.class_id=cl.id)
+                       END AS last_session_end
+                FROM training_classes cl LEFT JOIN training_courses co ON co.id=cl.course_id
+                WHERE cl.id=?
+                """,classId);
+        if(schedule.get("endsOn")!=null)return LocalDate.parse(schedule.get("endsOn").toString());
+
+        LocalDate lastSession=schedule.get("lastSessionEnd")==null?null
+                :OffsetDateTime.parse(schedule.get("lastSessionEnd").toString()).atZoneSameInstant(EQUIPMENT_ZONE).toLocalDate();
+        if(schedule.get("startsOn")!=null&&schedule.get("durationMonths") instanceof Number duration){
+            LocalDate expectedEnd=LocalDate.parse(schedule.get("startsOn").toString()).plusMonths(duration.longValue());
+            return lastSession!=null&&lastSession.isAfter(expectedEnd)?lastSession:expectedEnd;
+        }
+        return lastSession;
+    }
+
+    private OffsetDateTime handoverReturnDue(Map<String,Object> input,OffsetDateTime received,UUID classId) {
+        OffsetDateTime due=instant(input,"returnDueAt",true);
+        LocalDate endsOn=handoverCourseEnd(classId);
+        if(endsOn!=null&&received.atZoneSameInstant(EQUIPMENT_ZONE).toLocalDate().isAfter(endsOn))
+            throw invalid("receivedAt","Ngày bàn giao không được sau ngày kết thúc lớp ("+endsOn.format(RETURN_DATE_LABEL)+").");
+        if(due.isBefore(received))throw invalid("returnDueAt","Hạn trả không được trước thời điểm bàn giao.");
+        if(endsOn!=null&&due.atZoneSameInstant(EQUIPMENT_ZONE).toLocalDate().isAfter(endsOn))
+            throw invalid("returnDueAt","Hạn trả không được sau ngày kết thúc lớp ("+endsOn.format(RETURN_DATE_LABEL)+").");
+        return due;
+    }
+
     public Map<String,Object> requestState(String id,Map<String,Object> p,User u,String action){
-        role(u,"IT_SUPPORT");UUID key=uuid(id);var r=d.record("requests",id,u);d.lock("equipment_requests",key,p);String before=r.get("status").toString();
-        String next=switch(action){case "prepare"->"PREPARING";case "ready"->"READY";case "reject"->"REJECTED";default->throw invalid("action","Thao tác không hợp lệ");};
-        if(!((before.equals("NEW")&&List.of("PREPARING","REJECTED").contains(next))||(before.equals("PREPARING")&&List.of("READY","REJECTED").contains(next))))throw conflict("Trạng thái yêu cầu không cho phép thao tác này");
-        d.jdbc.update("UPDATE equipment_requests SET status=?,version=version+1 WHERE id=?",next,key);return saved("EquipmentRequestDetail_IT",key);
+        role(u,"IT_SUPPORT");
+        UUID key=uuid(id);
+        d.lock("equipment_requests",key,p);
+        var request=d.record("requests",id,u);
+        if(!"NEW".equals(request.get("status")))throw conflict("Yêu cầu đã được xử lý. Hãy tải lại thông tin.");
+        UUID type=equipmentType(request);
+        if(type!=null)lockEquipmentTypes(List.of(type));
+        long required=((Number)request.get("quantity")).longValue();
+        boolean shortage=type!=null&&availableToRequest(type,key)<required;
+        if(action.equals("prepare")){
+            if(type==null)throw conflict("Yêu cầu chưa có loại thiết bị. Giảng viên cần gửi lại yêu cầu có chọn loại thiết bị.");
+            if(shortage)throw conflict(STOCK_SHORTAGE+". Hãy kiểm tra lại tồn kho.");
+            d.jdbc.update("UPDATE equipment_requests SET status='PREPARING',version=version+1 WHERE id=?",key);
+            return Map.of("screen","EquipmentRequestDetail_IT","id",id,"notice","Đã tiếp nhận yêu cầu. Có thể chuẩn bị bàn giao.");
+        }
+        if(!action.equals("reject"))throw invalid("action","Thao tác không hợp lệ");
+        if(!shortage&&Boolean.TRUE.equals(p.get("automaticRejection")))
+            throw conflict("Tồn kho đã thay đổi. Hãy đóng hộp thoại và kiểm tra lại tồn kho.");
+        String reason=shortage?STOCK_SHORTAGE:text(p,"rejectionReason",1000,false);
+        if(reason.isBlank())throw invalid("rejectionReason","Vui lòng ghi lý do từ chối yêu cầu cấp thiết bị.");
+        d.jdbc.update("UPDATE equipment_requests SET status='REJECTED',rejection_reason=?,version=version+1 WHERE id=?",reason,key);
+        return Map.of("screen","EquipmentRequestDetail_IT","id",id,"notice","Đã từ chối yêu cầu cấp thiết bị.");
     }
     public Map<String,Object> handover(String id,Map<String,Object> p,User u){
-        role(u,"IT_SUPPORT");UUID requestId=uuid(id);var request=d.record("requests",id,u);d.lock("equipment_requests",requestId,p);
-        if(!List.of("READY","PREPARING").contains(request.get("status")))throw conflict("Yêu cầu cần được chuẩn bị trước khi bàn giao");
+        role(u,"IT_SUPPORT");UUID requestId=uuid(id);d.lock("equipment_requests",requestId,p);var request=d.record("requests",id,u);
+        if(!awaitingHandover(request))throw conflict("Cần tiếp nhận yêu cầu trước khi bàn giao thiết bị.");
         if(request.get("studentId")==null||request.get("classId")==null)throw conflict("Yêu cầu chưa có học viên và lớp nhận thiết bị");
         long student=((Number)request.get("studentId")).longValue();UUID classId=uuid(request.get("classId").toString());d.requireClassStudent(classId,student);
         var contracts=d.rows("SELECT c.* FROM training_contracts c JOIN training_enrollments e ON e.contract_id=c.id WHERE e.class_id=? AND e.student_id=? AND e.status='ACTIVE' AND c.status='ACTIVE' ORDER BY c.created_at DESC",classId,student);
@@ -184,24 +360,50 @@ public class EquipmentWorkflows {
         String evidence=text(p,"receiptEvidence",1000,true),signedBy=text(p,"signedBy",120,true);
         String studentName=d.jdbc.queryForObject("SELECT full_name FROM m_user WHERE user_id=?",String.class,student);
         if(!signedBy.equalsIgnoreCase(studentName))throw invalid("signedBy","Tên người ký nhận phải khớp học viên nhận thiết bị");
-        OffsetDateTime received=instant(p,"receivedAt",true),due=instant(p,"returnDueAt",true);if(due.isBefore(received))throw invalid("returnDueAt","Hạn trả phải sau ngày bàn giao");
+        OffsetDateTime received=instant(p,"receivedAt",true),due=handoverReturnDue(p,received,classId);
         var selected=items(p,"assets");if(selected.isEmpty())throw invalid("assets","Chọn thiết bị bàn giao");
-        long delivered=d.count("SELECT COUNT(*) FROM equipment_loans WHERE request_id=?",requestId),quantity=((Number)request.get("quantity")).longValue();
-        if(delivered+selected.size()>quantity)throw invalid("assets","Số thiết bị vượt số lượng yêu cầu còn lại");
+        long remaining=handoverRemaining(request,d.count("SELECT COUNT(*) FROM equipment_loans WHERE request_id=?",requestId));
+        if(selected.size()>remaining)throw invalid("assets","Yêu cầu còn "+remaining+" thiết bị cần bàn giao.");
         SortedSet<UUID> assetIds=new TreeSet<>();for(var a:selected)if(!assetIds.add(uuid(a,"id")))throw invalid("assets","Thiết bị bị trùng");
+        var selectedTypes=checkHandoverStock(request,requestId,assetIds);
         UUID first=null;
-        for(UUID asset:assetIds){var found=d.one("SELECT * FROM equipment_assets WHERE id=? FOR UPDATE",asset);
-            if(!"AVAILABLE".equals(found.get("status"))||d.count("SELECT COUNT(*) FROM equipment_loans WHERE asset_id=? AND returned_at IS NULL",asset)>0)throw conflict("Thiết bị không còn sẵn sàng hoặc đã được bàn giao");
+        for(UUID asset:assetIds){
+            var available=d.rows("SELECT a.equipment_group_id FROM equipment_assets a WHERE a.id=? AND "+AVAILABLE_ASSET+" FOR UPDATE",asset);
+            if(available.isEmpty()||!Objects.equals(selectedTypes.get(asset),equipmentType(available.get(0))))
+                throw conflict("Thiết bị đã đổi loại hoặc không còn sẵn sàng cấp phát. Hãy tải lại danh sách.");
             UUID key=UUID.randomUUID();if(first==null)first=key;
             d.jdbc.update("INSERT INTO equipment_loans(id,asset_id,student_id,class_id,received_at,return_due_at,deposit_amount,return_status,request_id,contract_id,handed_over_by,receipt_evidence) VALUES (?,?,?,?,?,?,0,'ACTIVE',?,?,?,?)",key,asset,student,classId,received,due,requestId,contractId,u.id,evidence);
             d.jdbc.update("UPDATE equipment_assets SET status='ASSIGNED',version=version+1 WHERE id=?",asset);
         }
-        d.jdbc.update("UPDATE equipment_requests SET status=?,version=version+1 WHERE id=?",delivered+selected.size()==quantity?"DELIVERED":"READY",requestId);
+        d.jdbc.update("UPDATE equipment_requests SET status=?,version=version+1 WHERE id=?",selected.size()==remaining?"DELIVERED":request.get("status"),requestId);
         training.notify(student,"Biên bản bàn giao thiết bị","Thiết bị đã được bàn giao và lưu minh chứng ký nhận.","StudentAssetReceipt",first.toString(),u);
         return saved("AssetHandover_Receipt",first);
     }
+
+    private Map<UUID,UUID> checkHandoverStock(Map<String,Object> request,UUID requestId,Set<UUID> assets) {
+        UUID requestedType=equipmentType(request);
+        var selectedTypes=new HashMap<UUID,UUID>();
+        var quantities=new HashMap<UUID,Integer>();
+        for(UUID asset:assets){
+            UUID type=equipmentType(d.one("SELECT equipment_group_id FROM equipment_assets WHERE id=?",asset));
+            if(requestedType!=null&&!requestedType.equals(type))
+                throw invalid("assets","Chỉ bàn giao thiết bị thuộc loại đã chọn trong yêu cầu.");
+            selectedTypes.put(asset,type);
+            if(type!=null)quantities.merge(type,1,Integer::sum);
+        }
+        lockEquipmentTypes(quantities.keySet());
+        for(var quantity:quantities.entrySet())
+            if(availableToRequest(quantity.getKey(),requestId)<quantity.getValue())
+                throw conflict("Tồn kho không còn đủ cho số thiết bị đã chọn. Hãy tải lại danh sách.");
+        return selectedTypes;
+    }
+
     public Map<String,Object> maintenance(String id,Map<String,Object> p,User u){
-        role(u,"IT_SUPPORT");UUID asset=uuid(p,"assetId");d.record("assets",asset.toString(),u);d.one("SELECT id FROM equipment_assets WHERE id=? FOR UPDATE",asset);
+        role(u,"IT_SUPPORT");UUID asset=uuid(p,"assetId");
+        UUID type=equipmentType(d.record("assets",asset.toString(),u));
+        if(type!=null)lockEquipmentTypes(List.of(type));
+        d.one("SELECT id FROM equipment_assets WHERE id=? FOR UPDATE",asset);
+        requireUnchangedAssetType(asset,type);
         if(d.count("SELECT COUNT(*) FROM equipment_loans WHERE asset_id=? AND returned_at IS NULL",asset)>0)throw conflict("Thu hồi thiết bị trước khi chuyển vào kho bảo trì");
         long owner=number(p,"ownerId",1,Long.MAX_VALUE);d.requireRoleId(owner,5);UUID key=UUID.randomUUID();
         d.jdbc.update("INSERT INTO asset_maintenance(id,asset_id,reported_by,owner_id,source,maintenance_type,discovered_on,description,due_on,note) VALUES (?,?,?,?,?,?,?,?,?,?)",key,asset,u.id,owner,text(p,"source",120,true),text(p,"maintenanceType",80,true),date(p,"discoveredOn",true),text(p,"description",2000,true),date(p,"dueOn",false),text(p,"note",1000,false));

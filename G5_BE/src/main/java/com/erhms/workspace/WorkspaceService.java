@@ -180,7 +180,13 @@ public class WorkspaceService {
                     finance.attachRefundReview(related,record);
                 }}
             case "assets"->{related.put("history",d.rows("SELECT l.id,l.student_id,u.full_name AS student_name,l.received_at,l.returned_at,l.return_status FROM equipment_loans l JOIN m_user u ON u.user_id=l.student_id WHERE l.asset_id=? ORDER BY l.received_at DESC",key));related.put("maintenance",d.rows("SELECT m.*,u.full_name AS owner_name FROM asset_maintenance m JOIN m_user u ON u.user_id=m.owner_id WHERE m.asset_id=? ORDER BY m.discovered_on DESC",key));}
-            case "requests"->{related.put("loans",d.rows("SELECT l.id,a.code AS asset_code,a.name AS asset_name,l.received_at,l.receipt_evidence,l.return_status FROM equipment_loans l JOIN equipment_assets a ON a.id=l.asset_id WHERE l.request_id=?",key));}
+            case "requests"->{
+                var loans=d.rows("SELECT l.id,a.code AS asset_code,a.name AS asset_name,l.received_at,l.receipt_evidence,l.return_status FROM equipment_loans l JOIN equipment_assets a ON a.id=l.asset_id WHERE l.request_id=?",key);
+                related.put("loans",loans);
+                if(code.equals("EquipmentRequestDetail_IT")&&"NEW".equals(record.get("status")))
+                    related.put("inventory",equipment.requestInventory(record));
+                if(code.equals("AssetHandover"))related.put("handover",equipment.handoverLimits(record,loans.size()));
+            }
             case "loans"->{
                 if(u.getRoleCode().equals("IT_SUPPORT")&&Set.of("ListAssetDetail","Recovery_Withdrawal").contains(code)&&record.get("contractId")!=null){
                     finance.attachRefundReview(related,d.one("SELECT id,status,student_id,version FROM training_contracts WHERE id=?",uuid(record.get("contractId").toString())));
@@ -220,8 +226,13 @@ public class WorkspaceService {
                 out.put("classes",classes);
             }
             case "TimeTable_EditSession","TimeTable_Manager","TimeTable_Conflict"->{out.put("classes",d.rows("SELECT scoped.* FROM ("+d.base("classes",u)+") scoped WHERE status IN ('PLANNED','ACTIVE') ORDER BY code"));out.put("classrooms",masters.choices("classrooms"));}
-            case "AddEquipmentRequest"->{out.put("classes",choices("classes",u));out.put("students",d.rows("SELECT DISTINCT s.user_id AS id,s.full_name AS name,e.class_id FROM training_enrollments e JOIN m_user s ON s.user_id=e.student_id JOIN training_classes c ON c.id=e.class_id WHERE e.status='ACTIVE' AND e.academic_completed_at IS NULL AND e.academic_failed_at IS NULL AND "+classScope(u,"c")));}
-            case "AssetHandover"->out.put("assets",d.rows("SELECT id,code,name FROM equipment_assets WHERE status='AVAILABLE' ORDER BY code"));
+            case "AddEquipmentRequest"->{
+                out.put("classes",choices("classes",u));
+                out.put("students",d.rows("SELECT DISTINCT s.user_id AS id,s.full_name AS name,e.class_id FROM training_enrollments e JOIN m_user s ON s.user_id=e.student_id JOIN training_classes c ON c.id=e.class_id WHERE e.status='ACTIVE' AND e.academic_completed_at IS NULL AND e.academic_failed_at IS NULL AND "+classScope(u,"c")));
+                out.put("equipmentTypes",equipment.equipmentTypes(null));
+            }
+            case "AddAsset","EditAsset"->out.put("equipmentTypes",equipment.equipmentTypes(id==null?null:uuid(id)));
+            case "AssetHandover"->out.put("assets",id==null?List.of():equipment.handoverAssets(d.record("requests",id,u)));
             case "AssetMaintenance"->{out.put("assets",choices("assets",u));out.put("itUsers",d.rows("SELECT user_id AS id,full_name AS name FROM m_user WHERE role_id=5 AND account_enabled=TRUE AND account_locked=FALSE ORDER BY full_name"));}
             case "SendNotification"->out.put("students",choices("students",u));
             case "ListPayment"->{out.put("contracts",choices("contracts",u));out.put("banks",masters.choices("banks"));}
@@ -274,7 +285,7 @@ public class WorkspaceService {
             case "ClassAttendance:save"->training.attendance(requiredId,p,u,false);
             case "ClassGradebook:save"->training.grades(requiredId,p,u,false);
             case "ClassGradebook:publish"->training.grades(requiredId,p,u,true);
-            case "EquipmentRequestDetail_IT:prepare","EquipmentRequestDetail_IT:ready","EquipmentRequestDetail_IT:reject"->equipment.requestState(requiredId,p,u,action);
+            case "EquipmentRequestDetail_IT:prepare","EquipmentRequestDetail_IT:reject"->equipment.requestState(requiredId,p,u,action);
             case "AssetDetail:complete-maintenance"->equipment.completeMaintenance(requiredId,p,u);
             case "ListAssetDetail:confirm","Recovery_Withdrawal:confirm"->{
                 var result=equipment.recover(requiredId,p,u);

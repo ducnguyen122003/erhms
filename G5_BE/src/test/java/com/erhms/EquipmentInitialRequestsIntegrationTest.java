@@ -59,6 +59,7 @@ class EquipmentInitialRequestsIntegrationTest {
     private User it;
     private UUID classId;
     private UUID otherClassId;
+    private UUID equipmentType;
     private LocalDate neededOn;
 
     @BeforeEach
@@ -68,6 +69,7 @@ class EquipmentInitialRequestsIntegrationTest {
         it = actor("IT_SUPPORT", "Bộ phận thiết bị");
         classId = classroom(lecturer, "PLANNED");
         otherClassId = classroom(otherLecturer, "ACTIVE");
+        equipmentType = equipmentType("Bộ dụng cụ");
         neededOn = LocalDate.now(ZoneId.of("Asia/Ho_Chi_Minh")).plusDays(3);
     }
 
@@ -123,7 +125,8 @@ class EquipmentInitialRequestsIntegrationTest {
         assertEquals(2, jdbc.queryForObject("""
                 SELECT COUNT(*) FROM equipment_requests WHERE class_id=? AND requested_by=?
                 AND status='NEW' AND request_type='INITIAL' AND quantity=1 AND title=? AND needed_on=? AND description=?
-                """, Integer.class, classId, lecturer.id, TITLE, neededOn, DESCRIPTION));
+                AND equipment_group_id=?
+                """, Integer.class, classId, lecturer.id, TITLE, neededOn, DESCRIPTION, equipmentType));
         assertEquals(Set.of(first.id, retry.id), new HashSet<>(jdbc.queryForList("""
                 SELECT student_id FROM equipment_requests WHERE class_id=? AND status='NEW'
                 """, Long.class, classId)));
@@ -165,6 +168,123 @@ class EquipmentInitialRequestsIntegrationTest {
                 .contentType("application/json").content(json.writeValueAsString(singleInput))).andExpect(status().isOk());
         assertEquals(2, jdbc.queryForObject("SELECT COUNT(*) FROM equipment_requests WHERE class_id=? AND quantity=1 AND request_type='INITIAL'",
                 Integer.class, classId));
+    }
+
+    @Test
+    void rejectingARequestRequiresAReasonAndShowsItToTheAssignedLecturer() throws Exception {
+        User learner = student("An", classId, "ACTIVE");
+        asset(equipmentType,"AVAILABLE");
+        String requestId = body(submitSingle(learner, "INITIAL").andExpect(status().isOk())).path("id").asText();
+        String itDetail = SCREENS + "EquipmentRequestDetail_IT/" + requestId;
+        String lecturerDetail = SCREENS + "EquipmentRequestDetail_Lecturer/" + requestId;
+        String reason = "Kho chưa có đủ bộ thực hành.";
+
+        equipmentAction(it, itDetail, "reject", Map.of("version", 0))
+                .andExpect(status().isBadRequest()).andExpect(jsonPath("$.fields.rejectionReason").exists());
+        equipmentAction(it, itDetail, "reject", Map.of("version", 0, "rejectionReason", " \n\t "))
+                .andExpect(status().isBadRequest()).andExpect(jsonPath("$.fields.rejectionReason").exists());
+        equipmentAction(lecturer, itDetail, "reject", Map.of("version", 0, "rejectionReason", reason))
+                .andExpect(status().isForbidden());
+        mvc.perform(asActor(get(itDetail), it)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.record.status").value("NEW")).andExpect(jsonPath("$.record.version").value(0));
+
+        equipmentAction(it, itDetail, "reject", Map.of("version", 0, "rejectionReason", "a".repeat(1001)))
+                .andExpect(status().isBadRequest()).andExpect(jsonPath("$.fields.rejectionReason").exists());
+        equipmentAction(it, itDetail, "reject", Map.of("version", 0, "rejectionReason", "  " + reason + "  "))
+                .andExpect(status().isOk());
+
+        mvc.perform(asActor(get(itDetail), it)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.record.status").value("REJECTED"))
+                .andExpect(jsonPath("$.record.version").value(1))
+                .andExpect(jsonPath("$.record.rejectionReason").value(reason));
+        mvc.perform(asActor(get(lecturerDetail), lecturer)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.record.rejectionReason").value(reason));
+        mvc.perform(asActor(get(lecturerDetail), otherLecturer)).andExpect(status().isNotFound());
+    }
+
+    @Test
+    void eachRequestNeedsAnActiveEquipmentType() throws Exception {
+        User learner = student("An", classId, "ACTIVE");
+        var batch = new LinkedHashMap<>(input(classId, List.of(learner.id)));
+        batch.remove("equipmentGroupId");
+        submit(lecturer,batch).andExpect(status().isBadRequest()).andExpect(jsonPath("$.fields.equipmentGroupId").exists());
+        batch.put("equipmentGroupId",UUID.randomUUID().toString());
+        submit(lecturer,batch).andExpect(status().isBadRequest()).andExpect(jsonPath("$.fields.equipmentGroupId").exists());
+        batch.put("equipmentGroupId",equipmentType.toString());
+        jdbc.update("UPDATE m_equipment_group SET status='INACTIVE' WHERE id=?",equipmentType);
+        submit(lecturer,batch).andExpect(status().isBadRequest()).andExpect(jsonPath("$.fields.equipmentGroupId").exists());
+        assertEquals(0,requestCount());
+    }
+
+    @Test
+    void acceptanceReservesTheSelectedTypeAndShortageSuppliesTheReason() throws Exception {
+        User first = student("An", classId, "ACTIVE");
+        User second = student("Bình", classId, "ACTIVE");
+        asset(equipmentType,"AVAILABLE");
+        asset(equipmentType,"MAINTENANCE");
+        asset(equipmentType("Bộ khác"),"AVAILABLE");
+        UUID borrowed=asset(equipmentType,"AVAILABLE");
+        jdbc.update("INSERT INTO equipment_loans(id,asset_id,student_id) VALUES (?,?,?)",UUID.randomUUID(),borrowed,first.id);
+
+        String acceptedId=body(submitSingle(first,"REPLACEMENT").andExpect(status().isOk())).path("id").asText();
+        assertEquals(2,jdbc.queryForObject("SELECT quantity FROM equipment_requests WHERE id=?",Integer.class,UUID.fromString(acceptedId)));
+        String detail=SCREENS+"EquipmentRequestDetail_IT/"+acceptedId;
+        mvc.perform(asActor(get(detail),it)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.related.inventory.available").value(1))
+                .andExpect(jsonPath("$.related.inventory.required").value(2))
+                .andExpect(jsonPath("$.related.inventory.canAccept").value(false));
+        equipmentAction(it,detail,"prepare",Map.of("version",0)).andExpect(status().isConflict());
+        asset(equipmentType,"AVAILABLE");
+        equipmentAction(it,detail,"prepare",Map.of("version",0)).andExpect(status().isOk());
+        mvc.perform(asActor(get(detail),it)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.record.status").value("PREPARING"))
+                .andExpect(jsonPath("$.related.inventory").doesNotExist());
+        equipmentAction(it,detail,"ready",Map.of("version",1)).andExpect(status().isForbidden());
+        equipmentAction(it,detail,"reject",Map.of("version",1,"rejectionReason","Từ chối sau khi tiếp nhận"))
+                .andExpect(status().isConflict());
+
+        String pending=body(submitSingle(second,"INITIAL").andExpect(status().isOk())).path("id").asText();
+        String pendingDetail=SCREENS+"EquipmentRequestDetail_IT/"+pending;
+        mvc.perform(asActor(get(pendingDetail),it)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.related.inventory.available").value(0))
+                .andExpect(jsonPath("$.related.inventory.automaticRejectionReason").value("Không đủ thiết bị để cấp"));
+        equipmentAction(it,pendingDetail,"prepare",Map.of("version",0)).andExpect(status().isConflict());
+        UUID restocked=asset(equipmentType,"AVAILABLE");
+        equipmentAction(it,pendingDetail,"reject",Map.of("version",0,"automaticRejection",true))
+                .andExpect(status().isConflict());
+        jdbc.update("UPDATE equipment_assets SET status='MAINTENANCE' WHERE id=?",restocked);
+        equipmentAction(it,pendingDetail,"reject",Map.of("version",0,"automaticRejection",true)).andExpect(status().isOk());
+        mvc.perform(asActor(get(SCREENS+"EquipmentRequestDetail_Lecturer/"+pending),lecturer)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.record.rejectionReason").value("Không đủ thiết bị để cấp"));
+    }
+
+    @Test
+    void requestListsShowCreationTimeAndSortNewestFirstBeforePagination() throws Exception {
+        User learner = student("An", classId, "ACTIVE");
+        OffsetDateTime first = OffsetDateTime.parse("2026-11-25T08:30:00Z");
+        long idPrefix = UUID.randomUUID().getMostSignificantBits();
+        for (int i = 1; i <= 27; i++) {
+            jdbc.update("""
+                    INSERT INTO equipment_requests(id,requested_by,class_id,title,quantity,status,student_id,created_at)
+                    VALUES (?,?,?,'Cấp thiết bị',1,?,?,?)
+                    """, new UUID(idPrefix, i), lecturer.id, classId, i % 2 == 0 ? "REJECTED" : "NEW", learner.id,
+                    first.plusMinutes(i == 26 ? 27 : i));
+        }
+        String newest = new UUID(idPrefix, 26).toString();
+        String itList = SCREENS + "ListEquipmentRequest_IT";
+        mvc.perform(asActor(get(itList), it)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.items.length()").value(25))
+                .andExpect(jsonPath("$.items[0].id").value(newest))
+                .andExpect(jsonPath("$.items[0].createdAt").value(first.plusMinutes(27).toInstant().toString()))
+                .andExpect(jsonPath("$.items[1].id").value(new UUID(idPrefix, 27).toString()));
+        mvc.perform(asActor(get(itList).param("page", "1"), it)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.items.length()").value(2))
+                .andExpect(jsonPath("$.items[0].id").value(new UUID(idPrefix, 2).toString()));
+        mvc.perform(asActor(get(itList).param("status", "REJECTED"), it)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.items[0].id").value(newest))
+                .andExpect(jsonPath("$.items[1].id").value(new UUID(idPrefix, 24).toString()));
+        mvc.perform(asActor(get(SCREENS + "ListEquipmentRequest"), lecturer)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.items[0].id").value(newest));
     }
 
     @Test
@@ -246,6 +366,19 @@ class EquipmentInitialRequestsIntegrationTest {
                 """, UUID.randomUUID(), lecturer.id, classroom, status, student.id, type);
     }
 
+    private UUID equipmentType(String name) {
+        UUID id=UUID.randomUUID();
+        jdbc.update("INSERT INTO m_equipment_group(id,code,name,name_key) VALUES (?,?,?,LOWER(?))",id,id.toString(),name,name);
+        return id;
+    }
+
+    private UUID asset(UUID type,String status) {
+        UUID id=UUID.randomUUID();
+        jdbc.update("INSERT INTO equipment_assets(id,code,name,status,equipment_group_id) VALUES (?,?,'Thiết bị thử',?,?)",
+                id,id.toString(),status,type);
+        return id;
+    }
+
     private void returnedEquipment(User student, UUID classroom) {
         UUID asset = UUID.randomUUID();
         jdbc.update("INSERT INTO equipment_assets(id,code,name,status) VALUES (?,?,'Thiết bị đã trả','AVAILABLE')",
@@ -274,11 +407,16 @@ class EquipmentInitialRequestsIntegrationTest {
 
     private Map<String, Object> input(UUID classroom, List<Long> students) {
         return Map.of("classId", classroom.toString(), "studentIds", students, "title", TITLE,
-                "quantity", 2, "neededOn", neededOn.toString(), "description", DESCRIPTION);
+                "quantity", 2, "neededOn", neededOn.toString(), "description", DESCRIPTION, "equipmentGroupId", equipmentType.toString());
     }
 
     private ResultActions submit(User actor, Map<String, Object> input) throws Exception {
         return mvc.perform(asActor(post(API), actor).with(csrf()).contentType("application/json")
+                .content(json.writeValueAsString(input)));
+    }
+
+    private ResultActions equipmentAction(User actor, String detail, String action, Map<String, Object> input) throws Exception {
+        return mvc.perform(asActor(post(detail + "/actions/" + action), actor).with(csrf()).contentType("application/json")
                 .content(json.writeValueAsString(input)));
     }
 

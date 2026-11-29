@@ -24,6 +24,30 @@ export function localDateTime(value){if(!value)return '';const date=new Date(val
 export function prepareValues(values,fields){const output={...values};for(const f of fields){if(f.type==='datetime-local')output[f.key]=values[f.key]?new Date(values[f.key]).toISOString():'';if(f.type==='number'&&values[f.key]!==''&&values[f.key]!==null&&values[f.key]!==undefined)output[f.key]=Number(values[f.key]);if(f.type==='checkbox')output[f.key]=Boolean(values[f.key]);}return output;}
 export function optionLabel(option){return [option.code||option.assetCode,option.name||option.fullName||option.studentName||option.title].filter(Boolean).join(' · ')||option.id;}
 export function Evidence({value}){const match=/^file:([0-9a-f-]{36}):(.+)$/i.exec(value||'');return match?<a className="screen-file-link" href={'/api/workspace/files/'+match[1]} download>{match[2]}</a>:<span>{value||'Chưa có minh chứng'}</span>;}
+function MultipleChoices({input,field,choices,value,onChange}){
+ const ids=(Array.isArray(value)?value:[]).map(row=>String(row.id));
+ const limit=field.maxSelections;
+ const single=limit===1;
+ function change(event){
+  let picked=Array.from(event.currentTarget.selectedOptions,option=>option.value).filter(Boolean);
+  if(limit!==undefined&&picked.length>limit){
+   const stillSelected=ids.filter(id=>picked.includes(id));
+   picked=[...new Set([...stillSelected,...picked])].slice(0,limit);
+  }
+  onChange(picked.map(id=>({id})));
+ }
+ return <>
+  <select {...input} multiple={!single} size={single?undefined:Math.min(6,Math.max(3,choices.length))}
+   value={single?(ids[0]||''):ids} onChange={change}>
+   {single&&<option value="">Chọn thiết bị bàn giao</option>}
+   {choices.map((item,index)=><option key={item.id+'-'+index} value={item.id}>
+    {optionLabel(item)}{field.source!=='assets'&&item.code&&item.name?' · '+item.code:''}
+   </option>)}
+  </select>
+  {limit>1&&<small className="admin-muted">Chọn tối đa {limit} thiết bị.</small>}
+  {!single&&limit!==0&&<small className="admin-muted">Giữ Ctrl / Command để chọn nhiều mục.</small>}
+ </>;
+}
 export function Fields({fields,values,setValue,options={},errors={},code,disabled,onUploading}){
  const [uploadError,setUploadError]=useState('');
  async function upload(event,key){const file=event.target.files?.[0];if(!file)return;setUploadError('');onUploading?.(true);try{if(file.size>2097152)throw new Error('Tệp không được vượt quá 2 MB');const data=new FormData();data.append('file',file);data.append('screen',code);const saved=await api('/api/workspace/files',{method:'POST',body:data});setValue(key,saved.reference);}catch(error){setUploadError(error.message);}finally{onUploading?.(false);event.target.value='';}}
@@ -36,13 +60,13 @@ export function Fields({fields,values,setValue,options={},errors={},code,disable
   const shared={id,name:f.key,required:f.required,disabled:disabled||f.disabled,readOnly:f.readOnly,'aria-invalid':Boolean(error),'aria-describedby':error?id+'-error':undefined};
   if(f.type==='weekdays')return <fieldset key={f.key} className="class-weekdays screen-field-wide" disabled={disabled||f.disabled}><legend>{f.label} *</legend><div>{weekdayChoices.map(day=><label key={day.id}><input type="checkbox" name={f.key} value={day.id} checked={(Array.isArray(value)?value:[]).map(Number).includes(day.id)} onChange={event=>setValue(f.key,event.target.checked?[...(Array.isArray(value)?value:[]),day.id].map(Number).sort((a,b)=>a-b):(Array.isArray(value)?value:[]).filter(current=>Number(current)!==day.id))}/>{day.name}</label>)}</div>{error&&<small className="field-error" id={id+'-error'}>{error}</small>}</fieldset>;
   return <label className={'admin-field'+(f.wide||['textarea','multi','checkbox','evidence'].includes(f.type)?' screen-field-wide':'')} key={f.key} htmlFor={id}>{f.label}{f.required&&f.type!=='checkbox'?' *':''}
-   {f.type==='select'?<select {...shared} value={value} onChange={e=>setValue(f.key,e.target.value)}><option value="">Chọn {f.label.toLowerCase()}</option>{choices.map((item,index)=>{const val=typeof item==='string'?item:item.id;return <option key={String(val)+'-'+index} value={val} disabled={Boolean(item?.disabled)}>{typeof item==='string'?display(item):optionLabel(item)+(f.source==='classes'&&classPlanYear(item)?' · Năm '+classPlanYear(item):'')}</option>;})}</select>
-   :f.type==='multi'?<select {...shared} multiple size={Math.min(6,Math.max(3,choices.length))} value={(Array.isArray(value)?value:[]).map(v=>String(v.id))} onChange={e=>setValue(f.key,[...e.target.selectedOptions].map(o=>({id:o.value})))}>{choices.map((item,index)=><option key={item.id+'-'+index} value={item.id}>{optionLabel(item)}{item.code&&item.name?' · '+item.code:''}</option>)}</select>
+   {f.type==='select'?<select {...shared} value={value} onChange={e=>setValue(f.key,e.target.value)}><option value="">{f.placeholder||('Chọn '+f.label.toLowerCase())}</option>{choices.map((item,index)=>{const val=typeof item==='string'?item:item.id;return <option key={String(val)+'-'+index} value={val} disabled={Boolean(item?.disabled)}>{typeof item==='string'?display(item):optionLabel(item)+(f.source==='classes'&&classPlanYear(item)?' · Năm '+classPlanYear(item):'')}</option>;})}</select>
+   :f.type==='multi'?<MultipleChoices input={shared} field={f} choices={choices} value={value} onChange={next=>setValue(f.key,next)}/>
    :f.type==='textarea'?<textarea {...shared} rows={4} maxLength={f.maxLength||4000} value={value} onChange={e=>setValue(f.key,e.target.value)}/>
    :f.type==='checkbox'?<span className="screen-checkbox"><input {...shared} type="checkbox" checked={Boolean(value)} onChange={e=>setValue(f.key,e.target.checked)}/>Xác nhận</span>
    :f.type==='evidence'?<><input {...shared} readOnly={f.uploadOnly||f.readOnly} type="text" maxLength={1000} value={value} placeholder={f.uploadOnly?'Chọn tệp bản scan bên dưới':'Tham chiếu hồ sơ hoặc tải minh chứng'} onChange={e=>setValue(f.key,e.target.value)}/><span className="screen-upload"><Upload size={14}/><span>Tải tệp PDF / ảnh, tối đa 2 MB</span><input type="file" accept="application/pdf,image/png,image/jpeg" required={f.uploadOnly&&!value} disabled={disabled} onChange={event=>upload(event,f.key)}/></span>{value&&<Evidence value={value}/>}</>
    :<input {...shared} type={f.type} min={f.min} max={f.max} step={f.step} pattern={f.pattern} inputMode={f.inputMode} placeholder={f.placeholder} maxLength={f.type==='number'?undefined:f.maxLength||1000} value={value} onChange={e=>setValue(f.key,e.target.value)}/>}
-   {f.type==='select'&&!Array.isArray(f.source)&&choices.length===0&&<small className="admin-muted">Chưa có lựa chọn trong phạm vi được giao.</small>}{f.type==='multi'&&<small className="admin-muted">Giữ Ctrl / Command để chọn nhiều mục.</small>}
+   {f.type==='select'&&!Array.isArray(f.source)&&choices.length===0&&<small className="admin-muted">Chưa có lựa chọn trong phạm vi được giao.</small>}
    {error&&<small className="field-error" id={id+'-error'}>{error}</small>}
   </label>;
  })}</div>{uploadError&&<AdminMessage error={uploadError}/>}</>;
@@ -51,7 +75,12 @@ function initialValues(code,fields,record,related,options){const next=code==='Ad
   if(code==='EditAsset')next.status=record?.status||'AVAILABLE';
   if(code==='AddClass'){const query=new URLSearchParams(window.location.search),course=options.courses?.find(row=>String(row.id)===query.get('courseId'));next.status='PLANNED';next.courseId=course?.id||'';next.name=course?.name||'';next.capacity=course?.classCapacity??'';next.endsOn=classPlanDefaultEnd(next.startsOn,course?.durationMonths)||next.endsOn||'';next.planYear=/^\d{4}$/.test(query.get('year')||'')?Number(query.get('year')):new Date().getFullYear();next.weekdays=[];next.startTime='08:00';next.endTime='11:00';}
   if(code==='TimeTable_EditSession'&&!record?.id)next.changeNote='Xếp lịch học mới';
-  if(code==='AssetHandover'){next.receivedAt=localDateTime(new Date().toISOString());next.signedBy=record?.studentName||'';next.assets=[];}
+  if(code==='AssetHandover'){
+   next.receivedAt=localDateTime(new Date().toISOString());
+   next.returnDueAt=localDateTime(related.handover?.latestReturnDueAt);
+   next.signedBy=record?.studentName||'';
+   next.assets=[];
+  }
   if(code==='AssetMaintenance'&&record?.id)next.assetId=record.id;
   if(code==='Attendance_Correction'){next.sessionId=record?.id;next.studentId=new URLSearchParams(window.location.search).get('studentId')||'';}
   if(code==='PaymentInstruction'){next.content=related.instruction?.[0]?.content||'';next.version=related.instruction?.[0]?.version??0;}
@@ -64,6 +93,8 @@ function initialValues(code,fields,record,related,options){const next=code==='Ad
 export default function ScreenForm({code,fields,record,related={},options,user,busy,error,errors,notice,onSave,onBack,saveLabel,extra,submitDisabled=false,onLogout}){
  const dirty=useUnsavedChanges(),[values,setValues]=useState(()=>initialValues(code,fields,record,related,options)),[uploading,setUploading]=useState(false),[planError,setPlanError]=useState(''),[contractYear,setContractYear]=useState('');const ref=useRef(null);
  const initialEquipment=code==='AddEquipmentRequest'&&values.requestType==='INITIAL';
+ const handover=code==='AssetHandover'?related.handover:null;
+ const latestReturn=localDateTime(handover?.latestReturnDueAt)||undefined;
 
  const setValue=(key,value)=>{dirty.current=true;setPlanError('');if(isTrainingContract(code)&&['consultationId','courseId'].includes(key))setContractYear('');setValues(current=>{
   if(isTrainingContract(code))return changeTrainingContractValue(current,key,value,options);
@@ -79,7 +110,7 @@ export default function ScreenForm({code,fields,record,related={},options,user,b
   const prepared=code==='ContractSignature'?signingReviewPayload(values):isTrainingContract(code)&&values.templateData?{...values,templateData:editableTemplateData(values.templateData,options.contractTemplate)}:values;
   const data=prepareValues(code==='AdmissionConsultation'?consultationPayload(prepared,record.email):prepared,visibleFields);
   if(initialEquipment)data.quantity=1;
-  if(['AddAsset','EditAsset','AddEquipmentRequest'].includes(code)){delete data.equipmentGroupId;delete data.storageLocationId;}if(code==='AddAsset'){delete data.status;delete data.assetCondition;}const ok=await onSave(data,()=>{dirty.current=false;});if(ok)dirty.current=false;}
+  if(['AddAsset','EditAsset','AddEquipmentRequest'].includes(code))delete data.storageLocationId;if(code==='AddAsset'){delete data.status;delete data.assetCondition;}const ok=await onSave(data,()=>{dirty.current=false;});if(ok)dirty.current=false;}
  const batchCodes=code==='AddAsset'?assetBatchCodes(values.code,values.quantity):null;
  const contractSelection=isTrainingContract(code)?{...trainingContractSelection(values,options),savedRecord:record}:null;
  const formOptions={...options,...(contractSelection?{courses:contractSelection.courses,classes:contractSelection.classes.filter(row=>!contractYear||String(classPlanYear(row))===contractYear)}:{}),attendanceStudents:(related.attendance||[]).map(row=>({id:row.studentId,name:row.studentName}))};
@@ -94,6 +125,9 @@ export default function ScreenForm({code,fields,record,related={},options,user,b
   if(contractSelection&&field.key==='startsOn')return {...field,readOnly:true};
   if(initialEquipment&&field.key==='quantity')return {...field,readOnly:true,displayValue:1};
   if(initialEquipment&&field.key==='neededOn')return {...field,min:nextVietnamDay()};
+  if(handover&&field.key==='assets')return {...field,maxSelections:handover.remainingQuantity,disabled:handover.remainingQuantity===0};
+  if(handover&&field.key==='receivedAt')return {...field,max:latestReturn};
+  if(handover&&field.key==='returnDueAt')return {...field,min:values.receivedAt||undefined,max:latestReturn};
   if(code==='EditClass'&&field.key==='status')return {...field,source:field.source.map(status=>({id:status,name:display(status),disabled:status==='CANCELLED'&&Number(record.reservedCount)>0}))};
   if(code==='AddClass'&&field.key==='startsOn'&&Number(values.planYear)>=1900&&Number(values.planYear)<=9999)return {...field,min:values.planYear+'-01-01',max:values.planYear+'-12-31'};
   if(['AddClass','EditClass'].includes(code)&&field.key==='endsOn')return {...field,min:values.startsOn||undefined};
@@ -107,6 +141,7 @@ export default function ScreenForm({code,fields,record,related={},options,user,b
   {code==='AddClass'&&<div className="class-form-hint"><p>Chọn một trong bốn khóa đào tạo cố định, giảng viên và phòng học. Kế hoạch lớp dùng chung cho các quản lý học viên. Mã lớp được cấp tự động.</p><p>Lịch học được tạo một lần theo ngày học hằng tuần trong khoảng bắt đầu đến kết thúc. Ngày và khung giờ được chốt khi tạo lớp; kế hoạch năm sau cần tạo riêng.</p>{planningCourse&&<p>Thời lượng khóa học: {planningCourse.durationMonths} tháng. Ngày kết thúc được điền theo ngày bắt đầu; có thể điều chỉnh theo lịch học thực tế.</p>}</div>}
   {code==='AdmissionConsultation'&&<p className="admin-muted">Kiểm tra email học viên và sửa trực tiếp nếu cần cập nhật hồ sơ.</p>}
   {code==='AddAsset'&&<p className="admin-muted">Nhập tiền tố như BK để bắt đầu từ BK001, hoặc mã bắt đầu như BK006 để đánh số tiếp. Tối đa 500 thiết bị mỗi lần; tên, ngày nhập, giá trị mỗi thiết bị và phụ kiện dùng chung.</p>}
+  {handover?.courseEndsOn&&<p className="admin-muted">Hạn trả từ thời điểm bàn giao đến hết ngày <strong>{display(handover.courseEndsOn,'endsOn')}</strong>, ngày kết thúc lớp theo giờ Việt Nam.</p>}
   {selectedClass&&<div className="class-form-hint"><p><strong>{selectedClass.code} · {selectedClass.name}</strong>{classPlanYear(selectedClass)?' · Kế hoạch '+classPlanYear(selectedClass):''}</p><p>Bắt đầu học: {display(selectedClass.startsOn,'startsOn')}{selectedClass.endsOn?' · Kết thúc: '+display(selectedClass.endsOn,'endsOn'):''}</p><p>Giảng viên: {selectedClass.lecturerName||'Chưa phân công'}{selectedClass.classroomName?' · Phòng: '+selectedClass.classroomName:''}</p>{weeklyPlanLabel(selectedClass)&&<p>Lịch cố định: {weeklyPlanLabel(selectedClass)}</p>}{contractSelection&&selectedClass.remainingSlots!==undefined&&<p>Còn nhận: {selectedClass.remainingSlots} học viên</p>}</div>}
   {fixedSession&&<p className="class-form-hint">Buổi học thuộc kế hoạch đã chốt của lớp. Ngày, giờ và phòng học được giữ theo kế hoạch.</p>}
   {code==='EditClass'&&record.planFixed&&<p className="admin-muted">Chỉ điều chỉnh trạng thái, giảng viên và sĩ số. Ngày học, khung giờ và phòng học đã được chốt.</p>}

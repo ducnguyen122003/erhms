@@ -347,11 +347,31 @@ class ScreenWorkflowIntegrationTest {
  @Test void handoverRecoveryAndRefundAreAtomicScopedAndCannotBeRepeated()throws Exception{
   String ct=createContract(createCourse());importAndConfirm(ct,"TUITION",1000);importAndConfirm(ct,"DEPOSIT",200);String cl=view(manager,"ListClass",null).path("items").get(0).path("id").asText();
   String neededOn=LocalDate.now(ZoneId.of("Asia/Ho_Chi_Minh")).plusDays(3).toString();
-  String req=save(lecturer,"AddEquipmentRequest",null,values("classId",cl,"studentId",student.id,"title","Bộ thiết bị thực hành","quantity",1,"requestType","INITIAL","neededOn",neededOn,"description","Dùng trong buổi thực hành")).path("id").asText();
-  write(student,"AddEquipmentRequest",null,Map.of()).andExpect(status().isForbidden());action(it,"EquipmentRequestDetail_IT",req,"prepare",values("version",0));action(it,"EquipmentRequestDetail_IT",req,"ready",values("version",1));
-  String asset=save(it,"AddAsset",null,values("code","TS-"+UUID.randomUUID().toString().substring(0,8),"name","Bộ thực hành","serialNumber","SN1","purchasedOn","2026-11-01","recordedValue",500,"assetCondition","Tốt","accessories","Đầy đủ","status","AVAILABLE")).path("id").asText();
-  String loan=save(it,"AssetHandover",req,values("version",2,"assets",List.of(values("id",asset)),"equipmentChecked",true,"studentChecked",true,"signedBy",student.fullName,"receiptEvidence","Biên bản ký","receivedAt","2026-11-07T01:00:00Z","returnDueAt","2027-02-15T01:00:00Z")).path("id").asText();
-  read(student,"StudentAssetReceipt",loan).andExpect(status().isOk());read(otherStudent,"StudentAssetReceipt",loan).andExpect(status().isNotFound());
+  String req=save(lecturer,"AddEquipmentRequest",null,values("classId",cl,"studentId",student.id,"title","Bộ thiết bị thực hành","quantity",1,"requestType","INITIAL","equipmentGroupId",GROUP,"neededOn",neededOn,"description","Dùng trong buổi thực hành")).path("id").asText();
+  String asset=handoverAsset(), spare=handoverAsset(), wrongType=maintenanceAsset();
+  write(student,"AddEquipmentRequest",null,Map.of()).andExpect(status().isForbidden());
+  action(it,"EquipmentRequestDetail_IT",req,"prepare",values("version",0));
+  LocalDate endsOn=jdbc.queryForObject("SELECT ends_on FROM training_classes WHERE id=?",LocalDate.class,UUID.fromString(cl));
+  OffsetDateTime latestReturn=endsOn.atTime(23,59).atZone(ZoneId.of("Asia/Ho_Chi_Minh")).toOffsetDateTime();
+  read(it,"AssetHandover",req).andExpect(status().isOk()).andExpect(jsonPath("$.options.assets.length()").value(2))
+    .andExpect(jsonPath("$.related.handover.remainingQuantity").value(1))
+    .andExpect(jsonPath("$.related.handover.courseEndsOn").value(endsOn.toString()))
+    .andExpect(jsonPath("$.related.handover.latestReturnDueAt").value(latestReturn.toString()));
+  var handover=values("version",1,"assets",List.of(values("id",wrongType)),"equipmentChecked",true,"studentChecked",true,
+    "signedBy",student.fullName,"receiptEvidence","Biên bản ký","receivedAt","2026-11-07T01:00:00Z","returnDueAt",latestReturn.toString());
+  write(it,"AssetHandover",req,handover).andExpect(status().isBadRequest()).andExpect(jsonPath("$.fields.assets").exists());
+  handover.put("assets",List.of(values("id",asset),values("id",spare)));
+  write(it,"AssetHandover",req,handover).andExpect(status().isBadRequest()).andExpect(jsonPath("$.fields.assets").exists());
+  handover.put("assets",List.of(values("id",asset)));
+  handover.put("returnDueAt","2026-11-07T00:59:00Z");
+  write(it,"AssetHandover",req,handover).andExpect(status().isBadRequest()).andExpect(jsonPath("$.fields.returnDueAt").exists());
+  handover.put("returnDueAt",latestReturn.plusMinutes(1).toInstant().toString());
+  write(it,"AssetHandover",req,handover).andExpect(status().isBadRequest()).andExpect(jsonPath("$.fields.returnDueAt").exists());
+  handover.put("returnDueAt",latestReturn.toInstant().toString());
+  String loan=save(it,"AssetHandover",req,handover).path("id").asText();
+  read(student,"StudentAssetReceipt",loan).andExpect(status().isOk())
+    .andExpect(jsonPath("$.record.returnDueAt").value(latestReturn.toInstant().toString()));
+  read(otherStudent,"StudentAssetReceipt",loan).andExpect(status().isNotFound());
   write(accountant,"DepositRefund",ct,values("version",2)).andExpect(status().isConflict());
   var proposal=values("contractVersion",version(accountant,"DepositRefund",ct),"refundPercent",100,"reason","Thiết bị đầy đủ và hoạt động tốt","recipientName",student.fullName,"bankName","Vietcombank","accountNumber","0001234567");
   act(it,"ListAssetDetail",loan,"request-refund",proposal).andExpect(status().isConflict());
@@ -381,6 +401,34 @@ class ScreenWorkflowIntegrationTest {
   proposal.put("contractVersion",version(accountant,"DepositRefund",ct));
   act(it,"ListAssetDetail",loan,"request-refund",proposal).andExpect(status().isConflict());
   assertEquals(1,jdbc.queryForObject("SELECT COUNT(*) FROM deposit_settlements WHERE contract_id=?",Integer.class,UUID.fromString(ct)));assertEquals("AVAILABLE",view(it,"AssetDetail",asset).path("record").path("status").asText());
+ }
+ @Test void partialHandoverUpdatesTheRemainingQuantity()throws Exception{
+  String ct=createContract(createCourse());importAndConfirm(ct,"TUITION",1000);importAndConfirm(ct,"DEPOSIT",200);
+  String cl=view(manager,"ListClass",null).path("items").get(0).path("id").asText();
+  UUID classId=UUID.fromString(cl);
+  LocalDate startsOn=jdbc.queryForObject("SELECT starts_on FROM training_classes WHERE id=?",LocalDate.class,classId);
+  jdbc.update("UPDATE training_classes SET plan_fixed=FALSE,ends_on=NULL WHERE id=?",classId);
+  String req=save(lecturer,"AddEquipmentRequest",null,values("classId",cl,"studentId",student.id,"title","Bổ sung bộ thực hành",
+    "quantity",2,"requestType","SUPPLEMENT","equipmentGroupId",GROUP,"neededOn","2026-11-30","description","Thực hành")).path("id").asText();
+  String first=handoverAsset(),second=handoverAsset(),spare=handoverAsset();
+  action(it,"EquipmentRequestDetail_IT",req,"prepare",values("version",0));
+  var page=view(it,"AssetHandover",req);
+  var limits=page.path("related").path("handover");
+  assertEquals(2,limits.path("remainingQuantity").asInt());
+  assertEquals(startsOn.plusMonths(3).toString(),limits.path("courseEndsOn").asText());
+  var handover=values("version",1,"assets",List.of(values("id",first)),"equipmentChecked",true,"studentChecked",true,
+    "signedBy",student.fullName,"receiptEvidence","Biên bản ký","receivedAt","2026-11-07T01:00:00Z",
+    "returnDueAt",limits.path("latestReturnDueAt").asText());
+  save(it,"AssetHandover",req,handover);
+  read(it,"AssetHandover",req).andExpect(status().isOk())
+    .andExpect(jsonPath("$.related.handover.remainingQuantity").value(1));
+  handover.put("version",2);
+  handover.put("assets",List.of(values("id",second),values("id",spare)));
+  write(it,"AssetHandover",req,handover).andExpect(status().isBadRequest()).andExpect(jsonPath("$.fields.assets").exists());
+  handover.put("assets",List.of(values("id",second)));
+  save(it,"AssetHandover",req,handover);
+  read(it,"AssetHandover",req).andExpect(status().isOk()).andExpect(jsonPath("$.record.status").value("DELIVERED"))
+    .andExpect(jsonPath("$.related.handover.remainingQuantity").value(0));
  }
  @Test void notificationsAreScopedAndProposedSendRightsRemainDenied()throws Exception{
   String ct=createContract(createCourse());importAndConfirm(ct,"TUITION",1000);save(manager,"SendNotification",null,values("title","Lịch học mới","content","Kiểm tra thời khóa biểu","recipients",List.of(values("id",student.id)),"scheduledAt",""));
@@ -421,10 +469,14 @@ class ScreenWorkflowIntegrationTest {
  Map<String,String> loanFixture()throws Exception{
   String ct=createContract(createCourse());importAndConfirm(ct,"TUITION",1000);importAndConfirm(ct,"DEPOSIT",200);String cl=view(manager,"ListClass",null).path("items").get(0).path("id").asText();String en=view(manager,"AutoAssignmentReview",null).path("items").get(0).path("id").asText();
   String neededOn=LocalDate.now(ZoneId.of("Asia/Ho_Chi_Minh")).plusDays(3).toString();
-  String request=save(lecturer,"AddEquipmentRequest",null,values("classId",cl,"studentId",student.id,"title","Thiết bị học tập","quantity",1,"requestType","INITIAL","neededOn",neededOn,"description","Học thực hành")).path("id").asText();
-  action(it,"EquipmentRequestDetail_IT",request,"prepare",values("version",0));action(it,"EquipmentRequestDetail_IT",request,"ready",values("version",1));
-  String asset=save(it,"AddAsset",null,values("code","TS-"+UUID.randomUUID().toString().substring(0,8),"name","Bộ thực hành","serialNumber","SN1","purchasedOn","2026-11-01","recordedValue",500,"assetCondition","Tốt","accessories","Đầy đủ","status","AVAILABLE")).path("id").asText();
-  String loan=save(it,"AssetHandover",request,values("version",2,"assets",List.of(values("id",asset)),"equipmentChecked",true,"studentChecked",true,"signedBy",student.fullName,"receiptEvidence","Biên bản ký","receivedAt","2026-11-07T01:00:00Z","returnDueAt","2027-02-15T01:00:00Z")).path("id").asText();return Map.of("contract",ct,"class",cl,"enrollment",en,"asset",asset,"loan",loan);
+  String request=save(lecturer,"AddEquipmentRequest",null,values("classId",cl,"studentId",student.id,"title","Thiết bị học tập","quantity",1,"requestType","INITIAL","equipmentGroupId",GROUP,"neededOn",neededOn,"description","Học thực hành")).path("id").asText();
+  String asset=handoverAsset();
+  action(it,"EquipmentRequestDetail_IT",request,"prepare",values("version",0));
+  String loan=save(it,"AssetHandover",request,values("version",1,"assets",List.of(values("id",asset)),"equipmentChecked",true,"studentChecked",true,"signedBy",student.fullName,"receiptEvidence","Biên bản ký","receivedAt","2026-11-07T01:00:00Z","returnDueAt","2027-02-15T01:00:00Z")).path("id").asText();return Map.of("contract",ct,"class",cl,"enrollment",en,"asset",asset,"loan",loan);
+ }
+ String handoverAsset()throws Exception{
+  return save(it,"AddAsset",null,values("code","TS-"+UUID.randomUUID().toString().substring(0,8),"name","Bộ thực hành",
+    "equipmentGroupId",GROUP,"serialNumber","SN1","purchasedOn","2026-11-01","recordedValue",500,"accessories","Đầy đủ")).path("id").asText();
  }
  @Test void approvedDamageOffsetsDepositOnceAndTechnicalAndFinancialDutiesStaySeparate()throws Exception{
   var f=loanFixture();String loan=f.get("loan"),ct=f.get("contract");

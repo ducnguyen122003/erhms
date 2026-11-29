@@ -18,3 +18,7 @@
   margin-top: 2px;
 }
 .screen-toolbar>.screen-search input,.screen-toolbar>.screen-search~select,.screen-toolbar>.screen-search~button{height:42px;min-height:42px}
+.admin-page .admin-badge.is-danger{background:#fdebe7;color:#9b3024}
+.equipment-request-stock{display:grid;gap:8px;font-size:12px;line-height:1.6}
+.equipment-request-stock p{margin:0}
+.equipment-request-stock button{justify-self:start}

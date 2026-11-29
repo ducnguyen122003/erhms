@@ -62,32 +62,39 @@ class MasterDataIntegrationTest {
   write("ADMIN","AddClassroom",null,input("X","Mới","ACTIVE",0)).andExpect(status().isForbidden());
   mvc.perform(post(url("AddClassroom",null)).with(user(actors.get("ADMIN").email).roles("ADMIN")).contentType("application/json").content("{}")).andExpect(status().isForbidden());
  }
- @Test void assetsDoNotRequireRetiredCataloguesAndEditingPreservesHistoricalReferences()throws Exception{
+ @Test void assetsGetATypesFromInventoryAndEditingPreservesHistoricalLocations()throws Exception{
   var payload=new HashMap<String,Object>(Map.of("code","TS-01","name","Thiết bị","purchasedOn","2026-11-01","recordedValue",100,"assetCondition","Tốt","status","AVAILABLE"));
   String created=body(business("IT_SUPPORT","AddAsset",null,payload).andExpect(status().isOk()).andReturn()).path("id").asText();
-  assertEquals(1,jdbc.queryForObject("SELECT COUNT(*) FROM equipment_assets WHERE id=? AND equipment_group_id IS NULL AND storage_location_id IS NULL AND category IS NULL AND location IS NULL",Integer.class,UUID.fromString(created)));
+  UUID assignedType=jdbc.queryForObject("SELECT equipment_group_id FROM equipment_assets WHERE id=? AND storage_location_id IS NULL",UUID.class,UUID.fromString(created));
+  assertNotNull(assignedType);
   payload.put("code","TS-02");payload.put("equipmentGroupId","FORGED-OLD-GROUP");payload.put("storageLocationId","FORGED-OLD-LOCATION");payload.put("category","FORGED-CATEGORY");payload.put("location","FORGED-LOCATION");
+  business("IT_SUPPORT","AddAsset",null,payload).andExpect(status().isBadRequest()).andExpect(jsonPath("$.fields.equipmentGroupId").exists());
+  payload.put("equipmentGroupId",assignedType.toString());payload.put("name","Bộ thực hành có tên riêng");
   String ignored=body(business("IT_SUPPORT","AddAsset",null,payload).andExpect(status().isOk()).andReturn()).path("id").asText();
-  assertEquals(1,jdbc.queryForObject("SELECT COUNT(*) FROM equipment_assets WHERE id=? AND equipment_group_id IS NULL AND storage_location_id IS NULL AND category IS NULL AND location IS NULL",Integer.class,UUID.fromString(ignored)));
+  assertEquals(1,jdbc.queryForObject("SELECT COUNT(*) FROM equipment_assets WHERE id=? AND equipment_group_id=? AND storage_location_id IS NULL AND category IS NULL AND location IS NULL",Integer.class,UUID.fromString(ignored),assignedType));
   UUID group=UUID.randomUUID(),location=UUID.randomUUID(),legacy=UUID.randomUUID();
   jdbc.update("INSERT INTO m_equipment_group(id,code,name,name_key) VALUES (?,'OLD-GROUP','Nhóm cũ','nhóm cũ')",group);jdbc.update("INSERT INTO m_storage_location(id,code,name,name_key) VALUES (?,'OLD-LOCATION','Kho cũ','kho cũ')",location);
   jdbc.update("INSERT INTO equipment_assets(id,code,name,status,equipment_group_id,storage_location_id,category,location) VALUES (?,'OLD-ASSET','Thiết bị cũ','AVAILABLE',?,?,'Historical category','Historical location')",legacy,group,location);
+  payload.remove("equipmentGroupId");
   payload.put("code","OLD-ASSET");payload.put("name","Thiết bị đã cập nhật");payload.put("version",0);business("IT_SUPPORT","EditAsset",legacy.toString(),payload).andExpect(status().isOk());
   assertEquals(1,jdbc.queryForObject("SELECT COUNT(*) FROM equipment_assets WHERE id=? AND equipment_group_id=? AND storage_location_id=? AND category='Historical category' AND location='Historical location' AND name='Thiết bị đã cập nhật' AND version=1",Integer.class,legacy,group,location));
   mvc.perform(get("/api/workspace/screens/AssetDetail/"+legacy).with(user(actors.get("IT_SUPPORT").email).roles("IT_SUPPORT"))).andExpect(status().isOk()).andExpect(jsonPath("$.record.category").value("Nhóm cũ")).andExpect(jsonPath("$.record.location").value("Kho cũ"));
-  mvc.perform(get("/api/workspace/screens/AddAsset").with(user(actors.get("IT_SUPPORT").email).roles("IT_SUPPORT"))).andExpect(status().isOk()).andExpect(jsonPath("$.options.equipmentGroups").doesNotExist()).andExpect(jsonPath("$.options.storageLocations").doesNotExist());
+  mvc.perform(get("/api/workspace/screens/AddAsset").with(user(actors.get("IT_SUPPORT").email).roles("IT_SUPPORT"))).andExpect(status().isOk()).andExpect(jsonPath("$.options.equipmentTypes.length()").value(2)).andExpect(jsonPath("$.options.storageLocations").doesNotExist());
  }
 
- @Test void equipmentRequestsUseTheTypedPurposeWithoutAnEquipmentGroup()throws Exception{
+ @Test void equipmentRequestsUseTheChosenTypeAlongsideTheWrittenPurpose()throws Exception{
   UUID cl=UUID.randomUUID();User lecturer=actors.get("LECTURER"),learner=actors.get("STUDENT");
   jdbc.update("INSERT INTO training_classes(id,code,name,lecturer_id,status) VALUES (?,?, 'Lớp thực hành',?,'ACTIVE')",cl,cl.toString(),lecturer.id);
   jdbc.update("INSERT INTO training_enrollments(id,class_id,student_id,status) VALUES (?,?,?,'ACTIVE')",UUID.randomUUID(),cl,learner.id);
   String neededOn=LocalDate.now(ZoneId.of("Asia/Ho_Chi_Minh")).plusDays(3).toString();
   var request=new HashMap<String,Object>(Map.of("classId",cl.toString(),"studentId",learner.id,"title","Bộ dụng cụ sửa laptop","quantity",2,"requestType","INITIAL","neededOn",neededOn,"description","Dùng để thực hành tháo lắp laptop"));
-  request.put("equipmentGroupId","IGNORED-OLD-FIELD");request.put("groupName","IGNORED-OLD-GROUP");
+  business("LECTURER","AddEquipmentRequest",null,request).andExpect(status().isBadRequest()).andExpect(jsonPath("$.fields.equipmentGroupId").exists());
+  UUID type=UUID.randomUUID();
+  jdbc.update("INSERT INTO m_equipment_group(id,code,name,name_key) VALUES (?,'LAPTOP','Bộ sửa laptop','bộ sửa laptop')",type);
+  request.put("equipmentGroupId",type.toString());request.put("groupName","Nhãn không đáng tin cậy");
   String id=body(business("LECTURER","AddEquipmentRequest",null,request).andExpect(status().isOk()).andReturn()).path("id").asText();
-  assertEquals(1,jdbc.queryForObject("SELECT COUNT(*) FROM equipment_requests WHERE id=? AND equipment_group_id IS NULL AND group_name IS NULL AND title='Bộ dụng cụ sửa laptop' AND quantity=1 AND description='Dùng để thực hành tháo lắp laptop'",Integer.class,UUID.fromString(id)));
-  mvc.perform(get("/api/workspace/screens/AddEquipmentRequest").with(user(lecturer.email).roles("LECTURER"))).andExpect(status().isOk()).andExpect(jsonPath("$.options.equipmentGroups").doesNotExist());
+  assertEquals(1,jdbc.queryForObject("SELECT COUNT(*) FROM equipment_requests WHERE id=? AND equipment_group_id=? AND group_name IS NULL AND title='Bộ dụng cụ sửa laptop' AND quantity=1 AND description='Dùng để thực hành tháo lắp laptop'",Integer.class,UUID.fromString(id),type));
+  mvc.perform(get("/api/workspace/screens/AddEquipmentRequest").with(user(lecturer.email).roles("LECTURER"))).andExpect(status().isOk()).andExpect(jsonPath("$.options.equipmentTypes[0].id").value(type.toString()));
  }
 
  @Test void retiredEquipmentCataloguesStayBlockedEvenWithInjectedGrants()throws Exception{
