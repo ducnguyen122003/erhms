@@ -2194,11 +2194,11 @@
     "proposedRoles": [],
     "public": false,
     "scope": "Tài sản, yêu cầu từ Lecturer, bàn giao, thu hồi, bảo trì và sự cố được bộ phận IT xử lý.",
-    "actions": "IT xem yêu cầu được chuyển đến bộ phận IT; không tạo thay yêu cầu cấp ban đầu của Lecturer.",
+    "actions": "IT kiểm tra tồn kho và tiếp nhận yêu cầu theo thư mục lớp, sau đó bàn giao cho từng học viên.",
     "variant": "Biến thể của ListEquipmentRequest cho IT",
     "kind": "list",
     "functionCode": "ListEquipmentRequest_IT",
-    "description": "Yêu cầu do giảng viên gửi đến bộ phận IT.",
+    "description": "Tiếp nhận theo thư mục lớp và theo dõi bàn giao cho từng học viên.",
     "headers": [
       "YÊU CẦU / NGƯỜI TẠO",
       "LỚP",

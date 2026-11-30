@@ -1,15 +1,16 @@
 import {useEffect, useId, useRef, useState} from 'react';
 import {ArrowRight, Bell} from 'lucide-react';
 import {api} from './api';
-import {screenPath} from './screens/access';
+import {screenPath, screenRoute} from './screens/access';
 import './notification-bell.css';
 
 const listEndpoint = '/api/workspace/screens/ListNotification';
+const consultationRefreshMs = 30_000;
 const dateFormat = new Intl.DateTimeFormat('vi-VN', {
   dateStyle: 'short', timeStyle: 'short', timeZone: 'Asia/Ho_Chi_Minh',
 });
 
-export default function NotificationBell({canList, canView, canRetake, route, revision, onNavigate, onLogout}) {
+export default function NotificationBell({canList, canView, canRetake, canOpenConsultation, route, revision, onNavigate, onLogout}) {
   const [open, setOpen] = useState(false);
   const [unreadCount, setUnreadCount] = useState(null);
   const [preview, setPreview] = useState({items: null, error: false});
@@ -19,6 +20,14 @@ export default function NotificationBell({canList, canView, canRetake, route, re
   const panelId = useId();
 
   useEffect(() => { setOpen(false); }, [route, canList]);
+
+  useEffect(() => {
+    if (!canList || !canOpenConsultation) return;
+    const timer = window.setInterval(() => {
+      if (document.visibilityState === 'visible') setRefresh(value => value + 1);
+    }, consultationRefreshMs);
+    return () => window.clearInterval(timer);
+  }, [canList, canOpenConsultation]);
 
   useEffect(() => {
     if (!canList) return;
@@ -81,9 +90,9 @@ export default function NotificationBell({canList, canView, canRetake, route, re
     onNavigate(screenPath(code, id));
   }
 
-  function openRetake(item) {
-    const path=screenPath('StudentRetake',item.targetId);
-    navigate('StudentRetake',item.targetId);
+  function openLinkedRecord(item, path) {
+    setOpen(false);
+    onNavigate(path);
     if (item.readAt || window.location.pathname !== path) return;
     api(`${listEndpoint}/${item.id}/actions/read`, {method: 'POST', body: '{}'})
       .then(() => setRefresh(value => value + 1))
@@ -110,7 +119,10 @@ export default function NotificationBell({canList, canView, canRetake, route, re
           {preview.items.map(item => {
             const unread = !item.readAt;
             const time = item.scheduledAt || item.createdAt;
-            const retake = canRetake && item.targetScreen === 'StudentRetake' && item.targetId;
+            const direct = (canRetake && item.targetScreen === 'StudentRetake')
+              || (canOpenConsultation && item.targetScreen === 'ListAdmissionApplicationDetail');
+            const path = direct && item.targetId ? screenPath(item.targetScreen, item.targetId) : null;
+            const linkedRecord = path && screenRoute(path)?.id ? path : null;
             const details = <>
               <strong>{item.title}</strong>
               {item.content && <span>{item.content}</span>}
@@ -118,7 +130,7 @@ export default function NotificationBell({canList, canView, canRetake, route, re
               {unread && <span className="sr-only">Chưa đọc</span>}
             </>;
             return <li key={item.id} className={unread ? 'is-unread' : undefined}>
-              {retake || canView ? <button type="button" className="workspace-notification-item" onClick={() => retake ? openRetake(item) : navigate('ViewNotification', item.id)}>{details}</button>
+              {linkedRecord || canView ? <button type="button" className="workspace-notification-item" onClick={() => linkedRecord ? openLinkedRecord(item, linkedRecord) : navigate('ViewNotification', item.id)}>{details}</button>
                 : <div className="workspace-notification-item">{details}</div>}
             </li>;
           })}

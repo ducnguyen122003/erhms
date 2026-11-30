@@ -92,6 +92,7 @@ public class WorkspaceService {
         Map<String,Object> result=new LinkedHashMap<>();result.put("resource",resource);result.put("canWrite",canWrite(code,u));
         if(code.equals("ListAdmissionApplication"))result.put("canImport",u.getRoleCode().equals("HR"));
         if(id!=null){var record=d.record(resource,id,u);result.put("record",record);result.put("related",related(code,resource,record,u));
+            if(resource.equals("students"))StudentProfileDetails.attach(d,record);
             if(code.equals("ContractSignature"))result.put("canWrite","SIGNATURE_REVIEW".equals(record.get("status"))&&record.get("signedScanFileId")!=null);
             if(Set.of("contracts","tuition","deposits").contains(resource)){contractTemplate.attachRecord(record,u);result.put("canExportContract",pdfScreen(u)!=null&&permissions.codes(u).contains(pdfScreen(u)));}
             if(resource.equals("admissions")){

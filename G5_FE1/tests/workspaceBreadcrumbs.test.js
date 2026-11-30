@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {screens} from '../src/screens/access.js';
+import {equipmentRequestFolderPath,screens} from '../src/screens/access.js';
 import {rolesById,dashboardPath} from '../src/roles.js';
 import {breadcrumbHome,breadcrumbLocation,initialBreadcrumbTrail,restoreBreadcrumbTrail,updateBreadcrumbTrail} from '../src/workspaceBreadcrumbs.js';
 
@@ -138,6 +138,28 @@ test('direct links never invent another entity ID for student contracts or equip
  const support=actor('IT_SUPPORT'),receipt=initialBreadcrumbTrail('/screens/AssetHandover_Receipt/'+record,support,grants('IT_SUPPORT'));
  assert.deepEqual(paths(receipt),['/dashboard/it-support','/screens/ListEquipmentRequest_IT','/screens/AssetHandover_Receipt/'+record]);
  assert.equal(receipt.some(item=>item.href==='/screens/AssetHandover/'+record),false);
+});
+
+test('equipment handovers and receipts preserve the class folder on reload',()=>{
+ const support=actor('IT_SUPPORT'),functions=grants('IT_SUPPORT');
+ const folder='/screens/ListEquipmentRequest_IT?folder='+record;
+ for(const screen of ['EquipmentRequestDetail_IT','AssetHandover','AssetHandover_Receipt']){
+  const detail='/screens/'+screen+'/'+other+'?folder='+record;
+  assert.deepEqual(paths(initialBreadcrumbTrail(detail,support,functions)),['/dashboard/it-support',folder,detail]);
+ }
+});
+
+test('equipment receipt breadcrumbs keep the learner view, search and page in the class folder',()=>{
+ const support=actor('IT_SUPPORT'),functions=grants('IT_SUPPORT');
+ const filters=new URLSearchParams({equipmentView:'handover',equipmentStage:'ALL',equipmentSearch:'  Nguyễn An  ',equipmentPage:'2',equipmentLearner:'42',other:'irrelevant'});
+ const folder=equipmentRequestFolderPath(record.toUpperCase(),filters);
+ assert.equal(folder,'/screens/ListEquipmentRequest_IT?'+new URLSearchParams({folder:record,equipmentView:'handover',equipmentStage:'ALL',equipmentSearch:'Nguyễn An',equipmentPage:'2',equipmentLearner:'42'}));
+ const receipt='/screens/AssetHandover_Receipt/'+other+folder.slice(folder.indexOf('?'));
+ const trail=initialBreadcrumbTrail(receipt,support,functions);
+ assert.deepEqual(paths(trail),['/dashboard/it-support',folder,receipt]);
+ assert.equal(trail.at(-2).label,'Bàn giao theo học viên');
+ assert.deepEqual(paths(updateBreadcrumbTrail(trail,folder,support,functions)),['/dashboard/it-support',folder]);
+ assert.equal(equipmentRequestFolderPath('unassigned',filters),'/screens/ListEquipmentRequest_IT?folder=unassigned');
 });
 
 test('a learner opening a retake notice can return to their offers and continue to the new contract',()=>{

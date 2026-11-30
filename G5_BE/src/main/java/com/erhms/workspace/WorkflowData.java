@@ -18,6 +18,14 @@ public class WorkflowData {
             ORDER BY g.published_at DESC NULLS LAST,
                 CASE WHEN g.published_at IS NULL AND g.score IS NULL THEN 1 ELSE 0 END,g.id DESC
             """;
+    static final String ASSET_HAS_OPEN_LOAN="""
+            EXISTS (SELECT 1 FROM equipment_loans l WHERE l.asset_id=a.id AND l.returned_at IS NULL)
+            """;
+    static final String AVAILABLE_ASSET="a.status='AVAILABLE' AND NOT "+ASSET_HAS_OPEN_LOAN;
+    static final String EQUIPMENT_REQUEST_HOLDS_STOCK="r.status IN ('PREPARING','READY')";
+    static final String REMAINING_EQUIPMENT_REQUEST_QUANTITY="""
+            GREATEST(0,r.quantity-(SELECT COUNT(*) FROM equipment_loans l WHERE l.request_id=r.id))
+            """;
     private static final ZoneId CLASS_ZONE=ZoneId.of("Asia/Ho_Chi_Minh");
     final JdbcTemplate jdbc;
     public WorkflowData(JdbcTemplate jdbc) {this.jdbc=jdbc;}
@@ -177,6 +185,7 @@ public class WorkflowData {
     }
     public long total(String resource,User u,String q,String status){return count("SELECT COUNT(*) FROM ("+filtered(resource,u,q,status)+") results",filters(q,status).toArray());}
     public List<Map<String,Object>> statistics(String resource,User user,String q,String status){
+        if(resource.equals("assets"))return equipmentStatistics(user,q,status);
         String state=switch(resource){case "closures","assignments"->"state";case "loans"->"return_status";case "grades"->"CASE WHEN published_at IS NULL THEN 'PENDING' ELSE 'CONFIRMED' END";case "sessions"->"CASE WHEN attendance_finalized=TRUE THEN 'COMPLETED' ELSE 'PLANNED' END";default->"status";};
         var groups=rows("SELECT "+state+" AS metric_state,COUNT(*) AS count FROM ("+filtered(resource,user,q,status)+") metrics GROUP BY "+state,filters(q,status).toArray());
         long total=0,pending=0,active=0,closed=0;
@@ -185,6 +194,48 @@ public class WorkflowData {
             else if(Set.of("COMPLETED","FAILED","WITHDRAWN","RETURNED","RESOLVED","RETIRED","CLOSED","REJECTED","CANCELLED").contains(code))closed+=n;else active+=n;
         }
         return List.of(Map.of("label","Tổng bản ghi","value",total),Map.of("label","Chờ xử lý","value",pending),Map.of("label","Đang hoạt động / đã xác nhận","value",active),Map.of("label","Đã kết thúc","value",closed));
+    }
+    private List<Map<String,Object>> equipmentStatistics(User user,String q,String status){
+        // Holds are for quantities of a type. A filter can use matching stock up to that type's free balance.
+        var groups=rows("""
+                SELECT scoped_stock.*,COALESCE(warehouse.available,scoped_stock.available) AS warehouse_available,
+                       COALESCE(holds.reserved,0) AS reserved
+                FROM (
+                    SELECT equipment_group_id,COUNT(*) AS total,
+                           COUNT(CASE WHEN status='AVAILABLE' THEN 1 END) AS available,
+                           COUNT(CASE WHEN status='MAINTENANCE' THEN 1 END) AS maintenance,
+                           COUNT(CASE WHEN status='ASSIGNED' THEN 1 END) AS delivered
+                    FROM (
+                        SELECT a.equipment_group_id,CASE WHEN %s THEN 'ASSIGNED' ELSE a.status END AS status
+                        FROM (%s) a
+                    ) scoped_assets GROUP BY equipment_group_id
+                ) scoped_stock
+                LEFT JOIN (
+                    SELECT a.equipment_group_id,COUNT(*) AS available
+                    FROM equipment_assets a
+                    WHERE a.equipment_group_id IS NOT NULL AND %s GROUP BY a.equipment_group_id
+                ) warehouse ON warehouse.equipment_group_id=scoped_stock.equipment_group_id
+                LEFT JOIN (
+                    SELECT r.equipment_group_id,SUM(%s) AS reserved
+                    FROM equipment_requests r
+                    WHERE r.equipment_group_id IS NOT NULL AND %s GROUP BY r.equipment_group_id
+                ) holds ON holds.equipment_group_id=scoped_stock.equipment_group_id
+                """.formatted(ASSET_HAS_OPEN_LOAN,filtered("assets",user,q,status),AVAILABLE_ASSET,
+                REMAINING_EQUIPMENT_REQUEST_QUANTITY,EQUIPMENT_REQUEST_HOLDS_STOCK),filters(q,status).toArray());
+        long total=0,ready=0,pending=0,delivered=0;
+        for(var group:groups){
+            long available=((Number)group.get("available")).longValue();
+            long freeStock=((Number)group.get("warehouseAvailable")).longValue()-((Number)group.get("reserved")).longValue();
+            long readyInScope=Math.min(available,Math.max(0,freeStock));
+            total+=((Number)group.get("total")).longValue();
+            ready+=readyInScope;
+            pending+=available-readyInScope+((Number)group.get("maintenance")).longValue();
+            delivered+=((Number)group.get("delivered")).longValue();
+        }
+        return List.of(Map.of("label","Tổng số lượng","value",total),
+                Map.of("label","Sẵn sàng bàn giao","value",ready),
+                Map.of("label","Pending","value",pending),
+                Map.of("label","Đã bàn giao","value",delivered));
     }
     private List<Object> filters(String q,String status){var args=new ArrayList<Object>();if(!q.isEmpty())args.add("%"+q.toLowerCase(Locale.ROOT).replace("!","!!").replace("%","!%").replace("_","!_")+"%");if(!status.isEmpty())args.add(status);return args;}
     private String filtered(String resource,User u,String q,String status){

@@ -26,6 +26,7 @@ import {admissionDashboardCodes,admissionMenuActive} from './screens/admissionDa
 import WorkspaceBreadcrumbs from './WorkspaceBreadcrumbNav.jsx';
 import {breadcrumbHome,breadcrumbLocation,restoreBreadcrumbTrail,updateBreadcrumbTrail} from './workspaceBreadcrumbs.js';
 import NotificationBell from './NotificationBell';
+import ThemeToggle from './ThemeToggle';
 
 const dashboards={ADMIN:AdminDashboard,LECTURER:LecturerDashboard,STUDENT:StudentDashboard,ACCOUNTANT:AccountantDashboard,IT_SUPPORT:ITSupportDashboard,MANAGER:ManagerDashboard,HR:HRDashboard};
 const roleIcons={ADMIN:ShieldCheck,LECTURER:BookOpen,STUDENT:CalendarDays,ACCOUNTANT:Wallet,IT_SUPPORT:Wrench,MANAGER:Users,HR:BriefcaseBusiness};
@@ -40,7 +41,7 @@ export function Brand(){
  return <div className="erhms-brand"><span><Building2 size={22}/></span><div><b>BK-VTCMS</b><small title={name}>{name}</small></div></div>;
 }
 
-export default function RoleWorkspace({user,onUserUpdate,onLogout}){
+export default function RoleWorkspace({user,onUserUpdate,onLogout,theme,onToggleTheme}){
  const role=resolveRole(user),config=dashboardRoles[role],Dashboard=dashboards[role],RoleIcon=roleIcons[role]||CircleHelp;
  const [location,setLocation]=useState(workspaceLocation),[functions,setFunctions]=useState(null),[accessError,setAccessError]=useState(''),[accessReload,setAccessReload]=useState(0);
  const path=location.split(/[?#]/,1)[0],breadcrumbOwner=[user.id,user.roleId,user.role].join(':');
@@ -116,7 +117,10 @@ export default function RoleWorkspace({user,onUserUpdate,onLogout}){
   </nav><p className="erhms-nav-label erhms-personal-label">CÁ NHÂN</p><nav>{has('PROFILE')&&<button className={section==='profile'?'active':''} onClick={()=>navigate('/profile')}><UserRound size={17}/>Thông tin tài khoản</button>}</nav>
    <div className="erhms-sidebar-note-wrap"><div className="erhms-sidebar-note"><b><i/>Một hành trình học nghề</b><p>Kết nối tuyển sinh, đào tạo<br/>và quản lý thiết bị.</p></div></div></div><div className="erhms-sidebar-bottom"><div className="erhms-account"><button className="erhms-account-user" disabled={!has('PROFILE')} onClick={()=>navigate('/profile')}><span className="erhms-avatar">{initials(user.fullName)}</span><span><b>{user.fullName}</b><small>{config?.label||'Vai trò không hợp lệ'}</small></span></button><button className="icon-btn" onClick={signout} disabled={signingOut} aria-label="Đăng xuất"><LogOut size={17}/></button></div></div>
   </aside><div className="erhms-main-wrap"><header className="erhms-topbar"><button className="erhms-mobile-toggle icon-btn" onClick={()=>setMenuOpen(value=>!value)} aria-expanded={menuOpen} aria-label="Mở menu"><Menu size={21}/></button><WorkspaceBreadcrumbs trail={breadcrumbs} home={functions?breadcrumbHome(user,functions):null} onNavigate={navigate}/><span className="erhms-screen-code">{businessRoute?.screen.fe||adminSection?.[5]|| (section==='profile'?'FE-06':'FE-01')}</span><div className="erhms-topbar-actions"><time className="erhms-date">{new Intl.DateTimeFormat('vi-VN',{weekday:'long',day:'numeric',month:'long',year:'numeric',timeZone:'Asia/Ho_Chi_Minh'}).format(new Date())}</time>
-   <NotificationBell canList={canScreen('ListNotification',user,functions||[])} canView={canScreen('ViewNotification',user,functions||[])} canRetake={canScreen('StudentRetake',user,functions||[])} route={location} revision={reload} onNavigate={navigate} onLogout={onLogout}/>
+   <ThemeToggle theme={theme} onToggle={onToggleTheme}/>
+   <NotificationBell canList={canScreen('ListNotification',user,functions||[])} canView={canScreen('ViewNotification',user,functions||[])}
+    canRetake={canScreen('StudentRetake',user,functions||[])} canOpenConsultation={canScreen('ListAdmissionApplicationDetail',user,functions||[])}
+    route={location} revision={reload} onNavigate={navigate} onLogout={onLogout}/>
    <button className="erhms-avatar" onClick={()=>has('PROFILE')&&navigate('/profile')} aria-label="Mở thông tin tài khoản">{initials(user.fullName)}</button></div></header>
    <main id="workspace-main" className="erhms-main" ref={mainRef} tabIndex={-1}>{logoutError&&<div role="alert" className="error">{logoutError}</div>}{content}</main><footer className="erhms-footer"><span><ShieldCheck size={13}/>BK-VTCMS · Kết nối tuyển sinh, đào tạo và quản lý thiết bị.</span><span>{data?.updatedAt?'Cập nhật: '+new Date(data.updatedAt).toLocaleString('vi-VN',{timeZone:'Asia/Ho_Chi_Minh'}):''}</span></footer>
   </div></div>;

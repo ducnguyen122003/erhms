@@ -2,6 +2,7 @@ import {useEffect, useRef, useState} from 'react';
 import {ArrowLeft, ArrowRight, CheckCircle2, Mail, RefreshCw} from 'lucide-react';
 import {api, login} from './api';
 import {Brand} from './RoleWorkspace';
+import ThemeToggle from './ThemeToggle';
 import {resetPasswordError} from './authValidation';
 import './auth.css';
 
@@ -17,7 +18,7 @@ const descriptions = {
 const secondsLeft = deadline => Math.max(0, Math.ceil((deadline - Date.now()) / 1000));
 const duration = (value, fallback) => Number.isFinite(value) && value > 0 ? value : fallback;
 
-export default function Login({onLogin}) {
+export default function Login({onLogin, theme, onToggleTheme}) {
  const [stage, setStage] = useState('login');
  const [email, setEmail] = useState(''), [password, setPassword] = useState('');
  const [code, setCode] = useState(''), [newPassword, setNewPassword] = useState(''), [confirmation, setConfirmation] = useState('');
@@ -144,7 +145,7 @@ export default function Login({onLogin}) {
    <small>BK-VTCMS / Hệ thống quản lý đào tạo</small>
   </section>
   <main className="login-form"><div className="login-card">
-   <span className="eyebrow">KHÔNG GIAN LÀM VIỆC</span>
+   <div className="login-card-top"><span className="eyebrow">KHÔNG GIAN LÀM VIỆC</span><ThemeToggle theme={theme} onToggle={onToggleTheme}/></div>
    <h2>{titles[stage]}</h2><p className="muted">{descriptions[stage]}</p>
    {stage !== 'login' && <ol className="auth-steps" aria-label="Tiến trình đặt lại mật khẩu">{[['email', 'Email'], ['code', 'Xác nhận'], ['password', 'Mật khẩu']].map(([step, label], index) => <li key={step} aria-current={stage === step ? 'step' : undefined}><span>{index + 1}</span>{label}</li>)}</ol>}
    {['code', 'password'].includes(stage) && <div className="auth-recipient"><Mail size={17} aria-hidden="true"/><span>{email}</span><button type="button" className="auth-link" onClick={() => moveTo('email')}>Đổi email</button></div>}

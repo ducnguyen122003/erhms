@@ -3,7 +3,7 @@ import {ArrowLeft,ArrowUpRight,CalendarDays,Check,Download,Plus,RefreshCw,Search
 import {api} from '../api';
 import {dashboardRoles} from '../roles';
 import {AdminDialog,AdminLoading,AdminMessage,AdminPage,AdminPagination,AdminStats} from '../admin/AdminUI';
-import {canScreen,contractQueueReturnPath,screenPath,screens,screenTitle} from './access';
+import {canScreen,contractQueueReturnPath,equipmentRequestFolderPath,screenPath,screens,screenTitle} from './access';
 import {actionForms,columns,defaults,display,filterStates,forms,formBacks,labels,statuses,targets} from './definitions';
 import ScreenForm,{Evidence,Fields,localDateTime,optionLabel,prepareValues,useUnsavedChanges} from './ScreenForm';
 import './screens.css';
@@ -24,6 +24,7 @@ import {canProvisionContract,canReviewSignedScan,canSendContract,changeDraftSele
 import {ContractDraftDialog,ContractDraftList} from './ContractDraftList';
 import StudentContractPayment from './StudentContractPayment';
 import StudentPaymentReview from './StudentPaymentReview';
+import {StudentProfileHeader,StudentProfileSections} from './StudentProfile';
 import {DepositSettlementOverview,RefundReview,refundRequestFields,refundRequestPayload,refundRequestValues,refundTransferFields,refundTransferPayload} from './EquipmentRefund';
 import {attendanceDetailSearch,attendanceReturnSearch} from './attendanceSchedule';
 import ClosureConditions from './ClosureConditions';
@@ -78,10 +79,19 @@ export default function BusinessScreen({code,accountId:id,user,functions=[],onNa
  const [draftSelection,setDraftSelection]=useState(()=>new Map()),[draftDialog,setDraftDialog]=useState(null);
  const isReport=spec.kind==='report',record=data?.record,related=data?.related||empty,options=data?.options||empty,can=target=>canScreen(target,user,functions);
  const equipmentInventory=code==='EquipmentRequestDetail_IT'?related.inventory:null;
+ const folderClass=record&&(['EquipmentRequestDetail_IT','AssetHandover'].includes(code)||(code==='AssetHandover_Receipt'&&record.requestId))
+  ?record.classId||'unassigned':null;
+ const equipmentContext=new URLSearchParams(window.location.search);
+ const equipmentReturn=equipmentContext.get('folder')?.toLowerCase()===folderClass?equipmentContext:
+  new URLSearchParams(code==='EquipmentRequestDetail_IT'?{}:{equipmentView:'handover'});
+ const equipmentFolder=folderClass&&can('ListEquipmentRequest_IT')?equipmentRequestFolderPath(folderClass,equipmentReturn):null;
+ const equipmentFolderQuery=equipmentFolder?.split('?')[1];
  const handoverAccepted=['PREPARING','READY'].includes(record?.status);
  const handoverComplete=record?.status==='DELIVERED'||related.handover?.remainingQuantity===0;
- const handoverUnavailable=code==='AssetHandover'&&(!handoverAccepted||handoverComplete||!options.assets?.length);
+ const hasHandoverLearner=Boolean(record?.classId&&record?.studentId);
+ const handoverUnavailable=code==='AssetHandover'&&(!hasHandoverLearner||!handoverAccepted||handoverComplete||!options.assets?.length);
  const handoverMessage=handoverComplete?'Yêu cầu đã được bàn giao đủ thiết bị.'
+  :!hasHandoverLearner?'Yêu cầu cần gắn với lớp và học viên trước khi bàn giao.'
   :handoverAccepted?'Chưa có thiết bị khả dụng để bàn giao cho yêu cầu này.'
   :record?.status==='REJECTED'?'Yêu cầu này đã bị từ chối.':'Hãy tiếp nhận yêu cầu trước khi chuẩn bị bàn giao.';
  const managesContractList=code==='ListTrainingContract'&&user.role==='MANAGER';
@@ -107,6 +117,10 @@ export default function BusinessScreen({code,accountId:id,user,functions=[],onNa
   if(pending.current)return false;pending.current=true;setSaving(true);setError('');setNotice('');setFieldErrors({});setFailureCode('');const controller=new AbortController();controllerRef.current=controller;
   try{const response=await api('/api/workspace/screens/'+code+(targetId?'/'+targetId:actionName?'/new':'')+(actionName?'/actions/'+actionName:''),{method:'POST',body:JSON.stringify(values),signal:controller.signal});if(!mounted.current)return false;clearDirty?.();onChanged?.();setAction(null);const params=new URLSearchParams(window.location.search);let path=code==='TimeTable_EditSession'&&params.has('returnClassId')&&can('ClassDetail')?screenPath('ClassDetail',values.classId):destination(response);
    if(code==='Attendance_Correction'&&params.get('returnAttendance')==='1')path+='?'+attendanceDetailSearch(params);
+   if(code==='AssetHandover'&&response.screen==='AssetHandover_Receipt'){
+    if(!can(response.screen))path=equipmentFolder||window.location.pathname;
+    else if(equipmentFolderQuery)path+='?'+equipmentFolderQuery;
+   }
    if(path===window.location.pathname){if(code==='ClassGradebook')setGradebookRefreshPending(true);setRevision(current=>current+1);setNotice(response.notice);}else onNavigate(path,{notice:response.notice});return true;
   }catch(cause){if(!mounted.current||controller.signal.aborted)return false;if(cause.status===401)onLogout();else{setError(cause.message);setFailureCode(cause.code||'');setFieldErrors(cause.fields||{});if(cause.code==='TIMETABLE_CONFLICT')setFieldErrors(current=>({...current,startsAt:cause.message}));}return false;}
   finally{pending.current=false;if(mounted.current&&!controller.signal.aborted)setSaving(false);}
@@ -120,7 +134,7 @@ export default function BusinessScreen({code,accountId:id,user,functions=[],onNa
  }
  function openAction(key,title,fields=actionForms[key],override={}){setError('');setFieldErrors({});setAction({key,title,fields,override});}
  const run=(key,payload=empty)=>mutate({version:record?.version,...payload},null,key);
- function targetFor(row){if(code==='TimeTable_Conflict')return 'TimeTable_EditSession';if(code==='ListClass_Lecturer')return 'ClassDetail_Lecturer';if(code==='ListEquipmentRequest_IT')return 'EquipmentRequestDetail_IT';if(code==='StudentAssets')return 'StudentAssetReceipt';if(code==='AssetHandover_Receipt')return 'AssetHandover_Receipt';if(code==='TuitionDetail_Student')return 'TuitionDetail_Student';if(code==='PaymentStatus_Admissions')return user.role==='HR'?'PaymentStatus_Admissions':'TrainingContractDetail';if(spec.kind==='timetable'||code==='ClassGradebook')return code;return targets[data?.resource];}
+ function targetFor(row){if(code==='TimeTable_Conflict')return 'TimeTable_EditSession';if(code==='ListClass_Lecturer')return 'ClassDetail_Lecturer';if(code==='StudentAssets')return 'StudentAssetReceipt';if(code==='AssetHandover_Receipt')return 'AssetHandover_Receipt';if(code==='TuitionDetail_Student')return 'TuitionDetail_Student';if(code==='PaymentStatus_Admissions')return user.role==='HR'?'PaymentStatus_Admissions':'TrainingContractDetail';if(spec.kind==='timetable'||code==='ClassGradebook')return code;return targets[data?.resource];}
  function openRow(row){const target=targetFor(row);if(target&&can(target))go(target,row.id);}
  function rowActionLabel(row){
   if(code!=='ClassGradebook')return 'Xem chi tiết';
@@ -128,6 +142,7 @@ export default function BusinessScreen({code,accountId:id,user,functions=[],onNa
  }
  const genericBack=spec.back||formBacks[code];
  const back=()=>{
+  if(equipmentFolder){onNavigate(equipmentFolder);return;}
   if(code==='ClassGradebook'&&id){go('ClassGradebook');return;}
   if(code==='Attendance_Correction'&&can('ClassAttendance')){
    const params=new URLSearchParams(window.location.search);
@@ -166,7 +181,10 @@ export default function BusinessScreen({code,accountId:id,user,functions=[],onNa
    if(target==='ClassAttendance')continue; // A session is selected from the actual timetable below.
    if(['list','timetable','notifications','report'].includes(screens[target]?.kind))nextId=null;
    if(data.resource==='students'&&target==='TuitionDetail_Student')nextId=null;
-   if(target==='AssetHandover'&&!handoverAccepted)continue;
+   if(target==='AssetHandover'){
+    if(handoverAccepted&&hasHandoverLearner)addButton(target,label,()=>onNavigate(screenPath(target,record.id)+(equipmentFolderQuery?'?'+equipmentFolderQuery:'')));
+    continue;
+   }
    if(target==='EditClass'&&data.resource==='assignments')nextId=record.classId;
    if(target==='EditClass'&&data.resource==='classes'&&['COMPLETED','CANCELLED'].includes(record.status))continue;
    if(target==='TrainingContractDetail'&&data.resource==='students')continue;
@@ -180,7 +198,7 @@ export default function BusinessScreen({code,accountId:id,user,functions=[],onNa
   if(code==='EquipmentRequestDetail_IT'&&data.canWrite&&record.status==='NEW'){
    const automaticReason=equipmentInventory?.automaticRejectionReason;
    const rejectionFields=automaticReason?actionForms.reject.map(field=>({...field,readOnly:true})):actionForms.reject;
-   addButton('prepare','Tiếp nhận yêu cầu',()=>run('prepare'),!equipmentInventory?.canAccept);
+   if(equipmentFolder)addButton('request-folder','Mở thư mục tiếp nhận',()=>onNavigate(equipmentFolder));
    addButton('reject','Từ chối yêu cầu',()=>openAction('reject','Từ chối yêu cầu cấp thiết bị',
     rejectionFields,{rejectionReason:automaticReason||''}));
   }
@@ -253,13 +271,14 @@ export default function BusinessScreen({code,accountId:id,user,functions=[],onNa
     {!data.items?.length&&<div className="admin-empty">Chưa có dữ liệu phù hợp. Các bản ghi sẽ xuất hiện khi được cập nhật vào hệ thống.</div>}
     <AdminPagination page={data.page||0} total={data.total||0} size={25} totalPages={data.totalPages||0} onPage={page=>setFilter(current=>({...current,page}))}/></section>
    </>:record?<>
-    <section className="admin-card screen-summary"><div><span>{spec.fe}</span><h2>{record.name||record.fullName||record.title||record.code||record.studentName||spec.title}</h2><p>{record.code||record.classCode||record.contractCode||''}</p></div>{data.resource==='admissions'?<AdmissionBadges record={record}/>:(record.status||record.state||record.returnStatus)&&<Badge value={record.state||record.returnStatus||record.status} resource={data.resource}/>}</section>
+    {data.resource==='students'?<StudentProfileHeader record={record} badge={<Badge value={record.status} resource="students"/>}/>:
+    <section className="admin-card screen-summary"><div><span>{spec.fe}</span><h2>{record.name||record.fullName||record.title||record.code||record.studentName||spec.title}</h2><p>{record.code||record.classCode||record.contractCode||''}</p></div>{data.resource==='admissions'?<AdmissionBadges record={record}/>:(record.status||record.state||record.returnStatus)&&<Badge value={record.state||record.returnStatus||record.status} resource={data.resource}/>}</section>}
     {code==='TuitionDetail_Student'&&user.role==='STUDENT'&&<StudentContractPayment key={record.id} contractId={record.id} user={user} onLogout={onLogout} onUpdated={paymentUpdated}/>}
     {code==='ClassAttendance'?<Attendance record={record} related={related} editable={data.canWrite} onBack={back} onSave={(values,clear)=>mutate(values,clear,'save')} busy={saving} onCorrection={student=>{const params=attendanceDetailSearch(new URLSearchParams(window.location.search));params.set('studentId',student);onNavigate(screenPath('Attendance_Correction',id)+'?'+params);}} canCorrect={can('Attendance_Correction')}/>
     :code==='ClassGradebook'?<Gradebook key={record.id} record={record} related={related} editable={data.canWrite&&editableClass(record)} busy={saving||loading||gradebookRefreshPending} onBack={back}
      onReload={!loading&&error&&(gradebookRefreshPending||failureCode==='CONFLICT')?()=>setRevision(current=>current+1):undefined}
      onSave={(values,clear,operation)=>mutate(values,clear,operation)}/>
-    :<div className="screen-detail-grid"><section className="admin-card screen-detail"><h2>Thông tin hồ sơ</h2><Facts record={data.resource==='admissions'?{...record,enrollmentCourse:record.enrollmentCourse||'Chưa chọn'}:record} showManager={data.resource!=='classes'} hideStorageLocation={data.resource==='assets'}/>{code==='ListAdmissionApplicationDetail'&&<p className="admin-muted">{record.forwardedAt?'Khóa học đăng ký đã chốt khi chuyển hồ sơ sang học vụ.':'Có thể chọn và thay đổi khóa học đăng ký đến khi chuyển hồ sơ sang học vụ.'}</p>}{record.content&&<p className="screen-body">{record.content}</p>}{!editingProfile&&<ProfileDocuments documents={related.documents||[]} legacyEvidence={record.profileEvidence} showCompleteness={Boolean(record.documentStatus)}/>}
+    :<div className="screen-detail-grid"><section className="admin-card screen-detail">{data.resource==='students'?<StudentProfileSections record={record}/>:<><h2>Thông tin hồ sơ</h2><Facts record={data.resource==='admissions'?{...record,enrollmentCourse:record.enrollmentCourse||'Chưa chọn'}:record} showManager={data.resource!=='classes'} hideStorageLocation={data.resource==='assets'}/></>}{code==='ListAdmissionApplicationDetail'&&<p className="admin-muted">{record.forwardedAt?'Khóa học đăng ký đã chốt khi chuyển hồ sơ sang học vụ.':'Có thể chọn và thay đổi khóa học đăng ký đến khi chuyển hồ sơ sang học vụ.'}</p>}{record.content&&<p className="screen-body">{record.content}</p>}{!editingProfile&&<ProfileDocuments documents={related.documents||[]} legacyEvidence={record.profileEvidence} showCompleteness={Boolean(record.documentStatus)}/>}
      {code==='ListAdmissionApplicationDetail'&&(data.canSubmitProfile||(data.canEditProfile&&editingProfile))&&<AdmissionDocumentUpload key={record.id+':'+editingProfile} record={record} busy={saving} errors={fieldErrors} error={error} onLogout={onLogout} editing={editingProfile} initialDocuments={editingProfile?related.documents||[]:[]} onCancel={()=>setEditingProfile(false)} onSave={(values,clear)=>mutate(values,()=>{clear();setEditingProfile(false);},editingProfile?'update-profile':'submit-profile')}/>}
      {code==='TrainingContractDetail'&&<ContractSigningDetails record={record} onLogout={onLogout} disabled={saving}/>}
      {isEquipmentReturn&&record.returnedAt&&related.refundContext&&user.role==='IT_SUPPORT'&&<RefundReview context={refundContext} review={refundReview} showStatus/>}

@@ -1,5 +1,6 @@
 package com.erhms.workspace;
 
+import com.erhms.role.DashboardRole;
 import com.erhms.user.entity.User;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
@@ -142,14 +143,16 @@ public class TrainingWorkflows {
         d.one("SELECT user_id FROM m_user WHERE user_id=? FOR UPDATE",key);boolean exists=d.count("SELECT COUNT(*) FROM student_profiles WHERE user_id=?",key)>0;
         if(exists)d.lock("student_profiles",key,p);
         LocalDate birth=date(p,"dateOfBirth",true);if(birth.isAfter(LocalDate.now()))throw invalid("dateOfBirth","Ngày sinh không được ở tương lai");
-        String name=text(p,"fullName",120,true),phone=text(p,"phone",20,true),emergency=text(p,"emergencyPhone",20,false);
+        String name=StudentProfileDetails.fullName(p),phone=text(p,"phone",20,true),emergency=text(p,"emergencyPhone",20,false);
         if(!phone.matches("(?:0[0-9]{9}|\\+?84[0-9]{9})"))throw invalid("phone","Số điện thoại không hợp lệ");
         if(!emergency.isEmpty()&&!emergency.matches("(?:0[0-9]{9}|\\+?84[0-9]{9})"))throw invalid("emergencyPhone","Số điện thoại khẩn cấp không hợp lệ");
         // Login email is administered through accounts; an administrative student form cannot change credentials.
         String identity=text(p,"identityNumber",40,false),address=text(p,"address",500,true),contact=text(p,"emergencyName",120,false);
+        var details=StudentProfileDetails.changes(p);
         d.jdbc.update("UPDATE m_user SET full_name=?,phone=?,admin_version=admin_version+1 WHERE user_id=?",name,phone,key);
         if(!exists)d.jdbc.update("INSERT INTO student_profiles(user_id,date_of_birth,identity_number,address,emergency_name,emergency_phone,manager_id) VALUES (?,?,?,?,?,?,?)",key,birth,identity,address,contact,emergency,u.id);
         else d.jdbc.update("UPDATE student_profiles SET date_of_birth=?,identity_number=?,address=?,emergency_name=?,emergency_phone=?,version=version+1 WHERE user_id=?",birth,identity,address,contact,emergency,key);
+        StudentProfileDetails.save(d,key,details);
         return saved("StudentProfileDetail",key);
     }
     public Map<String,Object> contract(String id,Map<String,Object> p,User u){
@@ -551,6 +554,19 @@ public class TrainingWorkflows {
             d.jdbc.update("UPDATE training_classes SET status='COMPLETED',version=version+1 WHERE id=? AND NOT EXISTS(SELECT 1 FROM training_enrollments en WHERE en.class_id=training_classes.id AND en.closed_at IS NULL)",uuid(e.get("classId").toString()));
         }return saved("TrainingClosureDetail",key);
     }
+    public void notifyNewConsultation(UUID id, String fullName, String programName) {
+        var recipients = d.jdbc.queryForList("""
+                SELECT u.user_id FROM m_user u JOIN m_role r ON r.role_id=u.role_id
+                WHERE u.role_id=? AND r.code=? AND u.account_enabled=TRUE AND u.account_locked=FALSE
+                  AND EXISTS (SELECT 1 FROM role_function f WHERE f.role_id=u.role_id AND f.function_code='ListNotification')
+                  AND EXISTS (SELECT 1 FROM role_function f WHERE f.role_id=u.role_id AND f.function_code='ListAdmissionApplicationDetail')
+                """, Long.class, DashboardRole.HR.id(), DashboardRole.HR.name());
+        String content = fullName + " vừa đăng ký nhận tư vấn về khóa " + programName + " trên website.";
+        for (long recipient : recipients) {
+            notify(recipient, "Có học viên muốn nhận tư vấn", content, "ListAdmissionApplicationDetail", id.toString(), null);
+        }
+    }
+
     public void notify(long recipient,String title,String content,String target,String id,User sender){d.jdbc.update("INSERT INTO user_notifications(id,recipient_id,sender_id,title,content,target_screen,target_id) VALUES (?,?,?,?,?,?,?)",UUID.randomUUID(),recipient,sender==null?null:sender.id,title,content,target,id);}
     public Map<String,Object> sendNotification(Map<String,Object> p,User u){
         role(u,"MANAGER");String title=text(p,"title",160,true),content=text(p,"content",4000,true);OffsetDateTime when=instant(p,"scheduledAt",false);

@@ -1,4 +1,5 @@
 import {consultationOutcomes} from './admissionConsultation.js';
+import {studentProfileGroups} from './studentProfileFields.js';
 const field=(key,label,type='text',extra={})=>({key,label,type,...extra});
 const required=(key,label,type='text',extra={})=>field(key,label,type,{required:true,...extra});
 const select=(key,label,source,extra={})=>required(key,label,'select',{source,...extra});
@@ -23,7 +24,7 @@ export const forms={
  AddCourse:courseFields,EditCourse:courseFields,
  AddClass:[required('planYear','Năm kế hoạch','number',{min:1900,max:9999}),select('courseId','Khóa học','courses'),required('name','Tên lớp học','text',{maxLength:160}),required('startsOn','Ngày bắt đầu học','date'),required('endsOn','Ngày kết thúc học','date'),required('capacity','Sĩ số tối đa','number',{min:1,max:500}),select('lecturerId','Giảng viên phụ trách','lecturers'),select('classroomId','Phòng học','classrooms'),required('weekdays','Ngày học hằng tuần','weekdays',{wide:true}),required('startTime','Giờ bắt đầu','time'),required('endTime','Giờ kết thúc','time')],
  AdmissionConsultation:[field('email','Email học viên','email',{placeholder:'Nhập email học viên',maxLength:190}),select('channel','Hình thức liên hệ',['PHONE','EMAIL','IN_PERSON']),select('status','Kết quả tư vấn',consultationOutcomes),field('appointmentAt','Lịch hẹn liên hệ lại (nếu có)','datetime-local'),required('documentDueOn','Ngày hẹn nộp hồ sơ','date'),required('notes','Nội dung tư vấn','textarea',{maxLength:2000}),required('discontinuationReason','Lý do không tiếp tục','textarea',{maxLength:2000})],
- EditStudentProfile:[field('studentCode','Mã học viên','text',{readOnly:true}),required('fullName','Họ và tên'),required('dateOfBirth','Ngày sinh','date'),field('identityNumber','Số giấy tờ định danh'),required('phone','Số điện thoại','tel'),field('email','Email đăng nhập','email',{readOnly:true}),required('address','Địa chỉ liên hệ','textarea'),field('emergencyName','Liên hệ khẩn cấp'),field('emergencyPhone','Điện thoại khẩn cấp','tel')],
+ EditStudentProfile:studentProfileGroups.flatMap(group=>group.fields),
  AddTrainingContract:contractFields,EditTrainingContract:contractFields,
  ContractSignature:[select('decision','Kết quả kiểm tra',['APPROVE','REJECT']),field('reviewNote','Ý kiến xác nhận (nếu có)','textarea',{maxLength:1000}),field('handoverNote','Ghi chú bàn giao','textarea',{maxLength:1000})],
  EditClass:[select('status','Trạng thái lớp',['PLANNED','ACTIVE','CANCELLED']),select('lecturerId','Giảng viên','lecturers'),required('capacity','Sĩ số tối đa','number',{min:1,max:500}),required('changeNote','Lý do điều chỉnh','textarea')],

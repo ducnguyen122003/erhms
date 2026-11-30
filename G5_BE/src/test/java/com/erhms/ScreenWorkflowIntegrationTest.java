@@ -71,6 +71,42 @@ class ScreenWorkflowIntegrationTest {
   }assertEquals(85,checked);
   assertEquals(0,jdbc.queryForObject("SELECT COUNT(*) FROM role_function WHERE function_code='SendNotification' AND role_id IN(1,2,7)",Integer.class));
  }
+ @Test void studentProfileDetailsRoundTripAndRespectExistingScope()throws Exception{
+  String id=student.id.toString();
+  jdbc.update("INSERT INTO student_profiles(user_id,manager_id) VALUES (?,?)",student.id,manager.id);
+  var legacy=values("version",0,"fullName","Nguyễn Minh An","dateOfBirth","2001-05-19","phone","0912345678",
+    "address","Địa chỉ liên hệ","identityNumber","001234567890","emergencyName","Liên hệ","emergencyPhone","0912345679");
+  var input=new LinkedHashMap<>(legacy);
+  var extended=values("familyName","Nguyễn","middleName","Minh","givenName","An","gender","Nữ","ethnicity","Kinh",
+    "religion","Không","nationality","Việt Nam","alternateEmail","alternate@example.test","homePhone","024 1234 5678",
+    "province","Hà Nội","ward","Ba Đình","identityIssuedOn","2021-04-07","identityIssuePlace","Cơ quan cấp",
+    "passportNumber","A0012345","passportExpiresOn","2032-03-04","parentName","Nguyễn Văn B",
+    "parentOccupation","Kỹ thuật viên","parentWorkplace","Xưởng thực hành","parentPhone","0912345679",
+    "parentEmail","parent@example.test","parentAddress","Địa chỉ của phụ huynh","campus","Cơ sở Hà Nội",
+    "major","Kỹ thuật máy tính","cohort","K17");
+  input.putAll(extended);
+  write(otherManager,"EditStudentProfile",id,input).andExpect(status().isNotFound());
+  write(student,"EditStudentProfile",id,input).andExpect(status().isForbidden());
+  input.put("parentEmail","sai-email");
+  write(manager,"EditStudentProfile",id,input).andExpect(status().isBadRequest()).andExpect(jsonPath("$.fields.parentEmail").exists());
+  input.putAll(extended);
+  save(manager,"EditStudentProfile",id,input);
+  for(var record:List.of(view(manager,"StudentProfileDetail",id).path("record"),
+      view(student,"StudentProfileDetail_Student",null).path("record"))){
+   assertEquals("Nguyễn Minh An",record.path("fullName").asText());
+   assertEquals(student.email,record.path("email").asText());
+   assertEquals("001234567890",record.path("identityNumber").asText());
+   for(var field:extended.entrySet())assertEquals(field.getValue(),record.path(field.getKey()).asText(),field.getKey());
+  }
+  var other=view(otherStudent,"StudentProfileDetail_Student",id).path("record");
+  assertEquals(otherStudent.id,other.path("id").asLong());
+  assertFalse(other.path("parentName").isTextual());
+  assertFalse(view(manager,"ListStudent",null).path("items").get(0).has("parentEmail"));
+  legacy.put("version",1);
+  save(manager,"EditStudentProfile",id,legacy);
+  assertEquals("parent@example.test",view(manager,"StudentProfileDetail",id).path("record").path("parentEmail").asText());
+ }
+
  @Test void publicCourseCatalogueOnlyExposesPublishedContentAndNoInternalAssignment()throws Exception{
   String legacy=createCourse();mvc.perform(get("/api/public/training-courses/"+legacy)).andExpect(status().isNotFound());
   String course="64000000-0000-0000-0000-000000000001";var published=body(mvc.perform(get("/api/public/training-courses/"+course)).andExpect(status().isOk()).andReturn());assertFalse(published.has("managerId"));assertFalse(published.has("version"));

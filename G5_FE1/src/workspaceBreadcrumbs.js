@@ -1,5 +1,5 @@
 import {dashboardPath,firstAllowedPath,resolveRole,workspaceRoute} from './roles.js';
-import {contractQueueReturnPath,screenNavigation,screenPath,screenRoute,screens,screenTitle} from './screens/access.js';
+import {contractQueueReturnPath,equipmentRequestFolderPath,screenNavigation,screenPath,screenRoute,screens,screenTitle} from './screens/access.js';
 
 const origin='https://workspace.invalid';
 const forbiddenSections=new Set(['unsupported','redirect','forbidden','missing']);
@@ -27,6 +27,10 @@ function item(href,user,functions){
   if(screen.code==='AdmissionContractSigning'&&id)label='Chi tiết hợp đồng cần ký';
   else if(screen.code==='ClassGradebook'&&id)label='Bảng điểm lớp';
   else if(screen.code==='StudentRetake'&&!id)label='Lời mời học lại';
+  else if(screen.code==='ListEquipmentRequest_IT'){
+   const params=new URL(href,origin).searchParams,folder=equipmentRequestFolderPath(params.get('folder'),params);
+   label=folder.includes('equipmentView=handover')?'Bàn giao theo học viên':folder.includes('?')?'Thư mục lớp':screenTitle(screen.code,user);
+  }
   else label=screenTitle(screen.code,user);
  }
  if(!permitted(href,user,functions)&&!forbiddenSections.has(section))label='Không có quyền truy cập';
@@ -46,6 +50,10 @@ function ancestor(href,user,functions){
  if(path==='/admin/users/new'||/^\/admin\/users\/[1-9][0-9]*\/view$/.test(path))return '/admin/users';
  if(!route)return null;
  const {screen,id}=route,code=screen.code;
+ if(['EquipmentRequestDetail_IT','AssetHandover','AssetHandover_Receipt'].includes(code)){
+  const folder=equipmentRequestFolderPath(url.searchParams.get('folder'),url.searchParams);
+  if(folder.includes('?')&&permitted(folder,user,functions))return folder;
+ }
  if(code==='StudentRetake'&&id)return screenPath(code);
  if(code==='AddTrainingContract'){
   const queue=contractQueueReturnPath(url.searchParams);

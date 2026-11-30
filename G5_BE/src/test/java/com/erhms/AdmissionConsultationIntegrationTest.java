@@ -7,6 +7,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.nio.charset.StandardCharsets;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.UUID;
@@ -30,6 +31,9 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @ActiveProfiles("test")
 @Transactional
 class AdmissionConsultationIntegrationTest {
+    private static final String NOTIFICATIONS = "/api/workspace/screens/ListNotification";
+    private static final String CONSULTATION_DETAIL = "ListAdmissionApplicationDetail";
+
     @Autowired MockMvc mvc;
     @Autowired JdbcTemplate jdbc;
     @Autowired UserRepository users;
@@ -54,6 +58,74 @@ class AdmissionConsultationIntegrationTest {
     }
     JsonNode detail()throws Exception {
         return json.readTree(mvc.perform(get("/api/workspace/screens/ListAdmissionApplicationDetail/"+admission).with(user(hr.email).roles("HR"))).andExpect(status().isOk()).andReturn().getResponse().getContentAsString(StandardCharsets.UTF_8));
+    }
+
+    @Test void websiteRegistrationNotifiesEligibleAdmissionsStaffAndOpensTheNewRecord() throws Exception {
+        User otherHr = actor("HR");
+        User lockedHr = actor("HR");
+        User disabledHr = actor("HR");
+        User accountant = actor("ACCOUNTANT");
+        jdbc.update("UPDATE m_user SET account_locked=TRUE WHERE user_id=?", lockedHr.id);
+        jdbc.update("UPDATE m_user SET account_enabled=FALSE WHERE user_id=?", disabledHr.id);
+        var input = publicConsultation();
+
+        String registrationId = register(input);
+
+        for (User recipient : List.of(hr, otherHr)) {
+            var response = mvc.perform(get(NOTIFICATIONS).param("status", "UNREAD").with(user(recipient.email).roles("HR")))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.total").value(1))
+                    .andExpect(jsonPath("$.items[0].title").value("Có học viên muốn nhận tư vấn"))
+                    .andExpect(jsonPath("$.items[0].targetScreen").value(CONSULTATION_DETAIL))
+                    .andExpect(jsonPath("$.items[0].targetId").value(registrationId))
+                    .andReturn().getResponse();
+            var notice = json.readTree(response.getContentAsString(StandardCharsets.UTF_8)).path("items").get(0);
+            assertTrue(notice.path("senderId").isNull());
+            String content = notice.path("content").asText();
+            assertTrue(content.contains(input.get("fullName")));
+            assertTrue(content.contains(input.get("program_name")));
+            assertFalse(content.contains(input.get("email")));
+            assertFalse(content.contains(input.get("phone")));
+
+            mvc.perform(get("/api/workspace/screens/" + notice.path("targetScreen").asText() + "/" + notice.path("targetId").asText())
+                            .with(user(recipient.email).roles("HR")))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.record.id").value(registrationId))
+                    .andExpect(jsonPath("$.record.status").value("NEW"));
+        }
+        assertEquals(0L, jdbc.queryForObject("""
+                SELECT COUNT(*) FROM user_notifications WHERE target_id=? AND recipient_id IN (?,?,?)
+                """, Long.class, registrationId, lockedHr.id, disabledHr.id, accountant.id));
+    }
+
+    @Test void invalidRegistrationAndMissingDetailPermissionDoNotNotifyAdmissionsStaff() throws Exception {
+        var invalid = new LinkedHashMap<>(publicConsultation());
+        invalid.remove("phone");
+        submitConsultation(invalid).andExpect(status().isBadRequest());
+        mvc.perform(get(NOTIFICATIONS).param("status", "UNREAD").with(user(hr.email).roles("HR")))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.total").value(0));
+
+        jdbc.update("DELETE FROM role_function WHERE role_id=? AND function_code=?", hr.getRoleId(), CONSULTATION_DETAIL);
+        String registrationId = register(publicConsultation());
+        assertEquals(1L, jdbc.queryForObject("SELECT COUNT(*) FROM consultation_registrations WHERE id=?",
+                Long.class, UUID.fromString(registrationId)));
+        assertEquals(0L, jdbc.queryForObject("SELECT COUNT(*) FROM user_notifications WHERE target_id=?",
+                Long.class, registrationId));
+    }
+
+    private static Map<String, String> publicConsultation() {
+        return Map.of("fullName", "Học viên đăng ký tư vấn", "phone", "0912345678", "email", "learner@example.test",
+                "program_name", "Nghề sửa chữa máy tính", "contactTime", "any");
+    }
+
+    private String register(Map<String, String> input) throws Exception {
+        var response = submitConsultation(input).andExpect(status().isCreated()).andReturn().getResponse();
+        return json.readTree(response.getContentAsString(StandardCharsets.UTF_8)).path("id").asText();
+    }
+
+    private ResultActions submitConsultation(Map<String, String> input) throws Exception {
+        return mvc.perform(post("/api/public/consultations").with(csrf()).contentType("application/json")
+                .content(json.writeValueAsString(input)));
     }
 
     @Test void furtherCounsellingRequiresContentAndSupportsAnOptionalCallback()throws Exception {

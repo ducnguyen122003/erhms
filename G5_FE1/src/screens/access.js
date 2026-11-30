@@ -22,6 +22,21 @@ export function canScreen(code,user,functions=[]){
  return Boolean(s&&(s.public||(s.roles.includes(user?.role)&&functions.includes(s.functionCode))));
 }
 export function screenTitle(code,user){return code==='ClassGradebook'&&user?.role==='LECTURER'?'Nhập điểm':screens[code]?.title;}
+export function equipmentRequestFolderPath(folder,params=new URLSearchParams()){
+ const list=screenPath('ListEquipmentRequest_IT');
+ if(folder!=='unassigned'&&!/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(folder||''))return list;
+ const query=new URLSearchParams({folder:folder.toLowerCase()});
+ if(folder!=='unassigned'&&params.get('equipmentView')==='handover'){
+  query.set('equipmentView','handover');
+  const stage=params.get('equipmentStage'),search=(params.get('equipmentSearch')||'').trim().slice(0,200);
+  const page=params.get('equipmentPage'),learner=params.get('equipmentLearner');
+  if(['HANDOVER','DELIVERED','ALL'].includes(stage))query.set('equipmentStage',stage);
+  if(search)query.set('equipmentSearch',search);
+  if(/^[1-9][0-9]{0,5}$/.test(page)&&Number(page)<=100000)query.set('equipmentPage',page);
+  if(/^[1-9][0-9]{0,18}$/.test(learner))query.set('equipmentLearner',learner);
+ }
+ return list+'?'+query;
+}
 export function contractQueueReturnPath(params) {
  if (params.get('returnStage') !== 'NEEDS_CONTRACT') return null;
  const query = new URLSearchParams({stage:'NEEDS_CONTRACT'});

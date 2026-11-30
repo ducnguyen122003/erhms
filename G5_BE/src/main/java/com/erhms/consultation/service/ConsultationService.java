@@ -4,6 +4,7 @@ import com.erhms.consultation.dto.ConsultationDtos.Input;
 import com.erhms.consultation.dto.ConsultationDtos.Receipt;
 import com.erhms.consultation.entity.ConsultationRegistration;
 import com.erhms.consultation.repository.ConsultationRegistrationRepository;
+import com.erhms.workspace.TrainingWorkflows;
 import java.time.Instant;
 import java.util.UUID;
 import org.springframework.stereotype.Service;
@@ -13,9 +14,11 @@ import org.springframework.transaction.annotation.Transactional;
 public class ConsultationService {
 
     private final ConsultationRegistrationRepository registrations;
+    private final TrainingWorkflows training;
 
-    public ConsultationService(ConsultationRegistrationRepository registrations) {
+    public ConsultationService(ConsultationRegistrationRepository registrations, TrainingWorkflows training) {
         this.registrations = registrations;
+        this.training = training;
     }
 
     @Transactional
@@ -30,6 +33,7 @@ public class ConsultationService {
         registration.createdDate = Instant.now();
         registration.programName = input.programName();
         registrations.saveAndFlush(registration);
+        training.notifyNewConsultation(registration.id, registration.fullName, registration.programName);
         return new Receipt(registration.id, registration.fullName, registration.createdDate);
     }
 }

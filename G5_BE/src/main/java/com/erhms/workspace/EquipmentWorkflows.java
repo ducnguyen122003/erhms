@@ -5,6 +5,9 @@ import com.erhms.user.entity.User;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import java.math.BigDecimal;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.time.*;
 import java.time.format.DateTimeFormatter;
 import java.util.*;
@@ -19,10 +22,6 @@ public class EquipmentWorkflows {
     private static final DateTimeFormatter RETURN_DATE_LABEL = DateTimeFormatter.ofPattern("dd/MM/uuuu");
     private static final int CANDIDATE_PAGE_SIZE = 25;
     private static final String STOCK_SHORTAGE = "Không đủ thiết bị để cấp";
-    private static final String AVAILABLE_ASSET = """
-            a.status='AVAILABLE' AND NOT EXISTS (
-                SELECT 1 FROM equipment_loans l WHERE l.asset_id=a.id AND l.returned_at IS NULL)
-            """;
     private static final String INITIAL_CANDIDATES = """
             FROM training_enrollments e JOIN m_user student ON student.user_id=e.student_id
             WHERE e.class_id=? AND e.status='ACTIVE' AND e.closed_at IS NULL AND e.academic_completed_at IS NULL AND e.academic_failed_at IS NULL
@@ -224,15 +223,15 @@ public class EquipmentWorkflows {
         return key;
     }
     private long availableToRequest(UUID type,UUID requestId) {
+        String exclusion=requestId==null?"":" AND r.id<>?";
+        Object[] args=requestId==null?new Object[]{type,type}:new Object[]{type,type,requestId};
         return Math.max(0,d.count("""
-                SELECT (SELECT COUNT(*) FROM equipment_assets a WHERE a.equipment_group_id=? AND
-                """+AVAILABLE_ASSET+"""
-                ) - COALESCE((
-                    SELECT SUM(GREATEST(0,r.quantity-(SELECT COUNT(*) FROM equipment_loans l WHERE l.request_id=r.id)))
+                SELECT (SELECT COUNT(*) FROM equipment_assets a WHERE a.equipment_group_id=? AND %s) - COALESCE((
+                    SELECT SUM(%s)
                     FROM equipment_requests r
-                    WHERE r.equipment_group_id=? AND r.id<>? AND r.status IN ('PREPARING','READY')
+                    WHERE r.equipment_group_id=? AND %s%s
                 ),0)
-                """,type,type,requestId));
+                """.formatted(AVAILABLE_ASSET,REMAINING_EQUIPMENT_REQUEST_QUANTITY,EQUIPMENT_REQUEST_HOLDS_STOCK,exclusion),args));
     }
 
     Map<String,Object> requestInventory(Map<String,Object> request) {
@@ -247,6 +246,83 @@ public class EquipmentWorkflows {
         inventory.put("canAccept",type!=null&&enough);
         if(type!=null&&!enough)inventory.put("automaticRejectionReason",STOCK_SHORTAGE);
         return inventory;
+    }
+
+    private List<Map<String,Object>> pendingFolderRequests(UUID classId,boolean lock) {
+        return d.rows("""
+                SELECT id,student_id,equipment_group_id,quantity,version FROM equipment_requests
+                WHERE status='NEW' AND %s ORDER BY id%s
+                """.formatted(classId==null?"class_id IS NULL":"class_id=?",lock?" FOR UPDATE":""),
+                classId==null?new Object[0]:new Object[]{classId});
+    }
+
+    private static String pendingToken(List<Map<String,Object>> requests) {
+        try {
+            MessageDigest digest=MessageDigest.getInstance("SHA-256");
+            for(var request:requests){
+                String row=request.get("id")+":"+request.get("version")+"\n";
+                digest.update(row.getBytes(StandardCharsets.US_ASCII));
+            }
+            return HexFormat.of().formatHex(digest.digest());
+        }catch(NoSuchAlgorithmException cause){
+            throw new IllegalStateException("SHA-256 unavailable",cause);
+        }
+    }
+
+    private record FolderStock(Map<UUID,Long> quantities,long missingTypes,long missingStudents) {
+        private static FolderStock of(List<Map<String,Object>> requests) {
+            var quantities=new TreeMap<UUID,Long>();
+            long missingTypes=0,missingStudents=0;
+            for(var request:requests){
+                UUID type=equipmentType(request);
+                if(type==null)missingTypes++;
+                else quantities.merge(type,((Number)request.get("quantity")).longValue(),Long::sum);
+                if(request.get("studentId")==null)missingStudents++;
+            }
+            return new FolderStock(quantities,missingTypes,missingStudents);
+        }
+    }
+
+    Map<String,Object> folderInventory(UUID classId) {
+        var pending=pendingFolderRequests(classId,false);
+        var stock=FolderStock.of(pending);
+        var shortages=new ArrayList<Map<String,Object>>();
+        for(var entry:stock.quantities().entrySet()){
+            long available=availableToRequest(entry.getKey(),null);
+            if(available<entry.getValue()){
+                Object name=d.one("SELECT name FROM m_equipment_group WHERE id=?",entry.getKey()).get("name");
+                shortages.add(Map.of("name",name,"required",entry.getValue(),"available",available));
+            }
+        }
+        return Map.of("canAccept",classId!=null&&!pending.isEmpty()&&shortages.isEmpty()
+                        &&stock.missingTypes()==0&&stock.missingStudents()==0,
+                "shortages",shortages,"missingTypeCount",stock.missingTypes(),"missingStudentCount",stock.missingStudents(),
+                "pendingCount",pending.size(),"pendingToken",pendingToken(pending));
+    }
+
+    @Transactional
+    public Map<String,Object> acceptFolder(UUID classId,long expectedPending,String expectedToken,User actor) {
+        role(actor,"IT_SUPPORT");
+        if(classId==null)throw conflict("Hồ sơ chưa gắn lớp nên chưa thể tiếp nhận theo lớp.");
+        d.one("SELECT id FROM training_classes WHERE id=?",classId);
+        // All request workflows lock their request rows before locking equipment types.
+        var pending=pendingFolderRequests(classId,true);
+        if(pending.isEmpty())throw conflict("Lớp không còn yêu cầu chờ tiếp nhận.");
+        if(pending.size()!=expectedPending||!pendingToken(pending).equals(expectedToken))
+            throw conflict("Danh sách chờ đã thay đổi. Hãy tải lại thư mục lớp.");
+        var stock=FolderStock.of(pending);
+        if(stock.missingTypes()>0||stock.missingStudents()>0)
+            throw conflict("Có yêu cầu chưa chọn loại thiết bị hoặc chưa gắn học viên.");
+        lockEquipmentTypes(stock.quantities().keySet());
+        for(var entry:stock.quantities().entrySet())
+            if(availableToRequest(entry.getKey(),null)<entry.getValue())
+                throw conflict("Không đủ thiết bị để tiếp nhận toàn bộ yêu cầu của lớp.");
+
+        int[] updated=d.jdbc.batchUpdate("UPDATE equipment_requests SET status='PREPARING',version=version+1 WHERE id=? AND status='NEW'",
+                pending.stream().map(request->new Object[]{uuid(request.get("id").toString())}).toList());
+        if(Arrays.stream(updated).anyMatch(count->count==0))
+            throw conflict("Danh sách chờ đã thay đổi. Hãy tải lại thư mục lớp.");
+        return Map.of("acceptedCount",pending.size(),"notice","Đã tiếp nhận "+pending.size()+" yêu cầu của lớp.");
     }
 
     private static boolean awaitingHandover(Map<String,Object> request) {

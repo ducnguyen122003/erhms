@@ -30,6 +30,7 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.stream.LongStream;
 
+import static org.hamcrest.Matchers.contains;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.user;
@@ -44,6 +45,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @Transactional
 class EquipmentInitialRequestsIntegrationTest {
     private static final String API = "/api/workspace/equipment-initial-requests";
+    private static final String FOLDERS = "/api/workspace/equipment-request-folders";
     private static final String SCREENS = "/api/workspace/screens/";
     private static final String TITLE = "Bộ thực hành cho khóa mới";
     private static final String DESCRIPTION = "Dùng trong các buổi thực hành đầu khóa";
@@ -259,6 +261,44 @@ class EquipmentInitialRequestsIntegrationTest {
     }
 
     @Test
+    void inventoryCardsCountFreeStockHeldStockAndHandedOverDevices() throws Exception {
+        User learner=student("An",classId,"ACTIVE");
+        UUID ready=asset(equipmentType,"AVAILABLE");
+        asset(equipmentType,"AVAILABLE");
+        asset(equipmentType,"AVAILABLE");
+        asset(equipmentType("Bộ khác"),"AVAILABLE");
+        UUID delivered=asset(equipmentType,"ASSIGNED");
+        asset(equipmentType,"MAINTENANCE");
+        asset(equipmentType,"RETIRED");
+        UUID accepted=UUID.randomUUID();
+        jdbc.update("""
+                INSERT INTO equipment_requests(id,requested_by,class_id,title,quantity,status,student_id,equipment_group_id)
+                VALUES (?,?,?,'Yêu cầu đã tiếp nhận',2,'PREPARING',?,?),
+                       (?,?,?,'Yêu cầu chưa tiếp nhận',10,'NEW',?,?)
+                """,accepted,lecturer.id,classId,learner.id,equipmentType,
+                UUID.randomUUID(),lecturer.id,classId,learner.id,equipmentType);
+        jdbc.update("INSERT INTO equipment_loans(id,asset_id,student_id,request_id) VALUES (?,?,?,?)",
+                UUID.randomUUID(),delivered,learner.id,accepted);
+
+        String path=SCREENS+"ListAsset";
+        mvc.perform(asActor(get(path),it)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.stats[*].label",contains("Tổng số lượng","Sẵn sàng bàn giao","Pending","Đã bàn giao")))
+                .andExpect(jsonPath("$.stats[*].value",contains(7,3,2,1)));
+        mvc.perform(asActor(get(path).param("status","AVAILABLE"),it)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.stats[*].value",contains(4,3,1,0)));
+        mvc.perform(asActor(get(path).param("q",ready.toString()),it)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.stats[*].value",contains(1,1,0,0)));
+        mvc.perform(asActor(get(path).param("status","RETIRED"),it)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.stats[*].value",contains(1,0,0,0)));
+        mvc.perform(asActor(get(path).param("q","không tìm thấy"),it)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.stats[*].value",contains(0,0,0,0)));
+
+        jdbc.update("UPDATE equipment_requests SET quantity=10 WHERE id=?",accepted);
+        mvc.perform(asActor(get(path),it)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.stats[*].value",contains(7,1,4,1)));
+    }
+
+    @Test
     void requestListsShowCreationTimeAndSortNewestFirstBeforePagination() throws Exception {
         User learner = student("An", classId, "ACTIVE");
         OffsetDateTime first = OffsetDateTime.parse("2026-11-25T08:30:00Z");
@@ -285,6 +325,153 @@ class EquipmentInitialRequestsIntegrationTest {
                 .andExpect(jsonPath("$.items[1].id").value(new UUID(idPrefix, 24).toString()));
         mvc.perform(asActor(get(SCREENS + "ListEquipmentRequest"), lecturer)).andExpect(status().isOk())
                 .andExpect(jsonPath("$.items[0].id").value(newest));
+    }
+
+    @Test
+    void equipmentFoldersGroupLearnersByClassAndKeepUnassignedHistoryVisible() throws Exception {
+        User first = student("An trong lớp", classId, "ACTIVE");
+        User second = student("Bình trong lớp", classId, "ACTIVE");
+        User other = student("Chi lớp khác", otherClassId, "ACTIVE");
+        UUID firstRequest = folderRequest(classId, first, equipmentType, "NEW", "Yêu cầu cho An");
+        folderRequest(classId, second, equipmentType, "PREPARING", "Yêu cầu cho Bình");
+        folderRequest(classId, second, equipmentType, "READY", "Yêu cầu đã chuẩn bị");
+        folderRequest(classId, second, equipmentType, "DELIVERED", "Yêu cầu đã bàn giao");
+        folderRequest(classId, second, equipmentType, "REJECTED", "Yêu cầu đã từ chối");
+        folderRequest(otherClassId, other, equipmentType, "NEW", "Yêu cầu lớp khác");
+        UUID legacy = folderRequest(null, first, null, "NEW", "Yêu cầu chưa có lớp");
+
+        mvc.perform(asActor(get(FOLDERS), it)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.total").value(3));
+        mvc.perform(asActor(get(FOLDERS).param("q", classId.toString()), it)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.total").value(1))
+                .andExpect(jsonPath("$.items[0].id").value(classId.toString()))
+                .andExpect(jsonPath("$.items[0].classCode").value(classId.toString()))
+                .andExpect(jsonPath("$.items[0].className").value("Lớp thực hành"))
+                .andExpect(jsonPath("$.items[0].total").value(5))
+                .andExpect(jsonPath("$.items[0].pending").value(1))
+                .andExpect(jsonPath("$.items[0].accepted").value(2))
+                .andExpect(jsonPath("$.items[0].delivered").value(1))
+                .andExpect(jsonPath("$.items[0].rejected").value(1));
+        mvc.perform(asActor(get(FOLDERS + "/" + classId).param("q", first.fullName), it))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.folder.id").value(classId.toString()))
+                .andExpect(jsonPath("$.total").value(1))
+                .andExpect(jsonPath("$.items[0].id").value(firstRequest.toString()))
+                .andExpect(jsonPath("$.items[0].studentName").value(first.fullName))
+                .andExpect(jsonPath("$.items[0].studentId").value(first.id));
+        mvc.perform(asActor(get(FOLDERS + "/" + classId).param("status", "ACCEPTED"), it))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.total").value(2));
+        mvc.perform(asActor(get(FOLDERS + "/" + classId + "/learners").param("stage", "ALL").param("q", "Yêu cầu đã chuẩn bị"), it))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.total").value(1))
+                .andExpect(jsonPath("$.items[0].studentId").value(second.id))
+                .andExpect(jsonPath("$.items[0].studentCode").value(StudentCode.fromId(second.id)))
+                .andExpect(jsonPath("$.items[0].requests.length()").value(3));
+        mvc.perform(asActor(get(FOLDERS + "/unassigned"), it)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.folder.id").value("unassigned"))
+                .andExpect(jsonPath("$.items[0].id").value(legacy.toString()))
+                .andExpect(jsonPath("$.inventory.canAccept").value(false));
+        acceptFolder(it, "unassigned", 1).andExpect(status().isConflict());
+        mvc.perform(asActor(get(FOLDERS + "/" + UUID.randomUUID()), it)).andExpect(status().isNotFound());
+        mvc.perform(asActor(get(FOLDERS), lecturer)).andExpect(status().isForbidden());
+        mvc.perform(asActor(get(FOLDERS + "/" + classId), lecturer)).andExpect(status().isForbidden());
+        mvc.perform(asActor(get(FOLDERS + "/" + classId + "/learners"), lecturer)).andExpect(status().isForbidden());
+        acceptFolder(lecturer, classId.toString(), 1, folderToken(classId.toString())).andExpect(status().isForbidden());
+    }
+
+    @Test
+    void folderAcceptanceChecksTheCombinedStockAndLeavesHandoverPerLearner() throws Exception {
+        User first = student("An", classId, "ACTIVE");
+        User second = student("Bình", classId, "ACTIVE");
+        User third = student("Chi", classId, "ACTIVE");
+        User other = student("Duy", otherClassId, "ACTIVE");
+        UUID otherType = equipmentType("Bộ thiết bị khác");
+        UUID firstRequest = folderRequest(classId, first, equipmentType, "NEW", "Yêu cầu 1");
+        UUID secondRequest = folderRequest(classId, second, equipmentType, "NEW", "Yêu cầu 2");
+        UUID thirdRequest = folderRequest(classId, third, otherType, "NEW", "Yêu cầu 3");
+        UUID rejected = folderRequest(classId, first, equipmentType, "REJECTED", "Yêu cầu cũ");
+        folderRequest(otherClassId, other, equipmentType, "NEW", "Yêu cầu lớp khác");
+        UUID firstAsset = asset(equipmentType, "AVAILABLE");
+        asset(otherType, "AVAILABLE");
+
+        String folder = FOLDERS + "/" + classId;
+        mvc.perform(asActor(get(folder), it)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.folder.pending").value(3))
+                .andExpect(jsonPath("$.inventory.canAccept").value(false))
+                .andExpect(jsonPath("$.inventory.shortages.length()").value(1))
+                .andExpect(jsonPath("$.inventory.shortages[0].name").value("Bộ dụng cụ"))
+                .andExpect(jsonPath("$.inventory.shortages[0].required").value(2))
+                .andExpect(jsonPath("$.inventory.shortages[0].available").value(1));
+        acceptFolder(it, classId.toString(), 3).andExpect(status().isConflict());
+        assertEquals(3, jdbc.queryForObject("SELECT COUNT(*) FROM equipment_requests WHERE class_id=? AND status='NEW' AND version=0",
+                Integer.class, classId));
+
+        UUID secondAsset = asset(equipmentType, "AVAILABLE");
+        mvc.perform(asActor(get(folder), it)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.inventory.canAccept").value(true));
+        acceptFolder(it, classId.toString(), 2).andExpect(status().isConflict());
+        acceptFolder(it, classId.toString(), 3).andExpect(status().isOk())
+                .andExpect(jsonPath("$.acceptedCount").value(3));
+        acceptFolder(it, classId.toString(), 3).andExpect(status().isConflict());
+        assertEquals("REJECTED", jdbc.queryForObject("SELECT status FROM equipment_requests WHERE id=?", String.class, rejected));
+        assertEquals(0, jdbc.queryForObject("SELECT COUNT(*) FROM equipment_loans", Integer.class));
+        mvc.perform(asActor(get(FOLDERS + "/" + otherClassId), it)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.folder.pending").value(1))
+                .andExpect(jsonPath("$.inventory.canAccept").value(false));
+        for (var entry : Map.of(firstRequest, first, secondRequest, second, thirdRequest, third).entrySet()) {
+            mvc.perform(asActor(get(SCREENS + "AssetHandover/" + entry.getKey()), it)).andExpect(status().isOk())
+                    .andExpect(jsonPath("$.record.studentId").value(entry.getValue().id))
+                    .andExpect(jsonPath("$.record.status").value("PREPARING"))
+                    .andExpect(jsonPath("$.record.version").value(1))
+                    .andExpect(jsonPath("$.related.handover.remainingQuantity").value(1));
+        }
+        activateContract(first);
+        activateContract(second);
+        String firstReceipt = handover(firstRequest, first, firstAsset, 1);
+        mvc.perform(asActor(get(folder + "/learners").param("stage", "DELIVERED"), it)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.total").value(1))
+                .andExpect(jsonPath("$.items[0].studentId").value(first.id))
+                .andExpect(jsonPath("$.items[0].requests[0].deliveredQuantity").value(1))
+                .andExpect(jsonPath("$.items[0].requests[0].receiptId").value(firstReceipt));
+        mvc.perform(asActor(get(folder + "/learners").param("stage", "HANDOVER"), it)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.total").value(2));
+        assertEquals("PREPARING", jdbc.queryForObject("SELECT status FROM equipment_requests WHERE id=?", String.class, secondRequest));
+        String secondReceipt = handover(secondRequest, second, secondAsset, 1);
+        mvc.perform(asActor(get(SCREENS + "AssetHandover_Receipt/" + secondReceipt), it)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.record.studentId").value(second.id))
+                .andExpect(jsonPath("$.record.classId").value(classId.toString()))
+                .andExpect(jsonPath("$.record.assetId").value(secondAsset.toString()));
+        assertEquals("PREPARING", jdbc.queryForObject("SELECT status FROM equipment_requests WHERE id=?", String.class, thirdRequest));
+    }
+
+    @Test
+    void folderAcceptanceRejectsAChangedSelectionEvenWhenPendingCountIsUnchanged() throws Exception {
+        User first = student("An", classId, "ACTIVE");
+        User second = student("Bình", classId, "ACTIVE");
+        UUID firstRequest = folderRequest(classId, first, equipmentType, "NEW", "Yêu cầu trước khi xác nhận");
+        asset(equipmentType, "AVAILABLE");
+        String token = folderToken(classId.toString());
+        equipmentAction(it, SCREENS + "EquipmentRequestDetail_IT/" + firstRequest, "reject",
+                Map.of("version", 0, "rejectionReason", "Giảng viên gửi yêu cầu thay thế")).andExpect(status().isOk());
+        UUID replacement = folderRequest(classId, second, equipmentType, "NEW", "Yêu cầu thay thế");
+
+        acceptFolder(it, classId.toString(), 1, token).andExpect(status().isConflict());
+        assertEquals("NEW", jdbc.queryForObject("SELECT status FROM equipment_requests WHERE id=?", String.class, replacement));
+        acceptFolder(it, classId.toString(), 1).andExpect(status().isOk());
+    }
+
+    @Test
+    void pendingRowsWithoutATypeCanBeRejectedBeforeReceivingTheRestOfTheFolder() throws Exception {
+        User learner = student("An", classId, "ACTIVE");
+        UUID legacy = folderRequest(classId, learner, null, "NEW", "Yêu cầu chưa chọn loại");
+        folderRequest(classId, learner, equipmentType, "NEW", "Yêu cầu đã chọn loại");
+        asset(equipmentType, "AVAILABLE");
+        mvc.perform(asActor(get(FOLDERS + "/" + classId), it)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.inventory.canAccept").value(false))
+                .andExpect(jsonPath("$.inventory.missingTypeCount").value(1));
+        acceptFolder(it, classId.toString(), 2).andExpect(status().isConflict());
+        equipmentAction(it, SCREENS + "EquipmentRequestDetail_IT/" + legacy, "reject",
+                Map.of("version", 0, "rejectionReason", "Cần chọn loại thiết bị")).andExpect(status().isOk());
+        acceptFolder(it, classId.toString(), 1).andExpect(status().isOk())
+                .andExpect(jsonPath("$.acceptedCount").value(1));
     }
 
     @Test
@@ -364,6 +551,45 @@ class EquipmentInitialRequestsIntegrationTest {
                 INSERT INTO equipment_requests(id,requested_by,class_id,title,quantity,status,student_id,request_type)
                 VALUES (?,?,?,'Yêu cầu cũ',1,?,?,?)
                 """, UUID.randomUUID(), lecturer.id, classroom, status, student.id, type);
+    }
+
+    private UUID folderRequest(UUID classroom, User learner, UUID group, String status, String title) {
+        UUID id = UUID.randomUUID();
+        jdbc.update("""
+                INSERT INTO equipment_requests(id,requested_by,class_id,title,quantity,status,student_id,equipment_group_id)
+                VALUES (?,?,?,?,1,?,?,?)
+                """, id, lecturer.id, classroom, title, status, learner.id, group);
+        return id;
+    }
+
+    private ResultActions acceptFolder(User actor, String folder, int pendingCount) throws Exception {
+        return acceptFolder(actor, folder, pendingCount, folderToken(folder));
+    }
+
+    private String folderToken(String folder) throws Exception {
+        return body(mvc.perform(asActor(get(FOLDERS + "/" + folder), it)).andExpect(status().isOk()))
+                .path("inventory").path("pendingToken").asText();
+    }
+
+    private ResultActions acceptFolder(User actor, String folder, int pendingCount, String token) throws Exception {
+        return mvc.perform(asActor(post(FOLDERS + "/" + folder + "/accept"), actor).with(csrf()).contentType("application/json")
+                .content(json.writeValueAsString(Map.of("pendingCount", pendingCount, "pendingToken", token))));
+    }
+
+    private void activateContract(User learner) {
+        UUID contract = UUID.randomUUID();
+        jdbc.update("INSERT INTO training_contracts(id,code,student_id,class_id,course_id,status) VALUES (?,?,?,?,?,'ACTIVE')",
+                contract, contract.toString(), learner.id, classId, FixedCourseCatalog.IDS.get(0));
+        jdbc.update("UPDATE training_enrollments SET contract_id=? WHERE class_id=? AND student_id=?", contract, classId, learner.id);
+    }
+
+    private String handover(UUID requestId, User learner, UUID asset, int version) throws Exception {
+        OffsetDateTime now = OffsetDateTime.now(ZoneId.of("Asia/Ho_Chi_Minh"));
+        var input = Map.of("version", version, "assets", List.of(Map.of("id", asset)), "equipmentChecked", true,
+                "studentChecked", true, "signedBy", learner.fullName, "receiptEvidence", "Biên bản đã ký",
+                "receivedAt", now.toString(), "returnDueAt", now.plusDays(1).toString());
+        return body(mvc.perform(asActor(post(SCREENS + "AssetHandover/" + requestId), it).with(csrf())
+                .contentType("application/json").content(json.writeValueAsString(input))).andExpect(status().isOk())).path("id").asText();
     }
 
     private UUID equipmentType(String name) {
