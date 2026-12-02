@@ -1,31 +1,34 @@
 import {useEffect, useRef, useState} from 'react';
-import {ArrowLeft, ArrowUpRight, Check, ChevronRight, Folder, FolderOpen, RefreshCw, Search} from 'lucide-react';
+import {ArrowLeft, ArrowUpRight, Check, ChevronRight, Download, FileText, Folder, FolderOpen, RefreshCw, Search} from 'lucide-react';
 import {api} from '../../api';
 import {AdminDialog, AdminLoading, AdminMessage, AdminPage, AdminPagination, AdminStats, formatTime} from '../../admin/AdminUI';
 import {dashboardRoles} from '../../roles';
-import {canScreen, equipmentRequestFolderPath, screenPath, screens} from '../access';
+import {canScreen, equipmentRequestFolderPath, equipmentRequestStatuses, otherEquipmentTypes, screenPath, screens} from '../access';
+import {savePdfBlob as downloadBlob} from '../contractPdf';
+import EquipmentRequestNavigation from '../EquipmentRequestNavigation';
+import {statuses} from '../definitions';
+import {equipmentRequestDisplayStatus} from '../equipmentReplacement';
 import '../equipment-request-folders.css';
-import '../equipment-request-navigation.css';
 
 const screen = 'ListEquipmentRequest_IT';
 const endpoint = '/api/workspace/equipment-request-folders';
 const unassigned = 'unassigned';
-const requestStates = {
- NEW: 'Chờ tiếp nhận',
- PREPARING: 'Đã tiếp nhận',
- READY: 'Sẵn sàng bàn giao',
- DELIVERED: 'Đã bàn giao',
- REJECTED: 'Từ chối',
-};
 const handoverStages = {HANDOVER: 'Chờ bàn giao', DELIVERED: 'Đã bàn giao', ALL: 'Tất cả'};
-const awaitingHandover = request => ['PREPARING', 'READY'].includes(request.status);
 const quantity = value => Number(value || 0).toLocaleString('vi-VN');
 
 export default function ListEquipmentRequest_IT(props) {
  const params = new URLSearchParams(window.location.search);
+ const legacyHandover = params.get('equipmentView') === 'handover' && params.get('folder') !== unassigned;
+ const destination = legacyHandover ? equipmentRequestFolderPath(params.get('folder'), params) : '';
+ useEffect(() => {if (destination) props.onNavigate(destination, {replace: true, notice: props.initialNotice});}, [destination, props.onNavigate, props.initialNotice]);
+ return destination ? <AdminLoading/> : <EquipmentFolderPage {...props}/>;
+}
+
+export function EquipmentFolderPage({handover = false, ...props}) {
+ const params = new URLSearchParams(window.location.search);
+ if (handover) params.set('equipmentView', 'handover');
  const folderParams = new URLSearchParams(equipmentRequestFolderPath(params.get('folder'), params).split('?')[1]);
- const id = folderParams.get('folder') || '';
- const handover = folderParams.get('equipmentView') === 'handover';
+ const id = handover && folderParams.get('folder') === unassigned ? '' : folderParams.get('folder') || '';
  return <EquipmentFolders key={`${id}:${handover}`} folderId={id} folderParams={folderParams} handover={handover} {...props}/>;
 }
 
@@ -35,28 +38,19 @@ function handoverPath(folderId, {stage = 'HANDOVER', search = '', page = 0, lear
  return equipmentRequestFolderPath(folderId, params);
 }
 
-function RequestBadge({request}) {
+export function EquipmentRequestBadge({request, highlightHandover = false}) {
+ const status = equipmentRequestDisplayStatus(request);
+ if (status !== request.status) {
+  return <span className="admin-badge is-warning">{statuses[status]}</span>;
+ }
+ if (highlightHandover && request.classId && request.studentId && ['PREPARING', 'READY'].includes(request.status)) {
+  return <span className="admin-badge is-warning">Cần bàn giao thiết bị</span>;
+ }
  const tone = request.status === 'NEW' ? ' is-warning' : request.status === 'REJECTED' ? ' is-danger' : '';
- return <span className={`admin-badge${tone}`}>{requestStates[request.status] || request.status}</span>;
+ return <span className={`admin-badge${tone}`}>{equipmentRequestStatuses[request.status] || request.status}</span>;
 }
 
-function FolderNavigation({folderId, handover, busy, onNavigate}) {
- const stages = [
-  {label: 'Tiếp nhận yêu cầu', href: equipmentRequestFolderPath(folderId), active: !handover},
-  {label: 'Bàn giao theo học viên', href: handoverPath(folderId), active: handover},
- ];
- return <nav className="equipment-request-navigation" aria-label="Các bước xử lý yêu cầu thiết bị">
-  {stages.map(({label, href, active}) => <a key={href} href={href} aria-current={active ? 'page' : undefined} aria-disabled={busy || undefined}
-   onClick={event => {
-    if (busy) {event.preventDefault(); return;}
-    if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
-    event.preventDefault();
-    if (!active) onNavigate(href);
-   }}>{label}</a>)}
- </nav>;
-}
-
-function LearnerHandoverList({learners, focusId, canHandover, canOpenRequest, canViewReceipt, onOpen}) {
+function LearnerHandoverList({learners, focusId, canOpenRequest, canViewReceipt, onOpen}) {
  const focusSummary = useRef(null);
  useEffect(() => {
   if (!focusId) return;
@@ -75,17 +69,17 @@ function LearnerHandoverList({learners, focusId, canHandover, canOpenRequest, ca
    <div className="admin-table-scroll"><table className="admin-table equipment-learner-requests" aria-label={`Yêu cầu thiết bị của ${learner.studentName}`}>
     <thead><tr>{['Yêu cầu','Loại thiết bị','Đã bàn giao','Trạng thái','Thao tác'].map(label => <th key={label} scope="col">{label}</th>)}</tr></thead>
     <tbody>{learner.requests.map(request => <tr key={request.id}>
-     <td><strong>{request.title}</strong><small>{formatTime(request.createdAt)}</small></td>
+     <td><strong>{request.title}</strong><small>{request.requestType === 'INITIAL' ? 'Cấp ban đầu' : otherEquipmentTypes[request.requestType] || otherEquipmentTypes.LEGACY}</small>
+      {request.handoverDocumentNumber && <small>Số biên bản {String(request.handoverDocumentYear).slice(-2)}{String(request.handoverDocumentNumber).padStart(4, '0')}/BBBG-BK</small>}
+     </td>
      <td>{request.groupName || 'Chưa chọn'}</td>
      <td><span title="Số thiết bị đã bàn giao trên số thiết bị yêu cầu">{quantity(request.deliveredQuantity)} / {quantity(request.quantity)}</span></td>
-     <td><RequestBadge request={request}/></td>
+     <td><EquipmentRequestBadge request={request} highlightHandover/></td>
      <td><div className="equipment-folder-actions">
-      {canHandover && awaitingHandover(request) && <button type="button" className="admin-secondary"
-       onClick={() => onOpen('AssetHandover', request.id, learner.studentId)}>Chuẩn bị bàn giao</button>}
       {canViewReceipt && request.receiptId && <button type="button" className="admin-text-button"
-       onClick={() => onOpen('AssetHandover_Receipt', request.receiptId, learner.studentId)}>Biên bản bàn giao<ArrowUpRight size={14}/></button>}
+       onClick={() => onOpen('AssetHandover_Receipt', request.receiptId, learner.studentId)}><FileText size={14} aria-hidden="true"/>Biên bản bàn giao</button>}
       {canOpenRequest && <button type="button" className="admin-text-button"
-       onClick={() => onOpen('EquipmentRequestDetail_IT', request.id, learner.studentId)}>Xem yêu cầu<ArrowUpRight size={14}/></button>}
+       onClick={() => onOpen('EquipmentRequestDetail_IT', request.id, learner.studentId)}><ArrowUpRight size={14} aria-hidden="true"/>Xem yêu cầu</button>}
      </div></td>
     </tr>)}</tbody>
    </table></div>
@@ -94,6 +88,7 @@ function LearnerHandoverList({learners, focusId, canHandover, canOpenRequest, ca
 }
 
 function EquipmentFolders({folderId, folderParams, handover, user, functions = [], onNavigate, onLogout, onChanged, initialNotice}) {
+ const learnerView = handover && Boolean(folderId);
  const [data, setData] = useState(null);
  const [loading, setLoading] = useState(true);
  const [failure, setFailure] = useState('');
@@ -109,28 +104,31 @@ function EquipmentFolders({folderId, folderParams, handover, user, functions = [
  const [saving, setSaving] = useState(false);
  const [actionError, setActionError] = useState('');
  const [actionConflict, setActionConflict] = useState(false);
+ const [exporting, setExporting] = useState(false);
+ const [exportError, setExportError] = useState('');
  const mutation = useRef(null);
+ const exportRequest = useRef(null);
  const folder = data?.folder;
  const inventory = data?.inventory;
  const canOpenRequest = canScreen('EquipmentRequestDetail_IT', user, functions);
  const canHandover = canScreen('AssetHandover', user, functions);
  const canViewReceipt = canScreen('AssetHandover_Receipt', user, functions);
- const path = folderId ? endpoint + '/' + encodeURIComponent(folderId) : endpoint;
+ const path = folderId ? endpoint + '/' + encodeURIComponent(folderId) : handover ? endpoint + '/handover-folders' : endpoint;
  const busy = loading || saving;
- const query = handover ? handoverSearch : intakeQuery;
- const page = handover ? Number(folderParams.get('equipmentPage') || 0) : intakePage;
- const filter = handover ? stage : status;
+ const query = learnerView ? handoverSearch : intakeQuery;
+ const page = learnerView ? Number(folderParams.get('equipmentPage') || 0) : intakePage;
+ const filter = learnerView ? stage : status;
 
- useEffect(() => () => mutation.current?.abort(), []);
- useEffect(() => {if (handover) setSearch(handoverSearch);}, [handover, handoverSearch]);
+ useEffect(() => () => {mutation.current?.abort();exportRequest.current?.abort();}, []);
+ useEffect(() => {if (learnerView) setSearch(handoverSearch);}, [learnerView, handoverSearch]);
  useEffect(() => {
   const controller = new AbortController();
   const params = new URLSearchParams({q: query, page});
-  if (handover) params.set('stage', filter);
+  if (learnerView) params.set('stage', filter);
   else if (folderId && filter) params.set('status', filter);
   setLoading(true);
   setFailure('');
-  api(path + (handover ? '/learners' : '') + '?' + params, {signal: controller.signal}).then(result => {
+  api(path + (learnerView ? '/learners' : '') + '?' + params, {signal: controller.signal}).then(result => {
    if (!controller.signal.aborted) setData(result);
   }).catch(error => {
    if (controller.signal.aborted) return;
@@ -140,16 +138,16 @@ function EquipmentFolders({folderId, folderParams, handover, user, functions = [
    if (!controller.signal.aborted) setLoading(false);
   });
   return () => controller.abort();
- }, [folderId, handover, path, page, query, filter, revision, onLogout]);
+ }, [folderId, learnerView, path, page, query, filter, revision, onLogout]);
  useEffect(() => {
-  if (handover && !loading && !failure && page > 0 && data?.page === page && page >= data.totalPages) {
+  if (learnerView && !loading && !failure && page > 0 && data?.page === page && page >= data.totalPages) {
    onNavigate(handoverPath(folderId, {stage, search: query, page: Math.max(0, data.totalPages - 1), learner: focusId}), {replace: true});
   }
- }, [handover, loading, failure, page, data, folderId, stage, query, focusId, onNavigate]);
+ }, [learnerView, loading, failure, page, data, folderId, stage, query, focusId, onNavigate]);
 
  function changeFilters(event) {
   event.preventDefault();
-  if (handover) {
+  if (learnerView) {
    onNavigate(handoverPath(folderId, {stage, search: search.trim()}));
    return;
   }
@@ -160,6 +158,31 @@ function EquipmentFolders({folderId, folderParams, handover, user, functions = [
  function reload() {
   setLoading(true);
   setRevision(value => value + 1);
+ }
+
+ async function exportDocuments() {
+  if (exportRequest.current || busy || failure || !data?.total) return;
+  const controller = new AbortController();
+  exportRequest.current = controller;
+  setExportError('');
+  setExporting(true);
+  try {
+   const params = new URLSearchParams({stage, q: query});
+   const blob = await api(path + '/handover-documents?' + params, {method: 'POST', responseType: 'blob', signal: controller.signal});
+   if (!controller.signal.aborted) {
+    downloadBlob(blob, 'bien-ban-thiet-bi-' + folder.classCode.replace(/[^a-zA-Z0-9._-]/g, '-') + '.zip');
+    setRevision(value => value + 1);
+   }
+  } catch (error) {
+   if (controller.signal.aborted) return;
+   if (error.status === 401) onLogout();
+   else setExportError(error.message);
+  } finally {
+   if (!controller.signal.aborted) {
+    exportRequest.current = null;
+    setExporting(false);
+   }
+  }
  }
 
  function showConfirmation() {
@@ -199,34 +222,47 @@ function EquipmentFolders({folderId, folderParams, handover, user, functions = [
   }
  }
 
- const listingUrl = equipmentRequestFolderPath();
+ const currentScreen = handover ? 'EquipmentHandoverDashboard' : screen;
+ const listingUrl = screenPath(currentScreen);
  function openRequest(target, requestId, learner) {
   const folderUrl = handover ? handoverPath(folderId, {stage, search: query, page, learner}) : equipmentRequestFolderPath(folderId);
   onNavigate(screenPath(target, requestId) + new URL(folderUrl, window.location.origin).search);
  }
  function changePage(nextPage) {
-  if (handover) onNavigate(handoverPath(folderId, {stage, search: query, page: nextPage}));
+  if (learnerView) onNavigate(handoverPath(folderId, {stage, search: query, page: nextPage}));
   else setPage(nextPage);
  }
  const folderName = folderId === unassigned ? 'Chưa gắn lớp' : folder?.className;
 
- return <AdminPage title={screens[screen].title} description="Tiếp nhận theo lớp và bàn giao thiết bị cho từng học viên."
-  eyebrow={dashboardRoles[user.role]?.category} code={screen}>
+ return <AdminPage title={screens[currentScreen].title} description={screens[currentScreen].description}
+  eyebrow={dashboardRoles[user.role]?.category} code={currentScreen}>
   <AdminMessage notice={initialNotice}/>
+  {!handover && <EquipmentRequestNavigation activeCode={screen} user={user} functions={functions} onNavigate={onNavigate}/>}
   {!folderId && data?.stats?.length === 4 &&
    <AdminStats labels={data.stats.map(metric => metric.label)} values={data.stats.map(metric => metric.value)}/>}
   {folderId && <button type="button" className="admin-text-button equipment-folder-back" disabled={saving}
    onClick={() => onNavigate(listingUrl)}><ArrowLeft size={16}/>Danh sách thư mục lớp</button>}
-  {folderId && folderId !== unassigned && <FolderNavigation folderId={folderId} handover={handover} busy={saving} onNavigate={onNavigate}/>}
   <section className="admin-card admin-list-card equipment-folders" aria-labelledby="equipment-folders-heading">
    <header className="admin-card-heading">
     <div><h2 id="equipment-folders-heading">{folderId ? folderName || 'Thư mục lớp' : 'Thư mục theo lớp'}</h2>
-     {folder && <p>{[folder.classCode, `${quantity(folder.pending)} chờ tiếp nhận`,
-      `${quantity(folder.accepted)} chờ bàn giao`, `${quantity(folder.delivered)} đã bàn giao`].filter(Boolean).join(' · ')}</p>}
+     {folder && <p>{[folder.classCode, !handover && `${quantity(folder.pending)} chờ tiếp nhận`,
+      `${quantity(folder.accepted)} chờ bàn giao`, `${quantity(folder.delivered)} đã bàn giao`,
+      handover && `${quantity(folder.documents)} biên bản đã cấp số`].filter(Boolean).join(' · ')}</p>}
     </div>
+    <div className="equipment-folder-header-actions">
+    {!handover && folderId !== unassigned && (folder?.accepted > 0 || folder?.delivered > 0) && <button type="button" className="admin-secondary"
+     onClick={() => onNavigate(handoverPath(folderId, {stage: 'ALL'}))} disabled={saving}>
+     <FileText size={16} aria-hidden="true"/>Mở bàn giao của lớp
+    </button>}
     {!handover && folder?.pending > 0 && folderId !== unassigned && canOpenRequest &&
      <button type="button" onClick={showConfirmation} disabled={busy || Boolean(failure) || !inventory?.canAccept || !inventory?.pendingToken}>Tiếp nhận thư mục</button>}
+    {learnerView && canHandover && <button type="button" onClick={exportDocuments}
+     disabled={busy || exporting || Boolean(failure) || !data?.total}>
+     <Download size={16} aria-hidden="true"/>{exporting ? 'Đang tạo biên bản…' : 'Tạo biên bản hàng loạt'}
+    </button>}
+    </div>
    </header>
+   {handover && exportError && <div className="equipment-folder-stock"><AdminMessage error={exportError}/></div>}
    {!handover && folder?.pending > 0 && !loading && !failure && <div className="equipment-folder-stock">
     {folderId === unassigned ? <p>Yêu cầu cũ chưa gắn lớp. Mở từng yêu cầu để kiểm tra.</p> : <>
      {inventory?.missingTypeCount > 0 && <p className="field-error">{quantity(inventory.missingTypeCount)} yêu cầu chưa có loại thiết bị.</p>}
@@ -243,19 +279,19 @@ function EquipmentFolders({folderId, folderParams, handover, user, functions = [
       placeholder={folderId ? 'Tìm học viên hoặc yêu cầu…' : 'Tìm mã hoặc tên lớp…'} value={search}
       maxLength={200} onChange={event => setSearch(event.target.value)} disabled={saving}/>
     </label>
-    {handover ? <select aria-label="Trạng thái bàn giao" value={stage} disabled={saving}
+    {learnerView ? <select aria-label="Trạng thái bàn giao" value={stage} disabled={saving}
      onChange={event => onNavigate(handoverPath(folderId, {stage: event.target.value, search: query}))}>
      {Object.entries(handoverStages).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
     </select> : Boolean(folderId) && <select aria-label="Lọc trạng thái" value={status} disabled={saving}
      onChange={event => {setStatus(event.target.value);setPage(0);}}>
      <option value="">Tất cả trạng thái</option>
-     {Object.entries(requestStates).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+     {Object.entries(equipmentRequestStatuses).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
     </select>}
     <button type="submit" className="admin-secondary" disabled={saving}>Tìm kiếm</button>
    </form>
    {loading || failure ? <AdminLoading error={failure} onRetry={reload}/>
-    : !data?.items?.length ? <div className="admin-empty">{handover ? 'Không có học viên phù hợp.' : folderId ? 'Không có yêu cầu phù hợp.' : 'Chưa có thư mục lớp phù hợp.'}</div>
-    : handover ? <LearnerHandoverList learners={data.items} focusId={focusId} canHandover={canHandover}
+    : !data?.items?.length ? <div className="admin-empty">{learnerView ? 'Không có học viên phù hợp.' : folderId ? 'Không có yêu cầu phù hợp.' : 'Chưa có thư mục lớp phù hợp.'}</div>
+    : learnerView ? <LearnerHandoverList learners={data.items} focusId={focusId}
      canOpenRequest={canOpenRequest} canViewReceipt={canViewReceipt} onOpen={openRequest}/>
     : folderId ? <div className="admin-table-scroll"><table className="admin-table equipment-learner-requests">
      <thead><tr>{['Học viên','Yêu cầu','Loại thiết bị','Số lượng','Ngày tạo','Trạng thái','Thao tác'].map(label => <th key={label} scope="col">{label}</th>)}</tr></thead>
@@ -263,9 +299,9 @@ function EquipmentFolders({folderId, folderParams, handover, user, functions = [
       <td><strong>{request.studentName || 'Chưa gắn học viên'}</strong>{request.studentCode && <small>{request.studentCode}</small>}</td>
       <td>{request.title}</td><td>{request.groupName || 'Chưa chọn'}</td><td>{quantity(request.quantity)}</td>
       <td>{formatTime(request.createdAt)}</td>
-      <td><RequestBadge request={request}/></td>
+      <td><EquipmentRequestBadge request={request}/></td>
       <td><div className="equipment-folder-actions">
-       {canOpenRequest && <button type="button" className="admin-text-button" onClick={() => openRequest('EquipmentRequestDetail_IT', request.id)}>Xem chi tiết<ArrowUpRight size={14}/></button>}
+       {canOpenRequest && <button type="button" className="admin-text-button" onClick={() => openRequest('EquipmentRequestDetail_IT', request.id)}><ArrowUpRight size={14} aria-hidden="true"/>Xem chi tiết</button>}
       </div></td>
      </tr>)}</tbody>
     </table></div>
@@ -275,11 +311,12 @@ function EquipmentFolders({folderId, folderParams, handover, user, functions = [
       {item.classCode && <small>{item.classCode}</small>}</div>
      <dl className="equipment-folder-counts">
       <div><dt>Yêu cầu</dt><dd>{quantity(item.total)}</dd></div>
-      <div><dt>Chờ tiếp nhận</dt><dd>{quantity(item.pending)}</dd></div>
+      {handover ? <div><dt>Đã cấp số biên bản</dt><dd>{quantity(item.documents)}</dd></div>
+       : <div><dt>Chờ tiếp nhận</dt><dd>{quantity(item.pending)}</dd></div>}
       <div><dt>Chờ bàn giao</dt><dd>{quantity(item.accepted)}</dd></div>
       <div><dt>Đã bàn giao</dt><dd>{quantity(item.delivered)}</dd></div>
      </dl>
-     <button type="button" className="admin-secondary" onClick={() => onNavigate(equipmentRequestFolderPath(item.id))}
+     <button type="button" className="admin-secondary" onClick={() => onNavigate(handover ? handoverPath(item.id, {stage: 'ALL'}) : equipmentRequestFolderPath(item.id))}
       aria-label={`Mở thư mục ${item.classCode || item.className || 'chưa gắn lớp'}`}><FolderOpen size={16}/>Mở thư mục</button>
     </li>)}</ul>}
    {!loading && !failure && data && (data.totalPages > 1 || data.page > 0) &&

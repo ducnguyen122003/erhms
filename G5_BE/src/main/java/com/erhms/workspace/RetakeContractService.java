@@ -75,10 +75,11 @@ public class RetakeContractService {
                     created_by,manager_id,accountant_id,starts_on,payment_due_on,terms,template_data,signed_on,signature_method,
                     signature_evidence,signature_approved_at,handed_over_at)
                 SELECT ?,?,c.student_id,c.student_email,c.applicant_name,c.applicant_phone,c.consultation_id,
-                    ?,?,c.registered_course_name,c.registered_duration_months,?,c.deposit_due,'SIGNED',
+                    ?,?,?,c.registered_duration_months,?,c.deposit_due,'SIGNED',
                     ?,c.manager_id,c.accountant_id,?,?,c.terms,?,?,'RETAKE_ACCEPTANCE',?,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP
                 FROM training_contracts c WHERE c.id=?
-                """,id,code,course,newClass,retakeTuition,student.id,startsOn,startsOn,template(source,today,startsOn,endsOn),today,
+                """,id,code,course,newClass,EnrollmentCourses.currentName((String)source.get("registeredCourseName")),
+                retakeTuition,student.id,startsOn,startsOn,template(source,today,startsOn,endsOn),today,
                 evidence,uuid(source.get("id").toString()));
         return id;
     }

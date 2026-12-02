@@ -9,7 +9,7 @@ import java.util.*;
 import java.util.stream.Collectors;
 import static com.erhms.workspace.WorkflowData.*;
 
-/** Admin owns the class calendar. Contract and enrollment workflows consume that fixed plan. */
+/** Creates fixed class plans for Học vụ and supports administrative calendar adjustments. */
 @Service
 public class AdminClassPlanningService {
     private static final ZoneId ZONE=ZoneId.of("Asia/Ho_Chi_Minh");
@@ -19,7 +19,7 @@ public class AdminClassPlanningService {
 
     @Transactional
     public Map<String,Object> create(Map<String,Object> p,User actor){
-        role(actor,"ADMIN");
+        role(actor,"MANAGER");
         // One shared lock serializes all calendar writers before checking room and teacher overlaps.
         d.one("SELECT version FROM permission_revision WHERE id=1 FOR UPDATE");
         UUID courseId=uuid(p,"courseId");

@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {forms} from '../src/screens/definitions.js';
-import {computedContractTemplateData,contractPdfFieldErrors,contractTemplateValue,editableTemplateData,initialContractTemplateData,isComputedTemplateField,resetContractTemplateData,templateSectionFilled,visibleTemplateFields} from '../src/screens/contractTemplate.js';
+import {adultBirthDateLimit,computedContractTemplateData,contractPdfFieldErrors,contractTemplateValue,editableTemplateData,initialContractTemplateData,isComputedTemplateField,resetContractTemplateData,templateSectionFilled,visibleTemplateFields} from '../src/screens/contractTemplate.js';
 import {changeTrainingContractValue,initialTrainingContractValues,trainingContractSelection} from '../src/screens/trainingContract.js';
 
 const name='Sửa chữa máy tính Laptop chuyên nghiệp';
@@ -14,6 +14,12 @@ const options=()=>({contractTemplate:metadata,contractTemplateDefaults:{centerNa
  {id:'first',fullName:'Học viên một',email:'FIRST@gmail.com',phone:'0912345678',enrollmentCourse:name,contractTemplateDefaults:{studentBirthDate:'2000-01-02',guardianName:'Gia đình một',module1Name:'Học phần mới'}},
  {id:'second',fullName:'Học viên hai',email:'second@gmail.com',enrollmentCourse:name,contractTemplateDefaults:{studentBirthDate:'2002-03-04',guardianName:''}}
 ]});
+
+test('the latest eligible birth date follows the Vietnam calendar and handles leap days',()=>{
+ assert.equal(adultBirthDateLimit('2026-12-01T16:59:59Z'),'2008-12-01');
+ assert.equal(adultBirthDateLimit('2026-12-01T17:00:00Z'),'2008-12-02');
+ assert.equal(adultBirthDateLimit('2028-02-29T12:00:00Z'),'2010-02-28');
+});
 
 test('saved flat template data overrides admission and center defaults including deliberate blank and zero values',()=>{
  const config=options(),values={consultationId:'first',templateData:{centerName:'Trung tâm theo hợp đồng',studentBirthDate:'',module1TheoryHours:0}};

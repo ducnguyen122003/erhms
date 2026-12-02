@@ -4,6 +4,7 @@ import com.erhms.consultation.dto.ConsultationDtos.Input;
 import com.erhms.consultation.dto.ConsultationDtos.Receipt;
 import com.erhms.consultation.entity.ConsultationRegistration;
 import com.erhms.consultation.repository.ConsultationRegistrationRepository;
+import com.erhms.workspace.EnrollmentCourses;
 import com.erhms.workspace.TrainingWorkflows;
 import java.time.Instant;
 import java.util.UUID;
@@ -31,7 +32,7 @@ public class ConsultationService {
         registration.contactTime = input.contactTime();
         registration.description = input.description();
         registration.createdDate = Instant.now();
-        registration.programName = input.programName();
+        registration.programName = EnrollmentCourses.currentName(input.programName());
         registrations.saveAndFlush(registration);
         training.notifyNewConsultation(registration.id, registration.fullName, registration.programName);
         return new Receipt(registration.id, registration.fullName, registration.createdDate);

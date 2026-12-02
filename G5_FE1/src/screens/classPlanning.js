@@ -1,7 +1,6 @@
 export const weekdayChoices=[{id:1,name:'Thứ Hai'},{id:2,name:'Thứ Ba'},{id:3,name:'Thứ Tư'},{id:4,name:'Thứ Năm'},{id:5,name:'Thứ Sáu'},{id:6,name:'Thứ Bảy'},{id:7,name:'Chủ nhật'}];
 
 export function classPlanYear(record={}){return record.planYear||(/^\d{4}-\d{2}-\d{2}$/.test(record.startsOn||'')?Number(record.startsOn.slice(0,4)):null);}
-export function classPlanYears(classes=[]){return [...new Set(classes.map(classPlanYear).filter(Boolean))].sort((a,b)=>b-a);}
 export function weeklyPlanLabel(record={}){
  const raw=Array.isArray(record.weekdays)?record.weekdays:[];
  const days=weekdayChoices.filter(day=>raw.map(Number).includes(day.id)).map(day=>day.name).join(', ');

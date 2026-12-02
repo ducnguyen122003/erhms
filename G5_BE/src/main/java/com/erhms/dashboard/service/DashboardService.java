@@ -149,6 +149,7 @@ public class DashboardService {
         long available=n("SELECT COUNT(*) FROM equipment_assets a WHERE a.status='AVAILABLE' AND NOT EXISTS (SELECT 1 FROM equipment_loans l WHERE l.asset_id=a.id AND l.returned_at IS NULL AND l.return_status<>'RETURNED')");
         long maintenance=n("SELECT COUNT(*) FROM equipment_assets WHERE status='MAINTENANCE'");
         long pending=n("SELECT COUNT(*) FROM equipment_requests WHERE status='NEW'");
+        long initialRequests=n("SELECT COUNT(*) FROM equipment_requests WHERE status='NEW' AND request_type='INITIAL'");
         long handovers=n("SELECT COUNT(*) FROM equipment_requests WHERE status IN ('PREPARING','READY')");
         long returns=n("SELECT COUNT(*) FROM equipment_loans WHERE returned_at IS NULL AND return_status<>'RETURNED' AND (return_status='RETURN_DUE' OR return_due_at<=?)",t.nextDay());
         long incidents=n("SELECT COUNT(*) FROM equipment_incidents WHERE status<>'RESOLVED'");
@@ -168,7 +169,7 @@ public class DashboardService {
         return view(DashboardRole.IT_SUPPORT,t,
                 List.of(m("equipment","Tổng thiết bị",total,"","Theo danh mục tài sản còn sử dụng"),m("assigned","Đang cấp cho học viên",assigned,"","Theo biên bản bàn giao chưa thu hồi"),m("available","Sẵn sàng cấp phát",available,"","Thiết bị khả dụng trong kho"),m("maintenance","Đang bảo trì",maintenance,"","Tạm dừng cấp phát","amber")),
                 List.of(m("pending","Cấp phát",pending,"","Yêu cầu chờ xử lý","amber"),m("handovers","Bàn giao",handovers,"","Yêu cầu đã tiếp nhận, chờ bàn giao"),m("returns","Thu hồi",returns,"","Đến hạn hoặc đang chờ thu hồi","amber")),
-                List.of(requests,loans),List.of(task("pending","Yêu cầu cấp phát mới","Tiếp nhận yêu cầu từ giảng viên",pending,"amber"),task("handovers","Bàn giao theo yêu cầu","Chuẩn bị và ghi nhận bàn giao",handovers,"green"),task("returns","Thu hồi thiết bị","Hoàn thành kiểm tra và nhập kho",returns,"amber"),task("incidents","Sự cố / bảo trì mở","Các hồ sơ chưa xử lý xong",incidents,"red")),
+                List.of(requests,loans),List.of(task("pending","Cấp thiết bị ban đầu","Tiếp nhận theo thư mục lớp",initialRequests,"amber"),task("otherRequests","Yêu cầu thiết bị khác","Cấp bổ sung, cấp lại và đổi thiết bị",pending-initialRequests,"amber"),task("handovers","Bàn giao thiết bị","Chuẩn bị bàn giao và tra cứu biên bản",handovers,"green"),task("returns","Thu hồi thiết bị","Hoàn thành kiểm tra và nhập kho",returns,"amber"),task("incidents","Sự cố / bảo trì mở","Các hồ sơ chưa xử lý xong",incidents,"red")),
                 chart(t,"Yêu cầu thiết bị trong tuần","Số yêu cầu cấp thiết bị được tạo theo ngày.","SELECT COUNT(*) FROM equipment_requests WHERE created_at>=? AND created_at<?"),null);
     }
 

@@ -116,33 +116,6 @@
       ]
     },
     {
-      "key": "contacts",
-      "title": "Đầu mối liên hệ",
-      "fields": [
-        {
-          "key": "academicContact",
-          "label": "Đầu mối học vụ",
-          "type": "text",
-          "requiredForPdf": true,
-          "maxLength": 255
-        },
-        {
-          "key": "accountingContact",
-          "label": "Đầu mối kế toán",
-          "type": "text",
-          "requiredForPdf": true,
-          "maxLength": 255
-        },
-        {
-          "key": "equipmentContact",
-          "label": "Đầu mối bộ phận thiết bị",
-          "type": "text",
-          "requiredForPdf": true,
-          "maxLength": 255
-        }
-      ]
-    },
-    {
       "key": "financialSummary",
       "title": "Tổng tiền trong hợp đồng",
       "description": "Tự tính từ học phí và tiền cọc mượn thiết bị.",

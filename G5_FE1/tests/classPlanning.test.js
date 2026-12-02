@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {changeClassPlanValue,classPlanDefaultEnd,classPlanPreview,classPlanYears,contractClassChoices,weeklyPlanLabel} from '../src/screens/classPlanning.js';
+import {changeClassPlanValue,classPlanDefaultEnd,classPlanPreview,contractClassChoices,weeklyPlanLabel} from '../src/screens/classPlanning.js';
 
 test('planned course end dates use calendar months with month-end clamping and leap years',()=>{
  assert.equal(classPlanDefaultEnd('2026-11-23',4),'2027-03-23');
@@ -39,7 +39,6 @@ test('a class plan generates matching days once within its dates even when the c
  assert.equal(classPlanPreview({...plan,startTime:'12:00'}),null);
  assert.equal(classPlanPreview({...plan,weekdays:[]}),null);
  assert.equal(weeklyPlanLabel(plan),'Thứ Hai, Thứ Tư · 08:00 – 11:00');
- assert.deepEqual(classPlanYears([{planYear:2027},{planYear:2026},{startsOn:'2027-02-01'},{}]),[2027,2026]);
 });
 
 test('contract class choices keep only the registered course with seats and preserve the current reserved class',()=>{

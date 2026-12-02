@@ -38,8 +38,16 @@ spring:
 app:
   mail:
     from: ${SMTP_FROM:${spring.mail.username:}}
+  attendance:
+    # Learners get one reminder e-mail when their absences in a class reach each of these counts.
+    reminder-absences: ${ATTENDANCE_REMINDER_ABSENCES:3,4,5}
   student-accounts:
     login-url: ${STUDENT_LOGIN_URL:http://localhost:8082/login}
+  face:
+    # Euclidean distance between two face descriptors (face-api.js). Lower is stricter (0.3–0.7).
+    match-threshold: ${FACE_MATCH_THRESHOLD:0.5}
+    # The best match must beat the second-best learner by at least this distance, otherwise the scan is rejected.
+    ambiguity-margin: ${FACE_AMBIGUITY_MARGIN:0.04}
 server:
   port: 8080
   servlet:

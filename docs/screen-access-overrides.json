@@ -76,6 +76,14 @@
       "Lưu lịch sử từng lần tư vấn; có thể ghi lịch liên hệ lại khi cần tư vấn thêm."
     ]
   },
+  "EquipmentRequestDetail_Lecturer": {
+    "actions": []
+  },
+  "ListEquipmentRequest_IT": {
+    "title": "Tiếp nhận yêu cầu thiết bị",
+    "actions": "IT tiếp nhận yêu cầu cấp ban đầu theo lớp hoặc xử lý từng yêu cầu thiết bị khác.",
+    "description": "Tiếp nhận yêu cầu cấp ban đầu theo lớp và xử lý các yêu cầu thiết bị khác."
+  },
   "ListAdmissionApplication": {
     "title": "Tư vấn & tiếp nhận hồ sơ",
     "description": "Tư vấn người quan tâm khóa học, hẹn nộp và bổ sung các giấy tờ còn thiếu."

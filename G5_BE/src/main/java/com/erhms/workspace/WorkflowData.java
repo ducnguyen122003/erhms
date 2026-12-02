@@ -159,11 +159,15 @@ public class WorkflowData {
             case "payments"->"SELECT t.id,t.contract_id,t.kind,t.amount,t.status,t.created_at,t.payer_name,t.bank_name,t.memo,t.evidence,t.confirmed_by,t.confirmed_at,t.version,t.incident_id,t.bank_id,t.bank_reference AS raw_bank_reference,"+
                     "COALESCE(t.bank_reference,(SELECT s.statement_bank_reference FROM student_payment_submissions s WHERE s.deposit_transaction_id=t.id AND s.status='CONFIRMED')) AS bank_reference,"+
                     "(SELECT m.name FROM m_bank m WHERE m.id=t.bank_id) AS bank_name_label,c.code AS contract_code,c.student_id,c.tuition_due,c.deposit_due,c.status AS contract_status,"+StudentCode.sql("c.student_id")+" AS student_code,u.full_name AS student_name FROM financial_transactions t JOIN training_contracts c ON c.id=t.contract_id JOIN m_user u ON u.user_id=c.student_id WHERE "+contractScope(u,"c");
-            case "requests"->"SELECT r.*,(SELECT m.name FROM m_equipment_group m WHERE m.id=r.equipment_group_id) AS group_name_label,cl.code AS class_code,u.full_name AS lecturer_name,"+StudentCode.sql("r.student_id")+" AS student_code,s.full_name AS student_name FROM equipment_requests r LEFT JOIN training_classes cl ON cl.id=r.class_id JOIN m_user u ON u.user_id=r.requested_by LEFT JOIN m_user s ON s.user_id=r.student_id WHERE "+(u.getRoleCode().equals("LECTURER")?"r.requested_by="+uid+" AND "+classScope(u,"cl"):"1=1");
+            case "requests"->"SELECT r.*,CASE WHEN "+EquipmentReplacement.PENDING_ASSESSMENT+" THEN TRUE ELSE FALSE END AS damage_assessment_pending,"+
+                    "CASE WHEN "+EquipmentReplacement.PENDING_PAYMENT+" THEN TRUE ELSE FALSE END AS compensation_payment_pending,"+
+                    "(SELECT m.name FROM m_equipment_group m WHERE m.id=r.equipment_group_id) AS group_name_label,cl.code AS class_code,u.full_name AS lecturer_name,"+StudentCode.sql("r.student_id")+" AS student_code,s.full_name AS student_name FROM equipment_requests r LEFT JOIN training_classes cl ON cl.id=r.class_id JOIN m_user u ON u.user_id=r.requested_by LEFT JOIN m_user s ON s.user_id=r.student_id WHERE "+(u.getRoleCode().equals("LECTURER")?"r.requested_by="+uid+" AND "+classScope(u,"cl"):"1=1");
             case "assets"->"SELECT a.*,(SELECT m.name FROM m_equipment_group m WHERE m.id=a.equipment_group_id) AS category_label,(SELECT m.name FROM m_storage_location m WHERE m.id=a.storage_location_id) AS location_label FROM equipment_assets a WHERE 1=1";
             case "loans"->"SELECT l.*,a.code AS asset_code,a.name AS asset_name,"+StudentCode.sql("l.student_id")+" AS student_code,u.full_name AS student_name,cl.code AS class_code,c.code AS contract_code FROM equipment_loans l JOIN equipment_assets a ON a.id=l.asset_id JOIN m_user u ON u.user_id=l.student_id LEFT JOIN training_classes cl ON cl.id=l.class_id LEFT JOIN training_contracts c ON c.id=l.contract_id WHERE "+switch(u.getRoleCode()){
                 case "STUDENT"->"l.student_id="+uid;case "MANAGER"->"("+learnerClassScope(u,"cl","l.student_id","l.contract_id")+" OR c.manager_id="+uid+")";case "ACCOUNTANT"->contractScope(u,"c");default->"1=1";};
-            case "incidents"->"SELECT i.*,a.code AS asset_code,a.name AS asset_name,l.student_id,l.contract_id,"+StudentCode.sql("l.student_id")+" AS student_code,u.full_name AS student_name,c.code AS contract_code FROM equipment_incidents i JOIN equipment_assets a ON a.id=i.asset_id LEFT JOIN equipment_loans l ON l.id=i.loan_id LEFT JOIN m_user u ON u.user_id=l.student_id LEFT JOIN training_contracts c ON c.id=l.contract_id WHERE "+(u.getRoleCode().equals("ACCOUNTANT")?contractScope(u,"c"):"1=1");
+            case "recovery-loans"->"SELECT loan.* FROM ("+base("loans",u)+") loan WHERE NOT EXISTS "
+                    +"(SELECT 1 FROM equipment_incidents i WHERE i.loan_id=loan.id)";
+            case "incidents"->"SELECT i.*,a.code AS asset_code,a.name AS asset_name,l.student_id,l.contract_id,l.return_outcome,"+StudentCode.sql("l.student_id")+" AS student_code,u.full_name AS student_name,c.code AS contract_code FROM equipment_incidents i JOIN equipment_assets a ON a.id=i.asset_id LEFT JOIN equipment_loans l ON l.id=i.loan_id LEFT JOIN m_user u ON u.user_id=l.student_id LEFT JOIN training_contracts c ON c.id=l.contract_id WHERE "+(u.getRoleCode().equals("ACCOUNTANT")?contractScope(u,"c"):"1=1");
             case "notifications"->"SELECT n.*,CASE WHEN n.read_at IS NULL THEN 'UNREAD' ELSE 'READ' END AS status,s.full_name AS sender_name FROM user_notifications n LEFT JOIN m_user s ON s.user_id=n.sender_id WHERE n.recipient_id="+uid+" AND n.scheduled_at<=CURRENT_TIMESTAMP";
             default->throw missing();
         };
@@ -179,14 +183,25 @@ public class WorkflowData {
             case "admissions"->"created_date DESC, id";
             case "notifications"->"scheduled_at DESC, id";
             case "requests"->"created_at DESC, id";
+            case "recovery-loans"->"received_at DESC NULLS LAST, id";
             default->"id";
         };
         return rows(sql+" ORDER BY "+order+" LIMIT ? OFFSET ?",args.toArray());
     }
     public long total(String resource,User u,String q,String status){return count("SELECT COUNT(*) FROM ("+filtered(resource,u,q,status)+") results",filters(q,status).toArray());}
+    Map<String,Object> trainingContracts(User actor,String q,String status,int page,boolean active) {
+        if(active&&status.isEmpty())status="ACTIVE";
+        String statuses=active?"('ACTIVE','COMPLETED')":status.equals("CANCELLED")?"('CANCELLED')":"('DRAFT','SENT_FOR_SIGNATURE','SIGNATURE_REVIEW','SIGNED')";
+        String sql=filtered("contracts",actor,q,status)+" AND status IN "+statuses;
+        var args=filters(q,status);
+        long total=count("SELECT COUNT(*) FROM ("+sql+") results",args.toArray());
+        args.add(25);args.add(page*25);
+        var items=rows(sql+" ORDER BY created_at DESC,id LIMIT ? OFFSET ?",args.toArray());
+        return Map.of("resource","contracts","items",items,"total",total,"page",page,"totalPages",(total+24)/25);
+    }
     public List<Map<String,Object>> statistics(String resource,User user,String q,String status){
         if(resource.equals("assets"))return equipmentStatistics(user,q,status);
-        String state=switch(resource){case "closures","assignments"->"state";case "loans"->"return_status";case "grades"->"CASE WHEN published_at IS NULL THEN 'PENDING' ELSE 'CONFIRMED' END";case "sessions"->"CASE WHEN attendance_finalized=TRUE THEN 'COMPLETED' ELSE 'PLANNED' END";default->"status";};
+        String state=switch(resource){case "closures","assignments"->"state";case "loans","recovery-loans"->"return_status";case "grades"->"CASE WHEN published_at IS NULL THEN 'PENDING' ELSE 'CONFIRMED' END";case "sessions"->"CASE WHEN attendance_finalized=TRUE THEN 'COMPLETED' ELSE 'PLANNED' END";default->"status";};
         var groups=rows("SELECT "+state+" AS metric_state,COUNT(*) AS count FROM ("+filtered(resource,user,q,status)+") metrics GROUP BY "+state,filters(q,status).toArray());
         long total=0,pending=0,active=0,closed=0;
         for(var group:groups){long n=((Number)group.get("count")).longValue();String code=Objects.toString(group.get("metricState"),"");total+=n;
@@ -201,7 +216,7 @@ public class WorkflowData {
                 SELECT scoped_stock.*,COALESCE(warehouse.available,scoped_stock.available) AS warehouse_available,
                        COALESCE(holds.reserved,0) AS reserved
                 FROM (
-                    SELECT equipment_group_id,COUNT(*) AS total,
+                    SELECT equipment_group_id,%s AS total,
                            COUNT(CASE WHEN status='AVAILABLE' THEN 1 END) AS available,
                            COUNT(CASE WHEN status='MAINTENANCE' THEN 1 END) AS maintenance,
                            COUNT(CASE WHEN status='ASSIGNED' THEN 1 END) AS delivered
@@ -220,7 +235,8 @@ public class WorkflowData {
                     FROM equipment_requests r
                     WHERE r.equipment_group_id IS NOT NULL AND %s GROUP BY r.equipment_group_id
                 ) holds ON holds.equipment_group_id=scoped_stock.equipment_group_id
-                """.formatted(ASSET_HAS_OPEN_LOAN,filtered("assets",user,q,status),AVAILABLE_ASSET,
+                """.formatted(status.equals("RETIRED")?"COUNT(*)":"COUNT(CASE WHEN status<>'RETIRED' THEN 1 END)",
+                ASSET_HAS_OPEN_LOAN,filtered("assets",user,q,status),AVAILABLE_ASSET,
                 REMAINING_EQUIPMENT_REQUEST_QUANTITY,EQUIPMENT_REQUEST_HOLDS_STOCK),filters(q,status).toArray());
         long total=0,ready=0,pending=0,delivered=0;
         for(var group:groups){
@@ -239,8 +255,19 @@ public class WorkflowData {
     }
     private List<Object> filters(String q,String status){var args=new ArrayList<Object>();if(!q.isEmpty())args.add("%"+q.toLowerCase(Locale.ROOT).replace("!","!!").replace("%","!%").replace("_","!_")+"%");if(!status.isEmpty())args.add(status);return args;}
     private String filtered(String resource,User u,String q,String status){
-        String searchable=switch(resource){case "admissions"->"COALESCE(full_name,'')||' '||COALESCE(phone,'')||' '||COALESCE(email,'')";case "students"->"COALESCE(student_code,'')||' '||COALESCE(full_name,'')||' '||COALESCE(email,'')";case "contracts","tuition","deposits"->"COALESCE(student_code,'')||' '||COALESCE(code,'')||' '||COALESCE(student_name,'')||' '||COALESCE(student_email,'')";case "assignments","closures","payments","loans","grades"->"COALESCE(student_code,'')||' '||COALESCE(student_name,'')||' '||COALESCE(CAST(id AS VARCHAR),'')";case "notifications","sessions","requests","student-attendance"->"COALESCE(title,'')";case "incidents"->"COALESCE(description,'')||' '||COALESCE(asset_code,'')";default->"COALESCE(name,'')||' '||COALESCE(code,'')";};
-        String statusKey=List.of("closures","assignments").contains(resource)?"state":resource.equals("loans")?"return_status":resource.equals("student-attendance")?"status":resource.equals("grades")?null:"status";
+        String searchable=switch(resource){case "admissions"->"COALESCE(full_name,'')||' '||COALESCE(phone,'')||' '||COALESCE(email,'')";case "students"->"COALESCE(student_code,'')||' '||COALESCE(full_name,'')||' '||COALESCE(email,'')";case "contracts","tuition","deposits"->"COALESCE(student_code,'')||' '||COALESCE(code,'')||' '||COALESCE(student_name,'')||' '||COALESCE(student_email,'')";case "assignments","closures","payments","grades"->"COALESCE(student_code,'')||' '||COALESCE(student_name,'')||' '||COALESCE(CAST(id AS VARCHAR),'')";case "notifications","sessions","requests","student-attendance"->"COALESCE(title,'')";
+            case "loans","recovery-loans"->"COALESCE(asset_code,'')||' '||COALESCE(asset_name,'')||' '||COALESCE(student_code,'')||' '||COALESCE(student_name,'')||' '||CAST(id AS VARCHAR)";
+            case "incidents"->"COALESCE(description,'')||' '||COALESCE(asset_code,'')||' '||COALESCE(student_code,'')||' '||COALESCE(student_name,'')";
+            default->"COALESCE(name,'')||' '||COALESCE(code,'')";};
+        boolean outcomeFilter=Set.of("LOST_EQUIPMENT","DAMAGED_EQUIPMENT").contains(status);
+        String statusKey=switch(resource){
+            case "closures","assignments"->"state";
+            case "recovery-loans"->"return_status";
+            case "loans"->outcomeFilter?"return_outcome":"return_status";
+            case "incidents"->outcomeFilter?"return_outcome":"status";
+            case "grades"->null;
+            default->"status";
+        };
         if(resource.equals("admissions")&&Set.of("DOCUMENTS_COMPLETE","DOCUMENTS_INCOMPLETE").contains(status))statusKey="document_status";
         if(!status.isEmpty()&&statusKey==null)throw invalid("status","Bộ lọc không được hỗ trợ");
         return "SELECT scoped.* FROM ("+base(resource,u)+") scoped WHERE 1=1"+(!q.isEmpty()?" AND LOWER("+searchable+") LIKE ? ESCAPE '!'":"")+(!status.isEmpty()?" AND "+statusKey+"=?":"");

@@ -5,12 +5,12 @@ import {screenPath, screenRoute} from './screens/access';
 import './notification-bell.css';
 
 const listEndpoint = '/api/workspace/screens/ListNotification';
-const consultationRefreshMs = 30_000;
+const notificationRefreshMs = 30_000;
 const dateFormat = new Intl.DateTimeFormat('vi-VN', {
   dateStyle: 'short', timeStyle: 'short', timeZone: 'Asia/Ho_Chi_Minh',
 });
 
-export default function NotificationBell({canList, canView, canRetake, canOpenConsultation, route, revision, onNavigate, onLogout}) {
+export default function NotificationBell({canList, canView, canRetake, canOpenConsultation, canOpenCompensation, canOpenCertificate, route, revision, onNavigate, onLogout}) {
   const [open, setOpen] = useState(false);
   const [unreadCount, setUnreadCount] = useState(null);
   const [preview, setPreview] = useState({items: null, error: false});
@@ -22,12 +22,12 @@ export default function NotificationBell({canList, canView, canRetake, canOpenCo
   useEffect(() => { setOpen(false); }, [route, canList]);
 
   useEffect(() => {
-    if (!canList || !canOpenConsultation) return;
+    if (!canList || !(canOpenConsultation || canOpenCompensation)) return;
     const timer = window.setInterval(() => {
       if (document.visibilityState === 'visible') setRefresh(value => value + 1);
-    }, consultationRefreshMs);
+    }, notificationRefreshMs);
     return () => window.clearInterval(timer);
-  }, [canList, canOpenConsultation]);
+  }, [canList, canOpenConsultation, canOpenCompensation]);
 
   useEffect(() => {
     if (!canList) return;
@@ -120,7 +120,9 @@ export default function NotificationBell({canList, canView, canRetake, canOpenCo
             const unread = !item.readAt;
             const time = item.scheduledAt || item.createdAt;
             const direct = (canRetake && item.targetScreen === 'StudentRetake')
-              || (canOpenConsultation && item.targetScreen === 'ListAdmissionApplicationDetail');
+              || (canOpenConsultation && item.targetScreen === 'ListAdmissionApplicationDetail')
+              || (canOpenCompensation && item.targetScreen === 'AssetIncidentDetail_Accountant')
+              || (canOpenCertificate && item.targetScreen === 'StudentCertificates');
             const path = direct && item.targetId ? screenPath(item.targetScreen, item.targetId) : null;
             const linkedRecord = path && screenRoute(path)?.id ? path : null;
             const details = <>

@@ -28,5 +28,134 @@
     "functionCode": "ListAdmissionEnrollment",
     "description": "Tuyển sinh duyệt chuyển hồ sơ đã đủ giấy tờ và theo dõi quá trình học vụ xử lý.",
     "sections": []
+  },
+  {
+    "code": "FaceEnrollment",
+    "fe": "FE-11A",
+    "title": "Đăng ký khuôn mặt",
+    "roles": [
+      "HR"
+    ],
+    "proposedRoles": [],
+    "public": false,
+    "scope": "Tuyển sinh đăng ký khuôn mặt cho tài khoản học viên.",
+    "actions": "Tải một ảnh chân dung hoặc quét camera để đăng ký khuôn mặt một lần cho mỗi tài khoản học viên.",
+    "variant": "Màn hình chính",
+    "kind": "list",
+    "functionCode": "FaceEnrollment",
+    "description": "Đăng ký khuôn mặt cho học viên để điểm danh bằng camera.",
+    "sections": []
+  },
+  {
+    "code": "FaceAttendance",
+    "fe": "FE-11B",
+    "title": "Điểm danh khuôn mặt",
+    "roles": [
+      "LECTURER"
+    ],
+    "proposedRoles": [],
+    "public": false,
+    "scope": "Buổi học thuộc lớp được phân công và chưa chốt điểm danh.",
+    "actions": "Giảng viên mở camera; học viên nhìn vào camera để được ghi nhận Có mặt / Đi muộn kèm tiếng bíp xác nhận. Việc chốt điểm danh vẫn thực hiện ở màn Điểm danh theo buổi học.",
+    "variant": "Màn hình chính",
+    "kind": "list",
+    "functionCode": "FaceAttendance",
+    "description": "Chọn buổi học và điểm danh học viên bằng nhận diện khuôn mặt.",
+    "sections": []
+  },
+  {
+    "code": "AttendanceReport",
+    "fe": "FE-11C",
+    "title": "Thống kê chuyên cần",
+    "roles": [
+      "LECTURER",
+      "MANAGER"
+    ],
+    "proposedRoles": [],
+    "public": false,
+    "scope": "Lớp được phân công (giảng viên) hoặc học viên thuộc phạm vi quản lý (quản lý học viên).",
+    "actions": "Xem tổng hợp có mặt, đi muộn, vắng theo học viên và theo buổi; đánh dấu học viên vắng nhiều và số email nhắc đi học đã gửi và xuất Excel.",
+    "variant": "Màn hình chính",
+    "kind": "list",
+    "functionCode": "AttendanceReport",
+    "description": "Thống kê điểm danh cuối môn học theo từng lớp.",
+    "sections": []
+  },
+  {
+    "code": "StudentCheckIn",
+    "fe": "FE-11D",
+    "title": "Điểm danh bằng mã",
+    "roles": [
+      "STUDENT"
+    ],
+    "proposedRoles": [],
+    "public": false,
+    "scope": "Buổi học hôm nay của các lớp học viên đang theo học.",
+    "actions": "Học viên nhập mã 6 ký tự do giảng viên cung cấp trong buổi học, sau đó quét khuôn mặt để hệ thống xác minh đúng người và ghi nhận Có mặt / Đi muộn.",
+    "variant": "Màn hình chính",
+    "kind": "list",
+    "functionCode": "StudentCheckIn",
+    "description": "Tự điểm danh bằng mã của buổi học và khuôn mặt của chính học viên.",
+    "sections": []
+  },
+  {
+    "code": "ListOtherEquipmentRequests_IT",
+    "fe": "FE-13B",
+    "title": "Yêu cầu khác",
+    "roles": ["IT_SUPPORT"],
+    "public": false,
+    "kind": "list",
+    "functionCode": "ListEquipmentRequest_IT",
+    "description": "Xử lý từng yêu cầu bổ sung, cấp lại hoặc đổi thiết bị."
+  },
+  {
+    "code": "EquipmentHandoverDashboard",
+    "fe": "FE-13C",
+    "title": "Bàn giao thiết bị",
+    "roles": ["IT_SUPPORT"],
+    "public": false,
+    "kind": "list",
+    "functionCode": "ListEquipmentRequest_IT",
+    "description": "Theo dõi bàn giao theo lớp, tạo biên bản Word và tra cứu biên bản đã ký."
+  },
+  {
+    "code": "StudentCertificates",
+    "fe": "FE-12A",
+    "title": "Chứng chỉ",
+    "roles": [
+      "STUDENT"
+    ],
+    "proposedRoles": [],
+    "public": false,
+    "scope": "Các khóa học của chính học viên.",
+    "actions": "Học viên xem, in hoặc lưu PDF chứng chỉ của các khóa đã được Quản lý xác nhận hoàn thành. Khóa đang học, không đạt hoặc đã thôi học không được cấp chứng chỉ.",
+    "variant": "Màn hình chính",
+    "kind": "list",
+    "functionCode": "StudentCertificates",
+    "description": "Chứng chỉ hoàn thành khóa học được cấp khi học viên đạt điều kiện tốt nghiệp.",
+    "sections": []
+  },
+  {
+    "code": "CertificateVerify",
+    "fe": "FE-03",
+    "title": "Xác minh chứng chỉ",
+    "roles": [
+      "ADMIN",
+      "LECTURER",
+      "STUDENT",
+      "ACCOUNTANT",
+      "IT_SUPPORT",
+      "MANAGER",
+      "HR"
+    ],
+    "proposedRoles": [],
+    "public": true,
+    "scope": "Thông tin công khai; chỉ hiển thị nội dung in trên chứng chỉ khi có đúng mã xác minh.",
+    "actions": "Bất kỳ ai có mã xác minh (quét mã QR trên chứng chỉ) đều kiểm tra được chứng chỉ do trung tâm cấp.",
+    "variant": "Trang xác minh công khai",
+    "kind": "public",
+    "functionCode": "CertificateVerify",
+    "description": "Kiểm tra tính hợp lệ của chứng chỉ hoàn thành khóa học.",
+    "sections": []
   }
 ]

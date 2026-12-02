@@ -28,11 +28,11 @@ export function canProvisionContract(record={}){return ['SIGNED','ACTIVE','COMPL
 
 export function signingReviewFields(fields,values={}){
  const approving=values.decision!=='REJECT';
- return fields.filter(field=>approving||field.key!=='handoverNote').map(field=>field.key==='reviewNote'?{...field,label:approving?'Ý kiến xác nhận (nếu có)':'Lý do yêu cầu ký / scan lại',required:!approving}:field);
+ return fields.map(field=>field.key==='reviewNote'?{...field,label:approving?'Ý kiến xác nhận (nếu có)':'Lý do yêu cầu ký / scan lại',required:!approving}:field);
 }
 
-export function signingReviewPayload({version,decision,reviewNote,handoverNote}){
- return {version,decision,reviewNote,...(decision==='APPROVE'?{handoverNote}:{})};
+export function signingReviewPayload({version,decision,reviewNote}){
+ return {version,decision,reviewNote};
 }
 
 export function validateSignedScan(file){

@@ -19,16 +19,33 @@ class StudentCodeTest {
     }
 
     @Test
+    void storedCodesWinAndOtherAccountsKeepTheLegacyCode() {
+        assertEquals("LT260001", StudentCode.of("LT260001", 5L));
+        assertEquals("HV000005", StudentCode.of(null, 5L));
+        assertEquals("HV000005", StudentCode.of(" ", 5L));
+    }
+
+    @Test
     void workspaceSqlMatchesTheIdentityUsedByProfileResponses() throws Exception {
         try (var connection = DriverManager.getConnection(
-                "jdbc:h2:mem:student_codes_" + UUID.randomUUID() + ";MODE=PostgreSQL", "sa", "");
-             var query = connection.prepareStatement("SELECT " + StudentCode.sql("v.student_id")
-                     + " AS student_code FROM (SELECT CAST(? AS BIGINT) AS student_id) v")) {
-            for (Long id : new Long[]{null, 1L, 123L, 999999L, 1000000L, Long.MAX_VALUE}) {
-                query.setObject(1, id);
+                "jdbc:h2:mem:student_codes_" + UUID.randomUUID() + ";MODE=PostgreSQL", "sa", "")) {
+            try (var setup = connection.createStatement()) {
+                setup.execute("CREATE TABLE m_user(user_id BIGINT PRIMARY KEY, student_code VARCHAR(8))");
+                setup.execute("INSERT INTO m_user(user_id, student_code) VALUES (123, NULL), (456, 'DL269991')");
+            }
+            try (var query = connection.prepareStatement("SELECT " + StudentCode.sql("v.student_id")
+                    + " AS student_code FROM (SELECT CAST(? AS BIGINT) AS student_id) v")) {
+                for (Long id : new Long[]{null, 1L, 123L, 999999L, 1000000L, Long.MAX_VALUE}) {
+                    query.setObject(1, id);
+                    try (var result = query.executeQuery()) {
+                        assertTrue(result.next());
+                        assertEquals(StudentCode.fromId(id), result.getString("student_code"));
+                    }
+                }
+                query.setObject(1, 456L);
                 try (var result = query.executeQuery()) {
                     assertTrue(result.next());
-                    assertEquals(StudentCode.fromId(id), result.getString("student_code"));
+                    assertEquals("DL269991", result.getString("student_code"));
                 }
             }
         }

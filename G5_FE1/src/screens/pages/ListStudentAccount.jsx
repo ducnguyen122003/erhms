@@ -2,7 +2,7 @@ import {useEffect,useRef,useState} from 'react';
 import {ArrowRight,Mail,RefreshCw,Search,UserPlus} from 'lucide-react';
 import {api} from '../../api';
 import {AdminDialog,AdminLoading,AdminMessage,AdminPage,AdminPagination,formatTime} from '../../admin/AdminUI';
-import {canScreen,screenPath} from '../access';
+import {canScreen,screenPath,studentAccountPage} from '../access';
 import {display} from '../definitions';
 import ProfileDocuments from '../ProfileDocuments';
 import StudentExcelImport from '../StudentExcelImport';
@@ -23,7 +23,10 @@ const contactTimes={any:'Thời gian phù hợp',morning:'Buổi sáng',afternoo
 
 export default function ListStudentAccount({user,functions=[],onLogout,onChanged,onNavigate}){
  const [search,setSearch]=useState(()=>new URLSearchParams(window.location.search).get('q')||'');
- const [filter,setFilter]=useState(()=>({q:search.trim(),page:0,stage:new URLSearchParams(window.location.search).get('stage')===contractStage?contractStage:''}));
+ const [filter,setFilter]=useState(()=>{
+  const params=new URLSearchParams(window.location.search);
+  return {q:search.trim(),page:studentAccountPage(params.get('page')),stage:params.get('stage')===contractStage?contractStage:''};
+ });
  const [revision,setRevision]=useState(0);
  const [data,setData]=useState(null),[loading,setLoading]=useState(true),[loadError,setLoadError]=useState('');
  const [selected,setSelected]=useState(null),[creating,setCreating]=useState(false),[createError,setCreateError]=useState(''),[stale,setStale]=useState(false),[notice,setNotice]=useState('');
@@ -76,11 +79,9 @@ export default function ListStudentAccount({user,functions=[],onLogout,onChanged
   setLoading(true);setFilter(current=>({...current,stage,page:0}));
  }
  function openContract(row){
-  const params=new URLSearchParams({consultationId:row.id});
-  if(needsContract){
-   params.set('returnStage',contractStage);
-   if(filter.q)params.set('returnQuery',filter.q);
-  }
+  const params=new URLSearchParams({consultationId:row.id,returnStage:filter.stage||'ALL'});
+  if(filter.q)params.set('returnQuery',filter.q);
+  if(filter.page)params.set('returnPage',filter.page);
   onNavigate(screenPath('AddTrainingContract')+'?'+params);
  }
  const rows=data?.items||[];

@@ -171,6 +171,45 @@ Manager quản lý tạo/sửa nháp/ký/bàn giao hợp đồng; HR tiếp nh�
 
 IT Support quản lý nhóm thiết bị và vị trí kho; Manager quản lý ngành nghề; Admin quản lý phòng học. Các màn CRUD riêng có mã trong `m_function` và liên kết quyền qua `role_function`. Biểu mẫu thiết bị, yêu cầu thiết bị, khóa học, thời khóa biểu và tiếp nhận giao dịch dùng dữ liệu master; `m_bank` khởi tạo 10 ngân hàng. Hướng dẫn: [MASTER_DATA.md](docs/MASTER_DATA.md). Khởi động lại backend để áp dụng migration V11.
 
+## Điểm danh bằng khuôn mặt
+
+Tuyển sinh mở **Đăng ký khuôn mặt** để lưu một mẫu cho mỗi tài khoản học viên từ ảnh chân dung hoặc quét camera. Mỗi tài khoản chỉ đăng ký được một lần. Giảng viên mở **Điểm danh khuôn mặt**, chọn buổi học và bật camera laptop: học viên nhìn vào camera, nhận diện thành công thì kêu “bíp” và ghi ngay **Có mặt/Đi muộn** vào buổi học; chốt điểm danh vẫn ở màn **Điểm danh theo buổi học**. **Thống kê chuyên cần** tổng hợp theo học viên và theo buổi, đánh dấu học viên vắng nhiều và xuất Excel. Chuyên cần không còn là điều kiện hoàn thành khóa học: khi giảng viên chốt điểm danh, học viên vắng đủ 3, 4, 5 buổi sẽ được tự động gửi **email nhắc đi học** (mỗi mốc một lần, đổi mốc bằng `ATTENDANCE_REMINDER_ABSENCES`; cần cấu hình SMTP; migration **V48**). Mỗi buổi học còn có **mã điểm danh 6 ký tự** đổi theo ngày, hiện ở màn điểm danh của giảng viên (có nút **Chiếu mã**, **Đổi mã**); học viên đăng nhập tài khoản của mình → **Điểm danh bằng mã** → nhập mã → quét khuôn mặt, và chỉ được ghi nhận khi khuôn mặt đúng là của chính học viên đó. Nhận diện chạy trong trình duyệt bằng face-api.js; máy chủ lưu vector đặc trưng, tự so khớp trong phạm vi lớp và ghi dữ liệu. Khởi động lại backend để áp dụng migration **V40, V41, V49**, chạy `npm.cmd --prefix .\G5_FE1 ci` để cài thư viện nhận diện. Camera chỉ hoạt động khi mở web bằng `http://localhost:8082` hoặc HTTPS; để học viên dùng điện thoại cùng Wi-Fi, chạy `FE1_HTTPS_RUN.bat` (HTTPS tự ký) rồi mở `https://<IP-laptop>:8082`. Dữ liệu demo (tùy chọn): `scripts/face-attendance-demo.sql`. Hướng dẫn: [FACE_ATTENDANCE.md](docs/FACE_ATTENDANCE.md).
+
+## Chứng chỉ hoàn thành khóa học
+
+Học viên có mục **Chứng chỉ** trong menu. Chứng chỉ được cấp tự động khi Quản lý học viên bấm xác nhận **hoàn thành khóa học** ở màn đóng hồ sơ đào tạo (điểm cuối kỳ trên 4 và tổng điểm trên 5). Học viên không đạt (Quản lý xác nhận *chưa đạt*), đã thôi học hoặc đang học thì không được cấp, và màn hình hiển thị điều kiện còn thiếu. Mỗi chứng chỉ có số hiệu `BKV-<năm>-<số>` và mã xác minh 12 ký tự. Trên chứng chỉ có mã QR dẫn tới trang công khai `/public/CertificateVerify/<mã>`, nơi bất kỳ ai cũng kiểm tra được chứng chỉ mà không cần đăng nhập. Nút **In / Lưu PDF** in đúng một trang A4 ngang. Tên trung tâm trên chứng chỉ lấy từ **Cấu hình hệ thống**; người ký là Quản lý đào tạo của lớp. Nội dung chứng chỉ được lưu lại tại thời điểm cấp. Các khóa đã hoàn thành trước khi có tính năng này được cấp chứng chỉ khi học viên mở mục **Chứng chỉ**. Khởi động lại backend để áp dụng migration **V45**.
+
+## Mã học viên và nhập danh sách học viên từ Excel
+
+**Mã học viên** gồm 8 ký tự: 2 chữ của ngành, 2 số năm vào học và 4 số thứ tự từ 0001 đến 9999.
+- Mã ngành: Laptop `LT`, PC & máy in `PC`, Điện tử `DT`, Điện lạnh & Inverter `DL`.
+- Ví dụ: `LT260001`.
+- Số thứ tự dùng chung cho mọi ngành trong cùng một năm, nên không có hai mã cùng số trong một năm. Mã mới lấy số trống nhỏ nhất của năm.
+- Mã được cấp khi Quản lý tạo tài khoản học viên từ hợp đồng: ngành theo khóa học trên hợp đồng, năm theo ngày khai giảng của lớp.
+- Học viên đã có từ trước được cấp mã mới theo hợp đồng hoặc lớp gần nhất. Tài khoản chưa xác định được ngành vẫn hiển thị mã cũ dạng `HV000123`.
+- Áp dụng sau khi khởi động lại backend (migration **V51**).
+
+**Nhập danh sách học viên:** chạy `IMPORT_HOC_VIEN.bat "đường-dẫn\danh-sach.xlsx"`.
+- File cần đủ các cột: *Mã học viên, Họ và tên, Ngày sinh, Giới tính, Địa chỉ, Số điện thoại, Email, CCCD*.
+- Mỗi học viên được tạo:
+  - tài khoản đăng nhập bằng email trong file, mật khẩu `12312345`, giữ đúng mã trong file;
+  - hồ sơ học viên;
+  - hồ sơ tuyển sinh đã hoàn tất;
+  - hợp đồng đã ký và xác nhận;
+  - học phí và cọc thiết bị đã được kế toán xác nhận;
+  - xếp vào lớp mới;
+  - một bộ kít do IT bàn giao.
+- Lớp mới:
+  - mỗi lớp tối đa 30 học viên và chia đều, ví dụ 125 học viên một ngành thành 5 lớp 25 người;
+  - mỗi lớp có một giảng viên mới (đăng nhập `gv.<ngành><số lớp>.k<năm>@bkvtcms.local`, mật khẩu `12312345`);
+  - phòng và lịch 3 buổi/tuần được xếp tự động, không trùng lịch hiện có;
+  - khai giảng thứ Hai tuần kế tiếp.
+- Cách chạy:
+  - Toàn bộ chạy trong một transaction: file có lỗi thì không ghi gì, và màn hình liệt kê lỗi theo từng dòng.
+  - Nhập lại cùng một file thì không thay đổi gì.
+  - Thêm tham số `--erhms.import.dry-run=true` để chạy thử.
+  - Đăng ký khuôn mặt không nằm trong phần import.
+
 ## Build và kiểm thử
 
 ```powershell

@@ -6,6 +6,8 @@ import com.erhms.user.repository.UserRepository;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.nio.charset.StandardCharsets;
+import java.time.LocalDate;
+import java.time.ZoneId;
 import java.util.*;
 import org.apache.pdfbox.Loader;
 import org.apache.pdfbox.text.PDFTextStripper;
@@ -50,7 +52,7 @@ class ContractDocumentIntegrationTest {
         String id=create(Map.of());
         var edit=detail(id);assertEquals("Hà Nội",edit.path("record").path("templateData").path("centerAddress").asText());
         assertEquals("Trung tâm dậy nghề Bách Khoa",edit.path("record").path("templateData").path("agreementPlace").asText());
-        assertEquals(5,edit.path("options").path("contractTemplate").path("sections").size());assertTrue(edit.path("canExportContract").asBoolean());
+        assertEquals(4,edit.path("options").path("contractTemplate").path("sections").size());assertTrue(edit.path("canExportContract").asBoolean());
         pdf(manager,id,false).andExpect(status().isBadRequest()).andExpect(jsonPath("$.fields['templateData.centerTaxCode']").doesNotExist())
                 .andExpect(jsonPath("$.fields['templateData.centerAddress']").doesNotExist()).andExpect(jsonPath("$.fields['templateData.agreementPlace']").doesNotExist())
                 .andExpect(jsonPath("$.fields['templateData.studentDateOfBirth']").exists());
@@ -61,6 +63,9 @@ class ContractDocumentIntegrationTest {
     void invalidDocumentInputRollsBackTheContractAndAdmissionState()throws Exception{
         save("AddTrainingContract",null,input(admission,Map.of("studentDateOfBirth","2026-02-30"))).andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.fields['templateData.studentDateOfBirth']").exists());
+        String underage=LocalDate.now(ZoneId.of("Asia/Ho_Chi_Minh")).minusYears(17).toString();
+        save("AddTrainingContract",null,input(admission,Map.of("studentDateOfBirth",underage))).andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.fields['templateData.studentDateOfBirth']").value("Học viên phải đủ 18 tuổi."));
         assertEquals(0,jdbc.queryForObject("SELECT COUNT(*) FROM training_contracts WHERE consultation_id=?",Integer.class,admission));
         assertEquals("PROFILE_PENDING",jdbc.queryForObject("SELECT status FROM consultation_followups WHERE consultation_id=?",String.class,admission));
     }
@@ -71,7 +76,7 @@ class ContractDocumentIntegrationTest {
         details.put("centerTaxCode","FORGED-TAX-CODE");details.put("centerBankAccount","FORGED-BANK-ACCOUNT");
         details.put("endsOn","2099-01-01");details.put("latestOpeningOn","2099-01-01");
         String id=create(details);var stored=detail(id).path("record").path("templateData");
-        assertEquals("Nguyễn Anh Đức",stored.path("studentName").asText());assertEquals(14000000,stored.path("initialTotal").asLong());
+        assertEquals("Nguyễn Anh Đức",stored.path("studentName").asText());assertEquals(18500000,stored.path("initialTotal").asLong());
         assertEquals("2027-04-01",stored.path("endsOn").asText());assertEquals("2026-12-01",stored.path("latestOpeningOn").asText());
         jdbc.update("UPDATE training_contracts SET payment_schedule='LEGACY-SCHEDULE-MUST-NOT-APPEAR' WHERE id=?",UUID.fromString(id));
         var inline=pdf(manager,id,false).andExpect(status().isOk()).andExpect(content().contentType("application/pdf"))

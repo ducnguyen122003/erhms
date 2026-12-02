@@ -3,6 +3,8 @@ package com.erhms;
 import com.erhms.user.entity.User;
 import com.erhms.user.repository.UserRepository;
 import com.erhms.role.repository.RoleRepository;
+import com.erhms.workspace.EquipmentCompensationMail;
+import com.erhms.workspace.WorkflowData;
 import com.fasterxml.jackson.databind.*;
 import com.fasterxml.jackson.core.type.TypeReference;
 import org.junit.jupiter.api.*;
@@ -11,6 +13,9 @@ import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMock
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.core.io.ClassPathResource;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.mail.SimpleMailMessage;
+import org.springframework.mail.javamail.JavaMailSender;
+import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.web.servlet.*;
 import org.springframework.transaction.annotation.Transactional;
@@ -19,6 +24,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.*;
 import java.time.*;
 import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.Mockito.*;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.*;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
@@ -28,7 +34,9 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @ActiveProfiles("test")
 @Transactional
 class ScreenWorkflowIntegrationTest {
+ static final int FIXED_DEPOSIT=5_000_000;
  @Autowired MockMvc mvc;@Autowired UserRepository users;@Autowired RoleRepository roles;@Autowired JdbcTemplate jdbc;@Autowired ObjectMapper json;
+ @Autowired WorkflowData workflowData;@Autowired PlatformTransactionManager transactionManager;
  Map<String,User> actors;User admin,manager,lecturer,student,hr,it,accountant,otherStudent,otherManager,otherHr;
  static final String GROUP="10000000-0000-0000-0000-000000000001",LOCATION="20000000-0000-0000-0000-000000000001",PROFESSION="30000000-0000-0000-0000-000000000001",ROOM="40000000-0000-0000-0000-000000000001",BANK="55000000-0000-0000-0000-000000000001";
  @BeforeEach void setup(){
@@ -68,7 +76,7 @@ class ScreenWorkflowIntegrationTest {
     var request=read(actors.get(role),code,null);
     if(permitted.contains(role))request.andExpect(status().isOk());else request.andExpect(status().isForbidden());
    }checked++;
-  }assertEquals(85,checked);
+  }assertEquals(90,checked);
   assertEquals(0,jdbc.queryForObject("SELECT COUNT(*) FROM role_function WHERE function_code='SendNotification' AND role_id IN(1,2,7)",Integer.class));
  }
  @Test void studentProfileDetailsRoundTripAndRespectExistingScope()throws Exception{
@@ -218,7 +226,6 @@ class ScreenWorkflowIntegrationTest {
   assertEquals(3,details.path("attendedSessions").asInt());
   assertEquals(5,details.path("totalSessions").asInt());
   assertFalse(details.path("attendanceComplete").asBoolean());
-  assertFalse(details.path("attendancePass").asBoolean());
   assertTrue(details.path("finalPass").asBoolean());
   assertTrue(details.path("totalPass").asBoolean());
   assertFalse(conditions.path("academicFailureEligible").asBoolean());
@@ -230,7 +237,7 @@ class ScreenWorkflowIntegrationTest {
   conditions=closureConditions(enrollment);
   details=conditions.path("academicDetails");
   assertTrue(details.path("attendanceComplete").asBoolean());
-  assertTrue(details.path("attendancePass").asBoolean());
+  assertEquals(0,details.path("absentSessions").asInt(),"an excused absence is not counted");
   assertEquals(80.0,details.path("attendancePercent").asDouble());
   assertEquals(5.004,details.path("totalScore").asDouble());
   assertTrue(conditions.path("academicEligible").asBoolean());
@@ -380,8 +387,235 @@ class ScreenWorkflowIntegrationTest {
  }
  JsonNode closureConditions(String enrollment)throws Exception{return view(manager,"TrainingClosureDetail",enrollment).path("related").path("conditions");}
  void saveAttendanceAfterFinalization(String session)throws Exception{act(lecturer,"ClassAttendance",session,"save",values("version",1,"records",List.of(values("studentId",student.id,"status","ABSENT","note","")),"finalize",true)).andExpect(status().isConflict());}
+ @Test void lostAndDamagedEquipmentAreReplacedOnlyAfterTheLearnerPaysTheAssessedAmount()throws Exception{
+  String ct=createContract(createCourse());importAndConfirm(ct,"TUITION",1000);importAndConfirm(ct,"DEPOSIT",FIXED_DEPOSIT);
+  String cl=view(manager,"ListClass",null).path("items").get(0).path("id").asText();
+  String today=LocalDate.now(ZoneId.of("Asia/Ho_Chi_Minh")).toString();
+  var input=values("classId",cl,"studentId",student.id,"title","Thiết bị thực hành","quantity",1,"requestType","INITIAL",
+    "equipmentGroupId",GROUP,"neededOn",LocalDate.parse(today).plusDays(1).toString(),"description","Dùng trong buổi thực hành");
+  String initial=save(lecturer,"AddEquipmentRequest",null,input).path("id").asText();
+  String firstAsset=handoverAsset();
+  action(it,"EquipmentRequestDetail_IT",initial,"prepare",values("version",0));
+  var handover=values("version",1,"assets",List.of(values("id",firstAsset)),"equipmentChecked",true,"studentChecked",true,
+    "signedBy",student.fullName,"receiptEvidence","Biên bản ký","receivedAt","2026-11-17T01:00:00Z","returnDueAt","2026-11-19T01:00:00Z");
+  String oldLoan=save(it,"AssetHandover",initial,handover).path("id").asText(), oldAsset=firstAsset;
+  var mailSender=mock(JavaMailSender.class);
+  var mailer=new EquipmentCompensationMail(workflowData,transactionManager,mailSender,"smtp@example.test");
+  for(String type:List.of("DAMAGED_EXCHANGE","LOST_REPLACEMENT")){
+   assertEquals(oldLoan,view(lecturer,"AddEquipmentRequest",null).path("options").path("previousLoans").get(0).path("id").asText());
+   input.putAll(values("requestType",type,"previousLoanId",oldLoan,"neededOn",today,"quantity",9));
+   var wrongType=new LinkedHashMap<>(input);wrongType.put("equipmentGroupId",UUID.randomUUID().toString());
+   write(lecturer,"AddEquipmentRequest",null,wrongType).andExpect(status().isBadRequest()).andExpect(jsonPath("$.fields.equipmentGroupId").exists());
+   input.remove("equipmentGroupId");
+   var created=save(lecturer,"AddEquipmentRequest",null,input);
+   String replacement=created.path("id").asText();
+   assertEquals("EquipmentRequestDetail_Lecturer",created.path("screen").asText());
+   read(lecturer,"EquipmentRequestDetail_Lecturer",replacement).andExpect(status().isOk())
+     .andExpect(jsonPath("$.record.previousLoanId").value(oldLoan))
+     .andExpect(jsonPath("$.record.equipmentGroupId").value(GROUP))
+     .andExpect(jsonPath("$.record.requestType").value(type)).andExpect(jsonPath("$.record.damageAssessmentPending").value(true));
+   write(lecturer,"AddEquipmentRequest",null,input).andExpect(status().isConflict());
+   assertEquals(1,view(it,"EquipmentRequestDetail_IT",replacement).path("record").path("quantity").asInt());
+   boolean lost="LOST_REPLACEMENT".equals(type);
+   String outcome=lost?"LOST_EQUIPMENT":"DAMAGED_EQUIPMENT";
+   var noDamage=values("version",0,"damagePercent",0,"damageNote","Kiểm tra lại, thiết bị vẫn hoạt động");
+   act(lecturer,"EquipmentRequestDetail_IT",replacement,"confirm-damage",noDamage).andExpect(status().isForbidden());
+   act(it,"EquipmentRequestDetail_IT",replacement,"prepare",values("version",0)).andExpect(status().isConflict());
+   if(lost){
+    act(it,"EquipmentRequestDetail_IT",replacement,"confirm-damage",noDamage)
+      .andExpect(status().isBadRequest()).andExpect(jsonPath("$.fields.damagePercent").exists());
+    read(it,"EquipmentRequestDetail_IT",replacement).andExpect(jsonPath("$.record.status").value("NEW"));
+   }else{
+    action(it,"EquipmentRequestDetail_IT",replacement,"confirm-damage",noDamage);
+    read(it,"EquipmentRequestDetail_IT",replacement).andExpect(jsonPath("$.record.status").value("REJECTED"))
+      .andExpect(jsonPath("$.record.rejectionReason").value(org.hamcrest.Matchers.startsWith("Thiệt hại 0%")));
+   }
+   assertEquals("ASSIGNED",jdbc.queryForObject("SELECT status FROM equipment_assets WHERE id=?",String.class,UUID.fromString(oldAsset)));
+   assertNull(jdbc.queryForObject("SELECT returned_at FROM equipment_loans WHERE id=?",OffsetDateTime.class,UUID.fromString(oldLoan)));
+   assertEquals(0,jdbc.queryForObject("SELECT COUNT(*) FROM equipment_incidents WHERE replacement_request_id=?",Integer.class,UUID.fromString(replacement)));
+   write(it,"AssetHandover",replacement,handover).andExpect(status().isConflict());
+
+   if(!lost) replacement=save(lecturer,"AddEquipmentRequest",null,input).path("id").asText();
+   read(it,"EquipmentRequestDetail_IT",replacement).andExpect(jsonPath("$.record.damageAssessmentPending").value(true))
+     .andExpect(jsonPath("$.related.inventory.canAccept").value(false));
+   long stockBefore=view(it,"ListAsset",null).path("stats").get(0).path("value").asLong();
+   int percent=lost?100:70, proposed=percent*50_000;
+   var confirmation=values("version",0,"oldEquipmentConfirmed",true,"damageNote","Đã đối chiếu thiệt hại",
+     "damagePercent",lost?90:75,"compensationDue",1);
+   act(it,"EquipmentRequestDetail_IT",replacement,"confirm-damage",confirmation)
+     .andExpect(status().isBadRequest()).andExpect(jsonPath("$.fields.damagePercent").exists());
+   confirmation.put("damagePercent",percent);
+   if(lost){
+    confirmation.remove("damagePercent");
+   }else{
+    // Older requests may already have been accepted before receiving a separate assessment.
+    jdbc.update("UPDATE equipment_requests SET status='PREPARING' WHERE id=?",UUID.fromString(replacement));
+    read(it,"AssetHandover",replacement).andExpect(jsonPath("$.options.assets.length()").value(0));
+    write(it,"AssetHandover",replacement,values("version",0)).andExpect(status().isConflict());
+    mvc.perform(post("/api/workspace/equipment-request-folders/requests/"+replacement+"/handover-document")
+      .with(user(it.email).roles("IT_SUPPORT")).with(csrf())).andExpect(status().isConflict());
+    act(it,"EquipmentRequestDetail_IT",replacement,"confirm-damage",confirmation)
+      .andExpect(status().isBadRequest()).andExpect(jsonPath("$.fields.damageEvidence").exists());
+    confirmation.put("damageEvidence","Biên bản thiệt hại");
+   }
+   action(it,"EquipmentRequestDetail_IT",replacement,"confirm-damage",confirmation);
+   confirmation.put("version",1);
+   act(it,"EquipmentRequestDetail_IT",replacement,"confirm-damage",confirmation).andExpect(status().isConflict());
+   assertEquals(stockBefore-(lost?1:0),view(it,"ListAsset",null).path("stats").get(0).path("value").asLong());
+   var assessed=view(it,"EquipmentRequestDetail_IT",replacement);
+   assertFalse(assessed.path("record").path("damageAssessmentPending").asBoolean());
+   assertTrue(assessed.path("record").path("compensationPaymentPending").asBoolean());
+   assertEquals("NEW",assessed.path("record").path("status").asText());
+   assertEquals(outcome,assessed.path("related").path("previousLoan").path("returnOutcome").asText());
+   String incident=assessed.path("related").path("replacementIncident").path("id").asText();
+   assertTrue(jdbc.queryForObject("SELECT replacement_payment_required FROM equipment_incidents WHERE id=?",Boolean.class,UUID.fromString(incident)));
+   if(lost) assertEquals(1,jdbc.queryForObject("SELECT COUNT(*) FROM equipment_incidents WHERE id=? AND evidence IS NULL",Integer.class,UUID.fromString(incident)));
+   read(accountant,"AssetIncidentDetail_Accountant",incident).andExpect(status().isOk())
+     .andExpect(jsonPath("$.record.studentEmailStatus").value("PENDING")).andExpect(jsonPath("$.record.damagePercent").value(percent))
+     .andExpect(jsonPath("$.record.compensationDue").value(proposed));
+   var inbox=view(accountant,"ListNotification",null).path("items");
+   assertTrue(java.util.stream.StreamSupport.stream(inbox.spliterator(),false)
+     .anyMatch(item->item.path("targetId").asText().equals(incident)));
+   mailer.deliverPending();
+   assertEquals("SENT",view(it,"AssetIncidentDetail",incident).path("record").path("studentEmailStatus").asText());
+   String newAsset=handoverAsset();
+   OffsetDateTime newHandover=OffsetDateTime.now(ZoneId.of("Asia/Ho_Chi_Minh"));
+   handover.putAll(values("version",1,"assets",List.of(values("id",newAsset)),
+     "receivedAt",newHandover.toString(),"returnDueAt",newHandover.plusDays(1).toString()));
+   assertReplacementBlocked(replacement,handover);
+   if(!lost){
+    var alternative=new LinkedHashMap<>(input);
+    alternative.remove("previousLoanId");
+    alternative.putAll(values("requestType","SUPPLEMENT","equipmentGroupId",GROUP,"quantity",1));
+    String alternativeRequest=save(lecturer,"AddEquipmentRequest",null,alternative).path("id").asText();
+    act(it,"EquipmentRequestDetail_IT",alternativeRequest,"prepare",values("version",0)).andExpect(status().isConflict());
+    action(it,"EquipmentRequestDetail_IT",alternativeRequest,"reject",values("version",0,"rejectionReason","Học viên có yêu cầu đổi thiết bị đang xử lý"));
+    jdbc.update("UPDATE equipment_requests SET status='PREPARING' WHERE id=?",UUID.fromString(replacement));
+    assertReplacementBlocked(replacement,handover);
+    jdbc.update("UPDATE equipment_requests SET status='NEW' WHERE id=?",UUID.fromString(replacement));
+   }
+   var offset=values("version",0,"approvedAmount",proposed,"settlementMethod","DEPOSIT","approvalReference","Đã đối chiếu");
+   act(accountant,"AssetIncidentDetail_Accountant",incident,"settle",offset).andExpect(status().isConflict());
+
+   var option=compensationOption(ct,incident);
+   assertEquals("UNPAID",option.path("status").asText());
+   assertEquals(proposed,option.path("remaining").asInt());
+   assertFalse(option.path("qrPayload").asText().isBlank());
+   String memo=option.path("transferMemo").asText();
+   String studentPayments="/api/workspace/student-payments";
+   String submit=studentPayments+"/contracts/"+ct+"/submissions";
+   var claim=values("kind","COMPENSATION","incidentId",incident,"amount",proposed,"transferMemo",memo,
+     "payerName",student.fullName,"paidOn",today,"receiptFileId",compensationReceipt());
+   paymentPost(otherStudent,submit,claim).andExpect(status().isNotFound());
+   var wrongAmount=new LinkedHashMap<>(claim);
+   wrongAmount.put("amount",proposed-1);
+   paymentPost(student,submit,wrongAmount).andExpect(status().isBadRequest());
+   String submitted=body(paymentPost(student,submit,claim).andExpect(status().isOk()).andReturn()).path("id").asText();
+   assertEquals("PENDING",compensationOption(ct,incident).path("status").asText());
+   paymentPost(student,submit,claim).andExpect(status().isConflict());
+   assertReplacementBlocked(replacement,handover);
+   paymentPost(accountant,studentPayments+"/review/"+submitted+"/mismatch",
+     values("version",0,"reviewNote","Sao kê chưa có giao dịch khớp với bill.")).andExpect(status().isOk());
+   assertReplacementBlocked(replacement,handover);
+   claim.put("receiptFileId",compensationReceipt());
+   submitted=body(paymentPost(student,submit,claim).andExpect(status().isOk()).andReturn()).path("id").asText();
+
+   String confirm=studentPayments+"/review/"+submitted+"/confirm";
+   var review=values("version",0,"bankReference",UUID.randomUUID().toString(),"statementAmount",proposed,
+     "statementMemo",memo,"statementDate",today,"identityVerified",true,"amountVerified",true,
+     "referenceVerified",true,"changeNote","Đã đối chiếu sao kê nhận tiền bồi thường");
+   var shortPayment=new LinkedHashMap<>(review);
+   shortPayment.put("statementAmount",proposed-1);
+   paymentPost(accountant,confirm,shortPayment).andExpect(status().isBadRequest());
+   assertReplacementBlocked(replacement,handover);
+   paymentPost(accountant,confirm,review).andExpect(status().isOk());
+   paymentPost(accountant,confirm,review).andExpect(status().isConflict());
+   paymentPost(student,submit,claim).andExpect(status().isConflict());
+   assertEquals("CONFIRMED",compensationOption(ct,incident).path("status").asText());
+   assertEquals(0,compensationOption(ct,incident).path("remaining").asInt());
+   assertEquals(1,jdbc.queryForObject("""
+     SELECT COUNT(*) FROM financial_transactions
+     WHERE contract_id=? AND incident_id=? AND kind='COMPENSATION' AND status='CONFIRMED' AND amount=?
+     """,Integer.class,UUID.fromString(ct),UUID.fromString(incident),proposed));
+   assertEquals(FIXED_DEPOSIT,jdbc.queryForObject(
+     "SELECT SUM(amount) FROM financial_transactions WHERE contract_id=? AND kind='DEPOSIT' AND status='CONFIRMED'",
+     Integer.class,UUID.fromString(ct)));
+   assertEquals(0,jdbc.queryForObject(
+     "SELECT COUNT(*) FROM deposit_settlements WHERE contract_id=?",Integer.class,UUID.fromString(ct)));
+
+   action(it,"EquipmentRequestDetail_IT",replacement,"prepare",values(
+     "version",version(it,"EquipmentRequestDetail_IT",replacement)));
+   read(it,"EquipmentRequestDetail_IT",replacement).andExpect(jsonPath("$.record.status").value("PREPARING"))
+     .andExpect(jsonPath("$.record.compensationPaymentPending").value(false));
+   OffsetDateTime paidHandover=OffsetDateTime.now(ZoneId.of("Asia/Ho_Chi_Minh"));
+   handover.putAll(values("version",version(it,"AssetHandover",replacement),
+     "receivedAt",paidHandover.toString(),"returnDueAt",paidHandover.plusDays(1).toString()));
+   read(it,"AssetHandover",replacement).andExpect(status().isOk())
+     .andExpect(jsonPath("$.options.assets.length()").value(1));
+   handoverDocument(replacement).andExpect(status().isOk());
+   var backdated=new LinkedHashMap<>(handover);
+   backdated.put("receivedAt",paidHandover.minusMinutes(5).toString());
+   write(it,"AssetHandover",replacement,backdated).andExpect(status().isBadRequest())
+     .andExpect(jsonPath("$.fields.receivedAt").exists());
+   String receipt=save(it,"AssetHandover",replacement,handover).path("id").asText();
+   write(it,"AssetHandover",replacement,handover).andExpect(status().isConflict());
+   assertEquals(1,jdbc.queryForObject("SELECT COUNT(*) FROM equipment_loans WHERE request_id=?",Integer.class,
+     UUID.fromString(replacement)));
+   assertEquals(incident,view(it,"AssetHandover_Receipt",receipt).path("related").path("replacementIncident").path("id").asText());
+   assertEquals(1,jdbc.queryForObject("SELECT COUNT(*) FROM equipment_incidents WHERE replacement_request_id=?",Integer.class,UUID.fromString(replacement)));
+   assertEquals("LOST_REPLACEMENT".equals(type)?"RETIRED":"MAINTENANCE",
+     jdbc.queryForObject("SELECT status FROM equipment_assets WHERE id=?",String.class,UUID.fromString(oldAsset)));
+   assertEquals("LOST_REPLACEMENT".equals(type)?"LOST_EQUIPMENT":"DAMAGED_EQUIPMENT",
+     view(student,"StudentAssetReceipt",oldLoan).path("record").path("returnOutcome").asText());
+   mvc.perform(get(path("ListAssetRecovery",null)).param("q",student.fullName).with(user(it.email).roles("IT_SUPPORT")))
+     .andExpect(status().isOk()).andExpect(jsonPath("$.total").value(1))
+     .andExpect(jsonPath("$.stats[0].value").value(1)).andExpect(jsonPath("$.items[0].id").value(receipt));
+   mvc.perform(get(path("ListAssetIncident",null)).param("status",outcome).param("q",student.fullName).with(user(it.email).roles("IT_SUPPORT")))
+     .andExpect(status().isOk()).andExpect(jsonPath("$.total").value(1))
+     .andExpect(jsonPath("$.stats[0].value").value(1)).andExpect(jsonPath("$.items[0].id").value(incident))
+     .andExpect(jsonPath("$.items[0].returnOutcome").value(outcome)).andExpect(jsonPath("$.items[0].status").value("RESOLVED"));
+   read(it,"ListAssetDetail",oldLoan).andExpect(status().isOk()).andExpect(jsonPath("$.record.returnOutcome").value(outcome));
+   oldAsset=newAsset;oldLoan=receipt;
+  }
+  mailer.deliverPending();
+  verify(mailSender).send(argThat((SimpleMailMessage message)->message.getTo()[0].equals(student.email)&&message.getText().contains("100%")&&message.getText().contains("5000000 đ")));
+  verify(mailSender).send(argThat((SimpleMailMessage message)->message.getTo()[0].equals(student.email)&&message.getText().contains("70%")&&message.getText().contains("3500000 đ")));
+ }
+
+ ResultActions paymentPost(User actor,String url,Map<String,Object> input)throws Exception{
+  return mvc.perform(post(url).with(user(actor.email).roles(actor.getRoleCode())).with(csrf())
+    .contentType("application/json").content(json.writeValueAsString(input)));
+ }
+
+ String compensationReceipt()throws Exception{
+  var file=new MockMultipartFile("file","bill-boi-thuong.pdf","application/pdf",
+    "%PDF-1.4\nCompensation receipt".getBytes(StandardCharsets.US_ASCII));
+  return body(mvc.perform(multipart("/api/workspace/files").file(file).param("screen","TuitionDetail_Student")
+    .with(user(student.email).roles("STUDENT")).with(csrf())).andExpect(status().isOk()).andReturn()).path("id").asText();
+ }
+
+ JsonNode compensationOption(String contract,String incident)throws Exception{
+  var guide=body(mvc.perform(get("/api/workspace/student-payments/contracts/"+contract)
+    .with(user(student.email).roles("STUDENT"))).andExpect(status().isOk()).andReturn());
+  for(var option:guide.path("compensationOptions"))if(incident.equals(option.path("incidentId").asText()))return option;
+  throw new AssertionError("Missing compensation option for incident "+incident);
+ }
+
+ ResultActions handoverDocument(String request)throws Exception{
+  return mvc.perform(post("/api/workspace/equipment-request-folders/requests/"+request+"/handover-document")
+    .with(user(it.email).roles("IT_SUPPORT")).with(csrf()));
+ }
+
+ void assertReplacementBlocked(String request, Map<String,Object> handover)throws Exception{
+  act(it,"EquipmentRequestDetail_IT",request,"prepare",values(
+    "version",version(it,"EquipmentRequestDetail_IT",request))).andExpect(status().isConflict());
+  read(it,"AssetHandover",request).andExpect(status().isOk()).andExpect(jsonPath("$.options.assets.length()").value(0));
+  write(it,"AssetHandover",request,handover).andExpect(status().isConflict());
+  handoverDocument(request).andExpect(status().isConflict());
+ }
+
  @Test void handoverRecoveryAndRefundAreAtomicScopedAndCannotBeRepeated()throws Exception{
-  String ct=createContract(createCourse());importAndConfirm(ct,"TUITION",1000);importAndConfirm(ct,"DEPOSIT",200);String cl=view(manager,"ListClass",null).path("items").get(0).path("id").asText();
+  String ct=createContract(createCourse());importAndConfirm(ct,"TUITION",1000);importAndConfirm(ct,"DEPOSIT",FIXED_DEPOSIT);String cl=view(manager,"ListClass",null).path("items").get(0).path("id").asText();
   String neededOn=LocalDate.now(ZoneId.of("Asia/Ho_Chi_Minh")).plusDays(3).toString();
   String req=save(lecturer,"AddEquipmentRequest",null,values("classId",cl,"studentId",student.id,"title","Bộ thiết bị thực hành","quantity",1,"requestType","INITIAL","equipmentGroupId",GROUP,"neededOn",neededOn,"description","Dùng trong buổi thực hành")).path("id").asText();
   String asset=handoverAsset(), spare=handoverAsset(), wrongType=maintenanceAsset();
@@ -428,7 +662,7 @@ class ScreenWorkflowIntegrationTest {
   refund.put("version",version(accountant,"DepositRefund",ct));
   var review=view(accountant,"DepositRefund",ct).path("related").path("refundReview").get(0);
   assertEquals("0001234567",review.path("accountNumber").asText());
-  assertEquals(200,review.path("refundAmount").asInt());
+  assertEquals(FIXED_DEPOSIT,review.path("refundAmount").asInt());
   save(accountant,"DepositRefund",ct,refund);
   assertEquals(student.fullName,jdbc.queryForObject("SELECT recipient FROM deposit_settlements WHERE contract_id=?",String.class,UUID.fromString(ct)));
   assertEquals("Vietcombank · 0001234567",jdbc.queryForObject("SELECT account_details FROM deposit_settlements WHERE contract_id=?",String.class,UUID.fromString(ct)));
@@ -439,7 +673,7 @@ class ScreenWorkflowIntegrationTest {
   assertEquals(1,jdbc.queryForObject("SELECT COUNT(*) FROM deposit_settlements WHERE contract_id=?",Integer.class,UUID.fromString(ct)));assertEquals("AVAILABLE",view(it,"AssetDetail",asset).path("record").path("status").asText());
  }
  @Test void partialHandoverUpdatesTheRemainingQuantity()throws Exception{
-  String ct=createContract(createCourse());importAndConfirm(ct,"TUITION",1000);importAndConfirm(ct,"DEPOSIT",200);
+  String ct=createContract(createCourse());importAndConfirm(ct,"TUITION",1000);importAndConfirm(ct,"DEPOSIT",FIXED_DEPOSIT);
   String cl=view(manager,"ListClass",null).path("items").get(0).path("id").asText();
   UUID classId=UUID.fromString(cl);
   LocalDate startsOn=jdbc.queryForObject("SELECT starts_on FROM training_classes WHERE id=?",LocalDate.class,classId);
@@ -503,7 +737,7 @@ class ScreenWorkflowIntegrationTest {
   jdbc.update("DELETE FROM role_function WHERE role_id=1 AND function_code='AddCourse'");write(admin,"AddCourse",null,Map.of()).andExpect(status().isForbidden());read(admin,"AddCourse",null).andExpect(status().isForbidden());read(it,"AssetDetail","not-a-uuid").andExpect(status().isBadRequest());read(it,"UnknownScreen",null).andExpect(status().isNotFound());
  }
  Map<String,String> loanFixture()throws Exception{
-  String ct=createContract(createCourse());importAndConfirm(ct,"TUITION",1000);importAndConfirm(ct,"DEPOSIT",200);String cl=view(manager,"ListClass",null).path("items").get(0).path("id").asText();String en=view(manager,"AutoAssignmentReview",null).path("items").get(0).path("id").asText();
+  String ct=createContract(createCourse());importAndConfirm(ct,"TUITION",1000);importAndConfirm(ct,"DEPOSIT",FIXED_DEPOSIT);String cl=view(manager,"ListClass",null).path("items").get(0).path("id").asText();String en=view(manager,"AutoAssignmentReview",null).path("items").get(0).path("id").asText();
   String neededOn=LocalDate.now(ZoneId.of("Asia/Ho_Chi_Minh")).plusDays(3).toString();
   String request=save(lecturer,"AddEquipmentRequest",null,values("classId",cl,"studentId",student.id,"title","Thiết bị học tập","quantity",1,"requestType","INITIAL","equipmentGroupId",GROUP,"neededOn",neededOn,"description","Học thực hành")).path("id").asText();
   String asset=handoverAsset();
@@ -518,14 +752,14 @@ class ScreenWorkflowIntegrationTest {
   var f=loanFixture();String loan=f.get("loan"),ct=f.get("contract");
   jdbc.update("UPDATE training_enrollments SET academic_completed_at=CURRENT_TIMESTAMP WHERE id=?",UUID.fromString(f.get("enrollment")));
   String incident=action(it,"ListAssetDetail",loan,"confirm",values("version",0,"identityChecked",true,"receivedChecked",true,"returnedAt","2026-11-07T04:00:00Z","returnCondition","Thiếu phụ kiện","returnEvidence","Biên bản thu hồi","hasIncident",true)).path("id").asText();
-  var technical=values("version",0,"description","Thiếu phụ kiện","technicalNote","Thiếu dây kết nối theo biên bản","compensationDue",50,"evidence","Minh chứng kỹ thuật");
+  var technical=values("version",0,"description","Thiếu phụ kiện","technicalNote","Thiếu dây kết nối theo biên bản","compensationDue",1_250_000,"evidence","Minh chứng kỹ thuật");
   act(accountant,"AssetIncidentDetail",incident,"save",technical).andExpect(status().isForbidden());action(it,"AssetIncidentDetail",incident,"save",technical);
   write(accountant,"DepositRefund",ct,values("version",version(accountant,"DepositRefund",ct))).andExpect(status().isConflict());
-  action(accountant,"AssetIncidentDetail_Accountant",incident,"settle",values("version",1,"approvedAmount",50,"approvalReference","Phê duyệt theo biên bản đã xác nhận","settlementMethod","DEPOSIT"));
+  action(accountant,"AssetIncidentDetail_Accountant",incident,"settle",values("version",1,"approvedAmount",1_250_000,"approvalReference","Phê duyệt theo biên bản đã xác nhận","settlementMethod","DEPOSIT"));
   technical.put("version",2);act(it,"AssetIncidentDetail",incident,"save",technical).andExpect(status().isConflict());
   var context=view(it,"ListAssetDetail",loan).path("related").path("refundContext");
   var review=values("contractVersion",context.path("contractVersion").asLong(),"refundPercent",100,
-    "reason","Thiếu phụ kiện đã duyệt khấu trừ 50 đồng","recipientName",student.fullName,"bankName","Ngân hàng kiểm thử","accountNumber","0012345678");
+    "reason","Thiếu phụ kiện đã duyệt khấu trừ 1.250.000 đồng","recipientName",student.fullName,"bankName","Ngân hàng kiểm thử","accountNumber","0012345678");
   act(it,"ListAssetDetail",loan,"request-refund",review).andExpect(status().isBadRequest());
   review.put("refundPercent",75);
   action(it,"ListAssetDetail",loan,"request-refund",review);
@@ -533,7 +767,7 @@ class ScreenWorkflowIntegrationTest {
   assertEquals(75,proposal.path("refundPercent").asInt());
   assertEquals("0012345678",proposal.path("accountNumber").asText());
   save(accountant,"DepositRefund",ct,values("version",version(accountant,"DepositRefund",ct),"recipient","Không thay người nhận trên phiếu","accountDetails","Không thay tài khoản trên phiếu","bankReference",UUID.randomUUID().toString(),"evidence","Chứng từ hoàn cọc","recipientVerified",true));
-  assertEquals(150,jdbc.queryForObject("SELECT refund_amount FROM deposit_settlements WHERE contract_id=?",Integer.class,UUID.fromString(ct)));assertEquals(50,jdbc.queryForObject("SELECT deduction_amount FROM deposit_settlements WHERE contract_id=?",Integer.class,UUID.fromString(ct)));assertEquals("RESOLVED",view(accountant,"AssetIncidentDetail_Accountant",incident).path("record").path("status").asText());
+  assertEquals(3_750_000,jdbc.queryForObject("SELECT refund_amount FROM deposit_settlements WHERE contract_id=?",Integer.class,UUID.fromString(ct)));assertEquals(1_250_000,jdbc.queryForObject("SELECT deduction_amount FROM deposit_settlements WHERE contract_id=?",Integer.class,UUID.fromString(ct)));assertEquals("RESOLVED",view(accountant,"AssetIncidentDetail_Accountant",incident).path("record").path("status").asText());
   assertEquals(student.fullName,jdbc.queryForObject("SELECT recipient FROM deposit_settlements WHERE contract_id=?",String.class,UUID.fromString(ct)));
  }
  @Test void zeroPercentProposalClosesTheDepositWithoutARefundTransaction()throws Exception{
@@ -547,7 +781,7 @@ class ScreenWorkflowIntegrationTest {
     "evidence","Biên bản đối chiếu không phát sinh chuyển khoản","recipientVerified",true));
   UUID contractId=UUID.fromString(ct);
   assertEquals(0,jdbc.queryForObject("SELECT refund_amount FROM deposit_settlements WHERE contract_id=?",Integer.class,contractId));
-  assertEquals(200,jdbc.queryForObject("SELECT deduction_amount FROM deposit_settlements WHERE contract_id=?",Integer.class,contractId));
+  assertEquals(FIXED_DEPOSIT,jdbc.queryForObject("SELECT deduction_amount FROM deposit_settlements WHERE contract_id=?",Integer.class,contractId));
   assertEquals(0,jdbc.queryForObject("SELECT COUNT(*) FROM financial_transactions WHERE contract_id=? AND kind='REFUND'",Integer.class,contractId));
   assertTrue(view(manager,"TrainingClosureDetail_Withdrawal",enrollment).path("related").path("conditions").path("ready").asBoolean());
  }
@@ -606,7 +840,7 @@ class ScreenWorkflowIntegrationTest {
   assertEquals(targetClass,contract.path("classId").asText());
   assertEquals(retakeStart.toString(),contract.path("startsOn").asText());
   assertEquals(700,contract.path("tuitionDue").asInt());
-  assertEquals(200,contract.path("depositDue").asInt());
+  assertEquals(FIXED_DEPOSIT,contract.path("depositDue").asInt());
   assertEquals("Điều khoản theo hồ sơ xác nhận",contract.path("terms").asText());
   assertEquals("RETAKE_ACCEPTANCE",contract.path("signatureMethod").asText());
   assertNotEquals(view(student,"TuitionDetail_Student",oldContract).path("record").path("paymentReference"),contract.path("paymentReference"));

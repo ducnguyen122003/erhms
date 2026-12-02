@@ -12,21 +12,23 @@ import static com.erhms.workspace.WorkflowData.*;
 
 @Service
 public class TrainingWorkflows {
+    static final BigDecimal FIXED_EQUIPMENT_DEPOSIT = BigDecimal.valueOf(5_000_000);
     private static final String FIRST_TEST = "Điểm kiểm tra lần 1";
     private static final String SECOND_TEST = "Điểm kiểm tra lần 2";
     private static final String FINAL_TEST = "Điểm kiểm tra cuối kỳ";
     private static final String PAID_UNASSIGNED_CONTRACT="c.status='ACTIVE' AND COALESCE((SELECT SUM(t.amount) FROM financial_transactions t WHERE t.contract_id=c.id AND t.kind='TUITION' AND t.status='CONFIRMED'),0)>=c.tuition_due AND NOT EXISTS(SELECT 1 FROM training_enrollments linked WHERE linked.contract_id=c.id)";
-    private static final String MATCH_CONTRACT_COURSE="(c.course_id=? OR (c.course_id IS NULL AND c.registered_course_name=?))";
+    private static final String MATCH_CONTRACT_COURSE="(c.course_id=? OR (c.course_id IS NULL AND c.registered_course_name IN (?,?)))";
     private static final String MATCH_SELECTED_CLASS="(c.class_id IS NULL OR c.class_id=?)";
-    final WorkflowData d;final ContractTemplateData contractTemplate;
-    public TrainingWorkflows(WorkflowData d,ContractTemplateData contractTemplate){this.d=d;this.contractTemplate=contractTemplate;}
+    final WorkflowData d;final ContractTemplateData contractTemplate;final AttendanceReminders reminders;
+    public TrainingWorkflows(WorkflowData d,ContractTemplateData contractTemplate,AttendanceReminders reminders){this.d=d;this.contractTemplate=contractTemplate;this.reminders=reminders;}
     static Map<String,Object> saved(String screen,Object id){return Map.of("screen",screen,"id",String.valueOf(id),"notice","Đã lưu thông tin thành công.");}
 
     public List<Map<String,Object>> unassignedStudents(String classId,User u){
         role(u,"MANAGER");var cl=d.record("classes",classId,u);
         if(cl.get("courseId")==null||!List.of("PLANNED","ACTIVE").contains(cl.get("status")))return List.of();
         var registered=EnrollmentCourses.find(cl.get("courseName"));
-        return d.rows("SELECT scoped.id,scoped.student_code,scoped.full_name,scoped.email,scoped.phone FROM ("+d.base("students",u)+") scoped JOIN m_user account ON account.user_id=scoped.id WHERE account.account_enabled=TRUE AND account.account_locked=FALSE AND NOT EXISTS(SELECT 1 FROM training_enrollments e WHERE e.student_id=scoped.id AND ((e.status IN ('ACTIVE','PENDING') AND e.academic_failed_at IS NULL) OR e.class_id=?)) AND EXISTS(SELECT 1 FROM training_contracts c WHERE c.student_id=scoped.id AND "+MATCH_CONTRACT_COURSE+" AND c.manager_id=? AND "+MATCH_SELECTED_CLASS+" AND "+PAID_UNASSIGNED_CONTRACT+") ORDER BY scoped.full_name,scoped.id",uuid(classId),uuid(cl.get("courseId").toString()),registered==null?null:registered.name(),u.id,uuid(classId));
+        String registeredName=registered==null?null:registered.name();
+        return d.rows("SELECT scoped.id,scoped.student_code,scoped.full_name,scoped.email,scoped.phone FROM ("+d.base("students",u)+") scoped JOIN m_user account ON account.user_id=scoped.id WHERE account.account_enabled=TRUE AND account.account_locked=FALSE AND NOT EXISTS(SELECT 1 FROM training_enrollments e WHERE e.student_id=scoped.id AND ((e.status IN ('ACTIVE','PENDING') AND e.academic_failed_at IS NULL) OR e.class_id=?)) AND EXISTS(SELECT 1 FROM training_contracts c WHERE c.student_id=scoped.id AND "+MATCH_CONTRACT_COURSE+" AND c.manager_id=? AND "+MATCH_SELECTED_CLASS+" AND "+PAID_UNASSIGNED_CONTRACT+") ORDER BY scoped.full_name,scoped.id",uuid(classId),uuid(cl.get("courseId").toString()),registeredName,EnrollmentCourses.formerName(registeredName),u.id,uuid(classId));
     }
 
     public Map<String,Object> addClassStudents(String id,Map<String,Object> p,User u){
@@ -42,7 +44,7 @@ public class TrainingWorkflows {
         Map<Long,UUID> contracts=new LinkedHashMap<>();
         for(long student:students){
             d.record("students",Long.toString(student),u);
-            var eligible=d.rows("SELECT c.id FROM training_contracts c WHERE c.student_id=? AND "+MATCH_CONTRACT_COURSE+" AND c.manager_id=? AND "+MATCH_SELECTED_CLASS+" AND "+PAID_UNASSIGNED_CONTRACT+" ORDER BY c.class_id NULLS LAST,c.id",student,courseId,registeredName,u.id,key);
+            var eligible=d.rows("SELECT c.id FROM training_contracts c WHERE c.student_id=? AND "+MATCH_CONTRACT_COURSE+" AND c.manager_id=? AND "+MATCH_SELECTED_CLASS+" AND "+PAID_UNASSIGNED_CONTRACT+" ORDER BY c.class_id NULLS LAST,c.id",student,courseId,registeredName,EnrollmentCourses.formerName(registeredName),u.id,key);
             if(eligible.isEmpty())throw invalid("students","Chỉ xếp lớp cho học viên đã được kế toán xác nhận đủ học phí của khóa học này và chưa được xếp lớp");
             contracts.put(student,uuid(eligible.get(0).get("id").toString()));
         }
@@ -55,7 +57,7 @@ public class TrainingWorkflows {
         for(long student:students){
             d.one("SELECT user_id FROM m_user WHERE user_id=? FOR UPDATE",student);d.record("students",Long.toString(student),u);d.requireRoleId(student,3);
             if(d.count("SELECT COUNT(*) FROM training_enrollments WHERE student_id=? AND ((status IN ('ACTIVE','PENDING') AND academic_failed_at IS NULL) OR class_id=?)",student,key)>0)throw conflict("Học viên đã được xếp lớp hoặc đã có hồ sơ tại lớp này. Hãy tải lại danh sách.");
-            if(d.count("SELECT COUNT(*) FROM training_contracts c WHERE c.id=? AND c.student_id=? AND "+MATCH_CONTRACT_COURSE+" AND c.manager_id=? AND "+MATCH_SELECTED_CLASS+" AND "+PAID_UNASSIGNED_CONTRACT,contracts.get(student),student,courseId,registeredName,u.id,key)==0)throw conflict("Thông tin học phí hoặc xếp lớp đã thay đổi. Hãy tải lại danh sách học viên.");
+            if(d.count("SELECT COUNT(*) FROM training_contracts c WHERE c.id=? AND c.student_id=? AND "+MATCH_CONTRACT_COURSE+" AND c.manager_id=? AND "+MATCH_SELECTED_CLASS+" AND "+PAID_UNASSIGNED_CONTRACT,contracts.get(student),student,courseId,registeredName,EnrollmentCourses.formerName(registeredName),u.id,key)==0)throw conflict("Thông tin học phí hoặc xếp lớp đã thay đổi. Hãy tải lại danh sách học viên.");
         }
         d.lock("training_classes",key,p);cl=d.record("classes",id,u);
         if(!List.of("PLANNED","ACTIVE").contains(cl.get("status")))throw conflict("Chỉ thêm học viên vào lớp đang chuẩn bị hoặc đang học");
@@ -78,33 +80,35 @@ public class TrainingWorkflows {
     public Map<String,Object> consultation(String id,Map<String,Object> p,User u){
         role(u,"HR");UUID key=uuid(id);d.record("admissions",id,u);
         // Lock the parent even when no follow-up exists yet; two HR staff cannot claim the same registration.
-        d.one("SELECT id FROM consultation_registrations WHERE id=? FOR UPDATE",key);d.record("admissions",id,u);
+        d.one("SELECT id FROM consultation_registrations WHERE id=? FOR UPDATE",key);
+        var admission=d.record("admissions",id,u);
         var rows=d.rows("SELECT * FROM consultation_followups WHERE consultation_id=?",key);
-        String previous=rows.isEmpty()?"NEW":rows.get(0).get("status").toString();
-        if(previous.equals("NOT_PROCEEDING"))throw conflict("Hồ sơ đã Không tiếp tục đăng ký, không thể ghi nhận tư vấn thêm. Hãy tạo hồ sơ đăng ký mới khi học viên có nhu cầu trở lại.");
-        if(List.of("PROFILE_PENDING","PROFILE_CREATED","CONTRACTED").contains(previous)||(!rows.isEmpty()&&rows.get(0).get("profileSubmittedAt")!=null))throw conflict("Hồ sơ đã gửi, không ghi nhận tư vấn thêm. Hãy dùng chức năng bổ sung hoặc chỉnh sửa hồ sơ.");
-        String channel=choice(p,"channel","PHONE","EMAIL","IN_PERSON"),status=choice(p,"status","NEEDS_COUNSELING","DOCUMENT_APPOINTMENT","NOT_PROCEEDING","PROFILE_PENDING","PROFILE_CREATED","CONTRACTED");
-        boolean managed=List.of("PROFILE_PENDING","PROFILE_CREATED","CONTRACTED").contains(previous);
-        if(List.of("PROFILE_PENDING","PROFILE_CREATED","CONTRACTED").contains(status)&&!status.equals(previous))throw invalid("status","Trạng thái hồ sơ được cập nhật tự động khi gửi bản scan, lập hợp đồng hoặc cấp tài khoản");
-        if(managed&&!status.equals(previous))throw invalid("status","Hồ sơ đã gửi quản lý; chỉ được bổ sung nội dung tư vấn, không đổi trạng thái");
-        boolean contracted=d.count("SELECT COUNT(*) FROM training_contracts WHERE consultation_id=? AND status<>'CANCELLED'",key)>0;
-        if(contracted&&!List.of("CONTRACTED","PROFILE_CREATED").contains(status))throw invalid("status","Hồ sơ đã có hợp đồng, không đưa về giai đoạn tư vấn");
-        if(!contracted&&status.equals("CONTRACTED"))throw invalid("status","Trạng thái Đã lập hợp đồng được cập nhật khi Manager tạo hợp đồng");
-        String notes=text(p,"notes",2000,status.equals("NEEDS_COUNSELING")||managed);
-        OffsetDateTime appointment=status.equals("NEEDS_COUNSELING")?instant(p,"appointmentAt",false):managed&&rows.get(0).get("appointmentAt")!=null?OffsetDateTime.parse(rows.get(0).get("appointmentAt").toString()):null;
-        LocalDate documentDue=status.equals("DOCUMENT_APPOINTMENT")?date(p,"documentDueOn",true):managed&&rows.get(0).get("documentDueOn")!=null?LocalDate.parse(rows.get(0).get("documentDueOn").toString()):null;
-        String reason=status.equals("NOT_PROCEEDING")?text(p,"discontinuationReason",2000,true):null;
-        if(status.equals("NOT_PROCEEDING"))notes="";
-        if(p.containsKey("email")){String email=admissionEmail(p,false);
-            String stored=Objects.toString(d.one("SELECT email FROM consultation_registrations WHERE id=?",key).get("email"),"").strip().toLowerCase(Locale.ROOT);
-            if(!email.isEmpty()){
-                if(contracted&&!email.equals(stored))throw invalid("email","Email đã dùng để lập hợp đồng; không đổi email khi cấp tài khoản học viên");
-                d.jdbc.update("UPDATE consultation_registrations SET email=? WHERE id=?",email,key);
-            }}
+        if("NOT_PROCEEDING".equals(admission.get("status")))throw conflict("Hồ sơ đã Không tiếp tục đăng ký. Hãy tạo hồ sơ mới khi học viên có nhu cầu trở lại.");
+        if(AdmissionProfiles.submitted(admission)||admission.get("forwardedAt")!=null)
+            throw conflict("Hồ sơ đã gửi, không ghi nhận tư vấn thêm. Hãy dùng chức năng bổ sung hoặc chỉnh sửa hồ sơ.");
+        if(d.count("SELECT COUNT(*) FROM training_contracts WHERE consultation_id=? AND status<>'CANCELLED'",key)>0)
+            throw conflict("Hồ sơ đã có hợp đồng.");
+        if((!rows.isEmpty()||p.containsKey("version"))&&number(p,"version",0,Long.MAX_VALUE)!=((Number)admission.get("version")).longValue())
+            throw conflict("Kết quả tư vấn đã được cập nhật. Hãy tải lại.");
+        String channel=choice(p,"channel","PHONE","EMAIL","IN_PERSON");
+        String status=choice(p,"status","NEEDS_COUNSELING","DOCUMENT_APPOINTMENT","NOT_PROCEEDING");
+        boolean cancelled=status.equals("NOT_PROCEEDING");
+        String notes=cancelled?"":text(p,"notes",2000,status.equals("NEEDS_COUNSELING"));
+        OffsetDateTime appointment=status.equals("NEEDS_COUNSELING")?instant(p,"appointmentAt",false):null;
+        LocalDate documentDue=status.equals("DOCUMENT_APPOINTMENT")?date(p,"documentDueOn",true):null;
+        String reason=cancelled?text(p,"discontinuationReason",2000,true):null;
+        String course=cancelled?"":AdmissionProfiles.enrollmentCourse(p,false);
+        String email=cancelled?"":admissionEmail(p,false);
+        if(!email.isEmpty()&&!email.equalsIgnoreCase(Objects.toString(admission.get("email"),"").strip()))
+            d.jdbc.update("UPDATE consultation_registrations SET email=? WHERE id=?",email,key);
+        boolean changedCourse=!course.isEmpty()&&!course.equals(admission.get("enrollmentCourse"));
+        if(changedCourse)d.jdbc.update("UPDATE consultation_registrations SET enrollment_course=? WHERE id=?",course,key);
         if(rows.isEmpty())d.jdbc.update("INSERT INTO consultation_followups(id,consultation_id,assigned_to,status,appointment_at,channel,notes,document_due_on,discontinuation_reason) VALUES (?,?,?,?,?,?,?,?,?)",UUID.randomUUID(),key,u.id,status,appointment,channel,notes.isEmpty()?null:notes,documentDue,reason);
-        else{long version=number(p,"version",0,Long.MAX_VALUE);if(version!=((Number)rows.get(0).get("version")).longValue())throw conflict("Kết quả tư vấn đã được cập nhật. Hãy tải lại.");d.jdbc.update("UPDATE consultation_followups SET assigned_to=?,status=?,appointment_at=?,channel=?,notes=?,document_due_on=?,discontinuation_reason=?,updated_at=CURRENT_TIMESTAMP,version=version+1 WHERE consultation_id=?",u.id,status,appointment,channel,notes.isEmpty()?null:notes,documentDue,reason,key);}
-        String history=status.equals("NOT_PROCEEDING")?reason:notes.isEmpty()?"Hẹn nộp hồ sơ ngày "+documentDue.format(java.time.format.DateTimeFormatter.ofPattern("dd/MM/yyyy"))+".":notes;
+        else d.jdbc.update("UPDATE consultation_followups SET assigned_to=?,status=?,appointment_at=?,channel=?,notes=?,document_due_on=?,discontinuation_reason=?,updated_at=CURRENT_TIMESTAMP,version=version+1 WHERE consultation_id=?",u.id,status,appointment,channel,notes.isEmpty()?null:notes,documentDue,reason,key);
+        String history=cancelled?reason:notes.isEmpty()?"Hẹn nộp hồ sơ ngày "+documentDue.format(java.time.format.DateTimeFormatter.ofPattern("dd/MM/yyyy"))+".":notes;
         d.jdbc.update("INSERT INTO consultation_notes(id,consultation_id,actor_id,channel,outcome,content,appointment_at,document_due_on,discontinuation_reason) VALUES (?,?,?,?,?,?,?,?,?)",UUID.randomUUID(),key,u.id,channel,status,history,appointment,documentDue,reason);
+        if(changedCourse)AdmissionProfiles.recordCourseChange(d,key,u,channel,admission,course);
+        if(cancelled)return Map.of("screen","ListAdmissionApplicationDetail","id",key,"notice","Đã hủy hồ sơ và lưu lý do vào lịch sử tư vấn.");
         return saved("ListAdmissionApplicationDetail",key);
     }
 
@@ -157,7 +161,7 @@ public class TrainingWorkflows {
     }
     public Map<String,Object> contract(String id,Map<String,Object> p,User u){
         role(u,"MANAGER");UUID key=id==null?UUID.randomUUID():uuid(id);Map<String,Object> existing=null;
-        if(id!=null){existing=d.record("contracts",id,u);if(!"DRAFT".equals(existing.get("status")))throw conflict("Chỉ được sửa hợp đồng bản nháp");}
+        if(id!=null){existing=d.record("contracts",id,u);if(!isUnsentDraft(existing))throw conflict("Chỉ được sửa hợp đồng bản nháp chưa gửi ký.");}
         UUID admission=uuid(p,"consultationId");
         // Consultation updates take the same parent lock; recheck the latest status before creating a contract.
         UUID previousAdmission=existing==null||existing.get("consultationId")==null?null:uuid(existing.get("consultationId").toString());
@@ -166,7 +170,7 @@ public class TrainingWorkflows {
         if(id!=null){
             d.lock("training_contracts",key,p);existing=d.record("contracts",id,u);
             if(!Objects.equals(previousAdmission,existing.get("consultationId")==null?null:uuid(existing.get("consultationId").toString())))throw conflict("Hồ sơ liên kết hợp đồng vừa thay đổi. Hãy tải lại.");
-            if(!"DRAFT".equals(existing.get("status")))throw conflict("Chỉ được sửa hợp đồng bản nháp");
+            if(!isUnsentDraft(existing))throw conflict("Chỉ được sửa hợp đồng bản nháp chưa gửi ký.");
         }
         var application=d.one("SELECT r.*,f.forwarded_at,COALESCE(f.status,'NEW') AS status FROM consultation_registrations r LEFT JOIN consultation_followups f ON f.consultation_id=r.id WHERE r.id=?",admission);
         if("ADMISSION".equals(application.get("intakeSource"))&&application.get("forwardedAt")==null)throw invalid("consultationId","Chờ tuyển sinh chuyển hồ sơ sang quản lý học vụ trước khi lập hợp đồng.");
@@ -179,7 +183,7 @@ public class TrainingWorkflows {
         UUID savedCourse=savedCourseId==null?null:uuid(savedCourseId.toString());
         String requestedClass=text(p,"classId",100,false);
         UUID selectedClass=!requestedClass.isEmpty()?uuid(requestedClass):existing!=null&&existing.get("classId")!=null?uuid(existing.get("classId").toString()):null;
-        if(selectedClass==null)throw invalid("classId","Chọn lớp đã được admin chốt kế hoạch trước khi lập hợp đồng.");
+        if(selectedClass==null)throw invalid("classId","Chọn lớp học theo kế hoạch trước khi lập hợp đồng.");
         boolean sameClass=existing!=null&&selectedClass.toString().equals(existing.get("classId"));
         var targetClass=d.record("classes",selectedClass.toString(),u);
         if(targetClass.get("courseId")==null)throw invalid("classId","Lớp cần liên kết khóa đào tạo trước khi lập hợp đồng.");
@@ -212,7 +216,7 @@ public class TrainingWorkflows {
         String courseName=sameCourse&&existing.get("registeredCourseName")!=null?existing.get("registeredCourseName").toString():registeredCourse!=null?registeredCourse.name():co.get("name").toString();
         int courseMonths=sameCourse&&existing.get("registeredDurationMonths")!=null?((Number)existing.get("registeredDurationMonths")).intValue():registeredCourse!=null?registeredCourse.durationMonths():((Number)co.get("durationMonths")).intValue();
         long managerId=u.id;
-        if(d.count("SELECT COUNT(*) FROM training_contracts WHERE consultation_id=? AND (registered_course_name=? OR course_id=?) AND id<>? AND status<>'CANCELLED'",admission,courseName,course,key)>0)throw invalid("consultationId","Hồ sơ này đã có hợp đồng cho khóa học được chọn");
+        if(d.count("SELECT COUNT(*) FROM training_contracts WHERE consultation_id=? AND (registered_course_name IN (?,?) OR course_id=?) AND id<>? AND status<>'CANCELLED'",admission,courseName,EnrollmentCourses.formerName(courseName),course,key)>0)throw invalid("consultationId","Hồ sơ này đã có hợp đồng cho khóa học được chọn");
         String email=text(application,"email",190,true).toLowerCase(Locale.ROOT);
         if(!email.matches("[^\\s@]+@[^\\s@]+\\.[^\\s@]+"))throw invalid("email","Cần cập nhật email hợp lệ của học viên trước khi lập hợp đồng");
         String applicant=text(application,"fullName",160,true),phone=text(application,"phone",30,false);
@@ -230,7 +234,7 @@ public class TrainingWorkflows {
         if(p.get("startsOn")!=null&&!p.get("startsOn").toString().isBlank()&&!start.equals(date(p,"startsOn",true)))
             throw invalid("startsOn","Ngày bắt đầu hợp đồng phải trùng ngày khai giảng cố định của lớp đã chọn.");
         BigDecimal tuition=p.containsKey("tuitionDue")?money(p,"tuitionDue"):sameCourse?new BigDecimal(existing.get("tuitionDue").toString()):registeredCourse!=null?registeredCourse.tuitionFee():money(p,"tuitionDue");
-        BigDecimal deposit=money(p,"depositDue");
+        BigDecimal deposit=FIXED_EQUIPMENT_DEPOSIT;
         String terms=text(p,"terms",4000,false),schedule=existing==null?"":Objects.toString(existing.get("paymentSchedule"),"");
         if(id==null)d.jdbc.update("INSERT INTO training_contracts(id,code,student_id,student_email,applicant_name,applicant_phone,consultation_id,course_id,class_id,registered_course_name,registered_duration_months,tuition_due,deposit_due,status,created_by,manager_id,starts_on,payment_due_on,payment_schedule,terms) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,'DRAFT',?,?,?,?,?,?)",key,"HD-"+key.toString().substring(0,8).toUpperCase(Locale.ROOT),student,email,applicant,phone,admission,course,selectedClass,courseName,courseMonths,tuition,deposit,u.id,managerId,start,due,schedule,terms);
         else d.jdbc.update("UPDATE training_contracts SET student_id=?,student_email=?,applicant_name=?,applicant_phone=?,consultation_id=?,course_id=?,class_id=?,registered_course_name=?,registered_duration_months=?,tuition_due=?,deposit_due=?,manager_id=?,starts_on=?,payment_due_on=?,payment_schedule=?,terms=?,version=version+1 WHERE id=?",student,email,applicant,phone,admission,course,selectedClass,courseName,courseMonths,tuition,deposit,managerId,start,due,schedule,terms,key);
@@ -265,10 +269,13 @@ public class TrainingWorkflows {
     }
 
     private static void requireUnsentDraft(Map<String,Object> contract) {
+        if(!isUnsentDraft(contract))throw conflict("Chỉ được xóa hợp đồng bản nháp chưa gửi ký.");
+    }
+
+    static boolean isUnsentDraft(Map<String,Object> contract) {
         boolean issued=List.of("signatureSentAt","signatureSubmittedAt","signatureApprovedAt","printFileId",
                 "signedScanFileId","signedOn","handedOverAt").stream().anyMatch(field->contract.get(field)!=null);
-        if(!"DRAFT".equals(contract.get("status"))||issued||!Objects.toString(contract.get("signatureEvidence"),"").isBlank())
-            throw conflict("Chỉ được xóa hợp đồng bản nháp chưa gửi ký.");
+        return "DRAFT".equals(contract.get("status"))&&!issued&&Objects.toString(contract.get("signatureEvidence"),"").isBlank();
     }
 
     private void restoreAdmissionAfterContractRemoval(UUID admission) {
@@ -299,12 +306,15 @@ public class TrainingWorkflows {
         UUID classId=uuid(session.get("classId").toString());var records=correction?List.of(p):items(p,"records");Set<Long> seen=new HashSet<>();
         for(var r:records){long student=number(r,"studentId",1,Long.MAX_VALUE);if(!seen.add(student))throw invalid("records","Học viên bị trùng");d.requireClassStudent(classId,student);
             String status=choice(r,"status","PRESENT","LATE","EXCUSED","ABSENT"),note=text(r,"note",1000,correction);
-            int updated=d.jdbc.update("UPDATE training_attendance SET status=?,note=?,version=version+1 WHERE session_id=? AND student_id=?",status,note,sessionId,student);
-            if(updated==0)d.jdbc.update("INSERT INTO training_attendance(id,session_id,student_id,status,note) VALUES (?,?,?,?,?)",UUID.randomUUID(),sessionId,student,status,note);
+            // A face check-in keeps its method until the lecturer changes that learner's status by hand.
+            int updated=d.jdbc.update("UPDATE training_attendance SET check_in_method=CASE WHEN status=? THEN check_in_method ELSE 'MANUAL' END,status=?,note=?,version=version+1 WHERE session_id=? AND student_id=?",status,status,note,sessionId,student);
+            if(updated==0)d.jdbc.update("INSERT INTO training_attendance(id,session_id,student_id,status,note,check_in_method) VALUES (?,?,?,?,?,'MANUAL')",UUID.randomUUID(),sessionId,student,status,note);
         }
         boolean finalize=!correction&&flag(p,"finalize");
         if(finalize&&d.count("SELECT COUNT(*) FROM training_enrollments e WHERE e.class_id=? AND e.status='ACTIVE' AND NOT EXISTS(SELECT 1 FROM training_attendance a WHERE a.session_id=? AND a.student_id=e.student_id)",classId,sessionId)>0)throw invalid("records","Điểm danh đủ học viên trước khi chốt");
         d.jdbc.update("UPDATE training_sessions SET attendance_finalized=?,version=version+1 WHERE id=?",finalize,sessionId);
+        // Learners who keep missing classes get a reminder e-mail (attendance no longer blocks completion).
+        if(finalize)reminders.queue(classId,sessionId);
         return saved("ClassAttendance",sessionId);
     }
     private record GradeKey(UUID enrollmentId,String title){}
@@ -421,20 +431,21 @@ public class TrainingWorkflows {
         if(contractCourse==null){
             var course=d.one("SELECT name FROM training_courses WHERE id=?",uuid(classroom.get("courseId").toString()));
             var registered=EnrollmentCourses.find(course.get("name"));
-            if(registered==null||!registered.name().equals(contract.get("registeredCourseName")))return false;
+            if(registered==null||!registered.equals(EnrollmentCourses.find(contract.get("registeredCourseName"))))return false;
         }
 
         // The signed contract already holds a seat in this class.
         if(ClassReservations.occupied(d,classId,null)>((Number)classroom.get("capacity")).longValue())return false;
         return d.count("SELECT COUNT(*) FROM training_enrollments WHERE student_id=? AND (class_id=? OR (status IN ('ACTIVE','PENDING') AND academic_failed_at IS NULL))",studentId,classId)==0;
     }
-    private Map<String,Object> academicDetails(Map<String,Object> enrollment){
+    Map<String,Object> academicDetails(Map<String,Object> enrollment){
         UUID classId=uuid(enrollment.get("classId").toString());
         var attendance=d.one("""
                 SELECT COUNT(*) AS total_sessions,
                        COUNT(CASE WHEN se.attendance_finalized=TRUE AND se.ends_at<=CURRENT_TIMESTAMP THEN 1 END) AS finalized_sessions,
                        COUNT(CASE WHEN se.attendance_finalized=TRUE AND se.ends_at<=CURRENT_TIMESTAMP
-                                      AND a.status IN ('PRESENT','LATE') THEN 1 END) AS attended_sessions
+                                      AND a.status IN ('PRESENT','LATE') THEN 1 END) AS attended_sessions,
+                       COUNT(CASE WHEN se.attendance_finalized=TRUE AND a.status='ABSENT' THEN 1 END) AS absent_sessions
                 FROM training_sessions se
                 LEFT JOIN training_attendance a ON a.session_id=se.id AND a.student_id=?
                 WHERE se.class_id=?
@@ -442,6 +453,7 @@ public class TrainingWorkflows {
         long totalSessions=((Number)attendance.get("totalSessions")).longValue();
         long finalizedSessions=((Number)attendance.get("finalizedSessions")).longValue();
         long attendedSessions=((Number)attendance.get("attendedSessions")).longValue();
+        long absentSessions=((Number)attendance.get("absentSessions")).longValue();
 
         var gradeRows=d.rows("""
                 SELECT title,score FROM training_grades
@@ -464,8 +476,8 @@ public class TrainingWorkflows {
         details.put("totalSessions",totalSessions);
         details.put("attendancePercent",totalSessions==0?null:BigDecimal.valueOf(attendedSessions*100)
                 .divide(BigDecimal.valueOf(totalSessions),2,RoundingMode.HALF_UP));
+        details.put("absentSessions",absentSessions);
         details.put("attendanceComplete",totalSessions>0&&totalSessions==finalizedSessions);
-        details.put("attendancePass",totalSessions>0&&attendedSessions*5>=totalSessions*4);
         details.put("finalScore",finalScore);
         details.put("totalScore",totalScore);
         details.put("finalPass",finalScore!=null&&finalScore.compareTo(BigDecimal.valueOf(4))>0);
@@ -479,9 +491,9 @@ public class TrainingWorkflows {
                 &&Boolean.TRUE.equals(details.get("attendanceComplete"))&&details.get("totalScore")!=null;
     }
 
+    /** Completion depends on the scores only; attendance is followed up with reminder e-mails instead. */
     private boolean passesAcademicRequirements(Map<String,Object> details){
-        return Boolean.TRUE.equals(details.get("attendancePass"))&&Boolean.TRUE.equals(details.get("finalPass"))
-                &&Boolean.TRUE.equals(details.get("totalPass"));
+        return Boolean.TRUE.equals(details.get("finalPass"))&&Boolean.TRUE.equals(details.get("totalPass"));
     }
 
     public Map<String,Object> closureConditions(Map<String,Object> enrollment,User viewer){
@@ -531,7 +543,7 @@ public class TrainingWorkflows {
             var details=academicDetails(e);
             if(!academicReviewReady(e,details))throw conflict("Cần chốt điểm danh toàn bộ lịch học và công bố đủ điểm trước khi xác nhận kết quả.");
             if(passesAcademicRequirements(details)!=passed)throw conflict(passed
-                    ?"Học viên cần tham dự ít nhất 80% số buổi, đạt điểm cuối kỳ trên 4 và tổng điểm trên 5."
+                    ?"Học viên cần đạt điểm cuối kỳ trên 4 và tổng điểm trên 5."
                     :"Học viên đã đủ điều kiện hoàn thành khóa học.");
             text(p,"changeNote",1000,true);
             String outcomeColumn=passed?"academic_completed_at":"academic_failed_at";
@@ -545,6 +557,11 @@ public class TrainingWorkflows {
                     (passed?"Bạn đã được xác nhận hoàn thành lớp ":"Bạn chưa đủ điều kiện hoàn thành lớp ")+e.get("className")+"."
                             +(due>0?" Vui lòng liên hệ bộ phận thiết bị để trả thiết bị đã mượn.":""),
                     due>0?"StudentAssets":"StudentResults",null,u);
+            // Only a passed course earns a certificate; failed learners never get one.
+            UUID certificate=passed?TrainingCertificates.issue(d,key,details):null;
+            if(certificate!=null)notify(((Number)e.get("studentId")).longValue(),"Bạn đã được cấp chứng chỉ",
+                    "Chứng chỉ hoàn thành khóa học của lớp "+e.get("className")+" đã được cấp. Bạn có thể xem, in hoặc lưu PDF trong mục Chứng chỉ.",
+                    TrainingCertificates.SCREEN,certificate.toString(),u);
         }else{
             if(!Boolean.TRUE.equals(closureConditions(e,null).get("ready")))throw conflict("Chưa đủ xác nhận học tập, thiết bị và tài chính để đóng hồ sơ");
             boolean withdrawn="WITHDRAWN".equals(e.get("status"));

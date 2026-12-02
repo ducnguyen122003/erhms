@@ -48,7 +48,7 @@ test('further counselling asks for content and an optional callback without subm
  const visible=fields('NEEDS_COUNSELING');
  assert.equal(visible.notes.required,true);assert.equal(visible.appointmentAt.required,undefined);
  assert.equal(visible.documentDueOn,undefined);assert.equal(visible.discontinuationReason,undefined);
- assert.deepEqual(visible.status.source,['NEEDS_COUNSELING','DOCUMENT_APPOINTMENT','NOT_PROCEEDING']);
+ assert.deepEqual(visible.status.source,['NEEDS_COUNSELING','DOCUMENT_APPOINTMENT',{id:'NOT_PROCEEDING',name:'Hủy hồ sơ'}]);
  const value=consultationPayload({status:'NEEDS_COUNSELING',notes:'Cần giải đáp học phí',appointmentAt:'2026-12-15T09:00',documentDueOn:'2026-12-20',discontinuationReason:'Old reason'});
  assert.equal(value.appointmentAt,'2026-12-15T09:00');assert.equal(value.documentDueOn,'');assert.equal(value.discontinuationReason,'');
 });
@@ -63,9 +63,20 @@ test('document submission asks for a required date and permits saving without co
 
 test('discontinuation asks for a separate reason and removes earlier appointments and counselling content from submission',()=>{
  const visible=fields('NOT_PROCEEDING');assert.equal(visible.discontinuationReason.required,true);
- assert.equal(visible.notes,undefined);assert.equal(visible.appointmentAt,undefined);assert.equal(visible.documentDueOn,undefined);
- const value=consultationPayload({status:'NOT_PROCEEDING',discontinuationReason:'Không còn nhu cầu',notes:'Old notes',documentDueOn:'2026-12-20',appointmentAt:'2026-12-15T09:00'});
+ assert.deepEqual(Object.keys(visible),['channel','status','discontinuationReason']);
+ assert.notEqual(visible.status.disabled,true);
+ const value=consultationPayload({status:'NOT_PROCEEDING',discontinuationReason:'Không còn nhu cầu',notes:'Old notes',documentDueOn:'2026-12-20',appointmentAt:'2026-12-15T09:00',email:'draft@gmail.com',enrollmentCourse:'Khóa dự kiến'});
  assert.equal(value.discontinuationReason,'Không còn nhu cầu');assert.equal(value.notes,'');assert.equal(value.appointmentAt,'');assert.equal(value.documentDueOn,'');
+ assert.equal(value.email,undefined);assert.equal(value.enrollmentCourse,undefined);
+});
+
+test('the selected course is prefilled and only a changed course is saved with the consultation',()=>{
+ const course='Sửa chữa máy tính Laptop chuyên nghiệp';
+ const current=newConsultationValues({enrollmentCourse:course});
+ assert.equal(current.enrollmentCourse,course);
+ assert.equal(fields('DOCUMENT_APPOINTMENT').enrollmentCourse.source,'enrollmentCourses');
+ assert.equal(consultationPayload(current,undefined,course).enrollmentCourse,undefined);
+ assert.equal(consultationPayload({...current,enrollmentCourse:'Khóa mới'},undefined,course).enrollmentCourse,'Khóa mới');
 });
 
 test('legacy automatic form values cannot change stage and do not grant consultation access',()=>{

@@ -1,10 +1,10 @@
-import {ArrowUpRight,Send,Trash2} from 'lucide-react';
+import {ArrowUpRight,FilePenLine,Send,Trash2} from 'lucide-react';
 import {AdminDialog,AdminMessage} from '../admin/AdminUI';
 import {columns,display,labels} from './definitions';
 import {canSendContract,draftSendLimit} from './contractSigning';
 import './contract-draft-list.css';
 
-export function ContractDraftList({rows,canSend,canDelete,canOpen,selection,busy,renderStatus,onOpen,onSend,onDelete,onBatch,onSelect,onClear}){
+export function ContractDraftList({rows,canSend,canDelete,canOpen,selection,busy,renderStatus,onOpen,onEdit,onSend,onDelete,onBatch,onSelect,onClear}){
  const eligible=canSend?rows.filter(canSendContract):[];
  const selectedOnPage=eligible.filter(row=>selection.has(row.id)).length;
  const allOnPage=eligible.length>0&&selectedOnPage===eligible.length;
@@ -31,9 +31,11 @@ export function ContractDraftList({rows,canSend,canDelete,canOpen,selection,busy
     {columns.contracts.map(key=><td key={key}>{key==='status'?renderStatus(row.status):display(row[key],key)}</td>)}
     <td><div className="contract-draft-actions">
      {canOpen&&<button className="admin-text-button" type="button" disabled={busy} onClick={()=>onOpen(row)}>Xem chi tiết<ArrowUpRight size={13}/></button>}
+     {draft&&onEdit&&<button className="admin-text-button" type="button" disabled={busy}
+      aria-label={'Sửa bản nháp '+row.code} onClick={()=>onEdit(row)}><FilePenLine size={13}/>Sửa bản nháp</button>}
      {draft&&canSend&&<button className="admin-text-button" type="button" disabled={busy} onClick={()=>onSend(row)}><Send size={13}/>Chuyển tuyển sinh</button>}
      {draft&&canDelete&&<button className="admin-text-button admin-danger-link" type="button" disabled={busy} onClick={()=>onDelete(row)}><Trash2 size={13}/>Xóa bản nháp</button>}
-     {!canOpen&&!(draft&&(canSend||canDelete))&&<span className="admin-muted">Chỉ xem</span>}
+     {!canOpen&&!(draft&&(onEdit||canSend||canDelete))&&<span className="admin-muted">Chỉ xem</span>}
     </div></td>
    </tr>;
   })}</tbody></table></div>

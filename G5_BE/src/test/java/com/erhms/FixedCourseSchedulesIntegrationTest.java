@@ -39,12 +39,12 @@ class FixedCourseSchedulesIntegrationTest {
     JsonNode body(MvcResult result)throws Exception{return json.readTree(result.getResponse().getContentAsString(StandardCharsets.UTF_8));}
     JsonNode schedules(String query)throws Exception{return body(read(admin,"CourseSchedules"+query).andExpect(status().isOk()).andReturn());}
     Map<String,Object> plan(String course,int year,int hour,String title){return values("courseId",course,"name",title,"planYear",year,"startsOn",year+"-01-04","endsOn",year+"-01-17","weekdays",List.of(1,3),"startTime",String.format(Locale.ROOT,"%02d:00",hour),"endTime",String.format(Locale.ROOT,"%02d:00",hour+2),"classroomId",room.toString(),"lecturerId",teacher.id,"capacity",20);}
-    String create(Map<String,Object> input)throws Exception{return body(write(admin,"AddClass",input).andExpect(status().isOk()).andReturn()).path("id").asText();}
+    String create(Map<String,Object> input)throws Exception{return body(write(manager,"AddClass",input).andExpect(status().isOk()).andReturn()).path("id").asText();}
     UUID legacyCourse(){UUID id=UUID.randomUUID();jdbc.update("INSERT INTO training_courses(id,code,name,profession,duration_months,total_sessions,tuition_fee,objectives,status,manager_id,class_capacity) VALUES (?,?, 'Historical course','Điện',3,10,900,'Historical objectives','OPEN',?,20)",id,id.toString(),manager.id);return id;}
 
     @Test void bothTheConfigurationAndPublicCatalogContainExactlyTheFourFixedPrograms()throws Exception{
         UUID legacy=legacyCourse();var data=schedules("");var courses=data.path("courses");assertEquals(4,courses.size());assertEquals(4,data.path("options").path("courses").size());
-        String[] names={"Sửa chữa máy tính Laptop chuyên nghiệp","Sửa chữa máy tính PC & máy in","Sửa chữa Điện tử - Điện gia dụng","Sửa chữa Điện lạnh, Điện gia dụng & Inverter"};int[] months={4,4,4,7};long[] fees={14200000,13000000,11000000,21900000};
+        String[] names={"Sửa chữa máy tính Laptop chuyên nghiệp","Sửa chữa máy tính PC & máy in","Sửa chữa Điện tử","Sửa chữa Điện lạnh & Inverter"};int[] months={4,4,4,7};long[] fees={14200000,13000000,11000000,21900000};
         for(int i=0;i<4;i++){assertEquals(names[i],courses.get(i).path("name").asText());assertEquals(months[i],courses.get(i).path("durationMonths").asInt());assertEquals(fees[i],courses.get(i).path("tuitionFee").asLong());assertFalse(courses.get(i).has("managerId"));}
         var publicCourses=body(mvc.perform(get("/api/public/training-courses")).andExpect(status().isOk()).andReturn());assertEquals(4,publicCourses.size());assertFalse(publicCourses.toString().contains(legacy.toString()));
         for(var course:publicCourses){assertFalse(course.has("managerId"));assertFalse(course.has("fixedCatalog"));assertFalse(course.has("version"));}
@@ -123,7 +123,7 @@ class FixedCourseSchedulesIntegrationTest {
         }
         write(admin,"AddCourse",values("name","Fifth course")).andExpect(status().isForbidden());
         mvc.perform(post("/api/master-data/screens/AddProfession").with(user(admin.email).roles("ADMIN")).with(csrf()).contentType("application/json").content("{}")).andExpect(status().isForbidden());
-        var p=plan(legacy.toString(),2027,8,"Legacy plan");write(admin,"AddClass",p).andExpect(status().isBadRequest()).andExpect(jsonPath("$.fields.courseId").exists());
+        var p=plan(legacy.toString(),2027,8,"Legacy plan");write(manager,"AddClass",p).andExpect(status().isBadRequest()).andExpect(jsonPath("$.fields.courseId").exists());
         assertEquals(4,schedules("").path("courses").size());assertEquals("Historical course",jdbc.queryForObject("SELECT name FROM training_courses WHERE id=?",String.class,legacy));
     }
 

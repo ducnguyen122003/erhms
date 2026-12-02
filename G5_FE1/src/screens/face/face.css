@@ -1,0 +1,249 @@
+/* Face registration, face check-in kiosk and attendance statistics. Colors follow the workspace green theme. */
+.face-ui {
+ --face-surface: #fff;
+ --face-soft: #f4f9f6;
+ --face-line: #e0e9e5;
+ --face-ink: #243c35;
+ --face-muted: #6f857c;
+ --face-accent: #26795f;
+ --face-accent-ink: #1d6543;
+ --face-accent-bg: #e9f5ed;
+ --face-accent-track: #cfe6d9;
+ --face-warn: #c98a1b;
+ --face-warn-ink: #78511b;
+ --face-warn-bg: #fff1d9;
+ --face-warn-track: #f5e1b9;
+ --face-danger: #c4473a;
+ --face-danger-ink: #9b3024;
+ --face-danger-bg: #fdebe7;
+ --face-danger-track: #f4d0c9;
+ --face-info-ink: #2b5d7a;
+ --face-info-bg: #e7f1f7;
+ display: grid;
+ gap: 20px;
+ min-width: 0;
+}
+@media screen {
+ [data-theme="dark"] .face-ui {
+  --face-surface: var(--theme-surface);
+  --face-soft: var(--theme-raised);
+  --face-line: var(--theme-line);
+  --face-ink: var(--theme-ink);
+  --face-muted: var(--theme-muted);
+  --face-accent: #4fae86;
+  --face-accent-ink: var(--theme-accent);
+  --face-accent-bg: var(--theme-accent-bg);
+  --face-accent-track: #2b4a3d;
+  --face-warn: #d9a441;
+  --face-warn-ink: var(--theme-amber);
+  --face-warn-bg: var(--theme-amber-bg);
+  --face-warn-track: #4a3b22;
+  --face-danger: #e07a6c;
+  --face-danger-ink: var(--theme-red);
+  --face-danger-bg: var(--theme-red-bg);
+  --face-danger-track: #50302b;
+  --face-info-ink: #a9d1ea;
+  --face-info-bg: #1f3442;
+ }
+}
+.face-ui > .admin-card {padding: 22px 24px}
+.face-ui label {margin: 0; font-size: 12px; gap: 6px; color: var(--sys-text)}
+.face-ui select, .face-ui input {height: 40px; padding: 8px 10px; background: var(--face-surface); color: var(--sys-text)}
+.face-ui h2 {margin: 0; font-size: 17px}
+.face-ui h3 {margin: 0; font-size: 14px}
+.face-num {text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap}
+.face-muted {color: var(--sys-text); font-size: 12px; margin: 0}
+.face-card-head {display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-bottom: 16px}
+.face-card-head p {margin: 4px 0 0}
+.face-toolbar {display: grid; grid-template-columns: minmax(0, 2fr) minmax(150px, 1fr) minmax(150px, 1fr); gap: 12px; align-items: end; margin-bottom: 16px}
+.face-actions {display: flex; flex-wrap: wrap; gap: 10px; align-items: center}
+.face-actions button {font-size: 12px; padding: 9px 14px}
+
+.face-person {display: flex; align-items: center; gap: 10px; min-width: 200px}
+.face-person b {display: block; font-size: 13px}
+.face-person small {display: block; font-size: 11px; color: var(--sys-text)}
+
+/* Avatars and chips */
+.face-avatar {width: 40px; height: 40px; flex: 0 0 auto; border-radius: 50%; display: grid; place-items: center; overflow: hidden;
+ background: var(--face-soft); color: var(--sys-text); border: 1px solid var(--face-line); font-weight: 650; font-size: 13px}
+.face-avatar img {width: 100%; height: 100%; object-fit: cover}
+.face-avatar.is-large {width: 88px; height: 88px; border-radius: 14px; font-size: 26px}
+.face-chip {display: inline-flex; align-items: center; gap: 5px; padding: 3px 9px; border-radius: 999px; font-size: 11px; font-weight: 600;
+ white-space: nowrap; background: var(--face-soft); color: var(--sys-text)}
+.face-chip.is-present, .face-chip.is-success {background: var(--face-accent-bg); color: var(--sys-text)}
+.face-chip.is-late, .face-chip.is-warning {background: var(--face-warn-bg); color: var(--face-warn-ink)}
+.face-chip.is-absent, .face-chip.is-danger {background: var(--face-danger-bg); color: var(--face-danger-ink)}
+.face-chip.is-excused, .face-chip.is-info {background: var(--face-info-bg); color: var(--sys-text)}
+
+/* Camera */
+.face-camera {position: relative; aspect-ratio: 4 / 3; width: 100%; background: #0d1714; border-radius: 12px; overflow: hidden;
+ border: 3px solid transparent; transition: border-color .2s, box-shadow .2s}
+.face-camera video, .face-camera canvas {position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; transform: scaleX(-1)}
+.face-camera.is-success {border-color: #2bb673; box-shadow: 0 0 0 5px rgba(43, 182, 115, .22)}
+.face-camera.is-info {border-color: #3d9bd1; box-shadow: 0 0 0 5px rgba(61, 155, 209, .2)}
+.face-camera.is-warning {border-color: #e2a23a; box-shadow: 0 0 0 5px rgba(226, 162, 58, .22)}
+.face-camera.is-error {border-color: #d9534f; box-shadow: 0 0 0 5px rgba(217, 83, 79, .22)}
+.face-scan-line {position: absolute; left: 10%; right: 10%; top: 12%; height: 2px; pointer-events: none;
+ background: linear-gradient(90deg, transparent, #4fe0a6, transparent); box-shadow: 0 0 12px #4fe0a6; animation: face-scan 2.4s ease-in-out infinite alternate}
+@keyframes face-scan {to {top: 86%}}
+.face-camera-idle {position: absolute; inset: 0; display: grid; place-content: center; justify-items: center; gap: 12px; padding: 24px;
+ color: #d7e6de; text-align: center; font-size: 13px; line-height: 1.6}
+.face-camera-idle p {margin: 0; max-width: 420px}
+.face-camera-hint {position: absolute; left: 50%; bottom: 14px; transform: translateX(-50%); max-width: calc(100% - 24px); padding: 7px 14px;
+ border-radius: 999px; background: rgba(10, 20, 16, .74); color: #fff; font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis}
+.face-camera-badge {position: absolute; top: 12px; left: 12px; display: inline-flex; align-items: center; gap: 6px; padding: 5px 10px;
+ border-radius: 999px; background: rgba(10, 20, 16, .7); color: #fff; font-size: 11px}
+.face-camera-badge i {width: 8px; height: 8px; border-radius: 50%; background: #4fe0a6; animation: face-pulse 1.4s ease-in-out infinite}
+@keyframes face-pulse {50% {opacity: .35}}
+.face-controls {display: flex; flex-wrap: wrap; gap: 10px; align-items: end; margin-top: 14px}
+.face-controls label {min-width: 160px; flex: 1 1 160px}
+.face-controls button {padding: 9px 14px; font-size: 12px; min-height: 40px}
+
+/* Kiosk */
+.face-kiosk {display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(280px, 1fr); gap: 20px; align-items: start}
+.face-kiosk > .admin-card {padding: 20px}
+.face-kiosk:fullscreen {padding: 20px; overflow: auto; align-content: start; background: var(--face-soft)}
+.face-kiosk:fullscreen .face-roster {max-height: calc(100vh - 360px)}
+.face-result {display: grid; grid-template-columns: 76px minmax(0, 1fr) auto; gap: 14px; align-items: center; margin-top: 14px; padding: 14px 16px;
+ min-height: 106px; border-radius: 10px; background: var(--face-soft); border: 1px solid var(--face-line)}
+.face-result > .face-avatar {width: 76px; height: 76px; border-radius: 12px; font-size: 22px}
+.face-result strong {display: block; font-size: 20px; line-height: 1.3; overflow-wrap: anywhere}
+.face-result p {margin: 4px 0 0; font-size: 13px}
+.face-result small {font-size: 11px; color: var(--sys-text); white-space: nowrap}
+.face-result.is-success {background: var(--face-accent-bg); border-color: transparent; color: var(--sys-text)}
+.face-result.is-info {background: var(--face-info-bg); border-color: transparent; color: var(--sys-text)}
+.face-result.is-warning {background: var(--face-warn-bg); border-color: transparent; color: var(--face-warn-ink)}
+.face-result.is-error {background: var(--face-danger-bg); border-color: transparent; color: var(--face-danger-ink)}
+.face-result.is-fresh {animation: face-pop .45s ease}
+@keyframes face-pop {from {transform: scale(.97); opacity: .4}}
+.face-session-meta {display: grid; gap: 4px; margin-bottom: 16px}
+.face-session-meta strong {font-size: 16px}
+.face-session-meta span {font-size: 12px; color: var(--sys-text)}
+.face-tally {display: grid; gap: 8px; margin-bottom: 16px}
+.face-tally > div:first-child {display: flex; justify-content: space-between; align-items: baseline; gap: 10px}
+.face-tally strong {font-size: 30px; line-height: 1; font-variant-numeric: tabular-nums}
+.face-tally span {font-size: 12px; color: var(--sys-text)}
+.face-progress {height: 8px; border-radius: 999px; background: var(--face-accent-track); overflow: hidden}
+.face-progress > span {display: block; height: 100%; border-radius: 999px; background: var(--face-accent); transition: width .3s}
+.face-tally-chips {display: flex; flex-wrap: wrap; gap: 6px}
+.face-roster {list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; max-height: 520px; overflow: auto}
+.face-roster li {display: grid; grid-template-columns: 40px minmax(0, 1fr) auto; gap: 10px; align-items: center; padding: 8px; border-radius: 8px}
+.face-roster li.is-latest {background: var(--face-accent-bg)}
+.face-roster b {display: block; font-size: 13px; overflow-wrap: anywhere}
+.face-roster small {font-size: 11px; color: var(--sys-text)}
+.face-sessions {list-style: none; margin: 0; padding: 0; display: grid; gap: 10px}
+.face-sessions li {display: grid; grid-template-columns: 110px minmax(0, 1fr) auto auto; gap: 14px; align-items: center; padding: 14px 16px;
+ border: 1px solid var(--face-line); border-radius: 10px; background: var(--face-surface)}
+.face-sessions time {font-size: 13px; font-weight: 600; font-variant-numeric: tabular-nums}
+.face-sessions li > div {display: grid; gap: 3px; min-width: 0}
+.face-sessions li > div span {font-size: 12px; color: var(--sys-text)}
+.face-sessions button {font-size: 12px; padding: 8px 12px}
+
+/* Registration */
+.face-profile {display: flex; gap: 18px; align-items: center; flex-wrap: wrap}
+.face-profile > div:not(.face-actions) {display: grid; gap: 4px; min-width: 0; flex: 1 1 240px}
+.face-profile > .face-actions {flex: 0 0 auto}
+.face-profile h2 {font-size: 21px}
+.face-profile p {margin: 0; font-size: 12px; color: var(--sys-text); overflow-wrap: anywhere}
+.face-profile .face-tally-chips {margin-top: 6px}
+.face-tabs {display: inline-flex; gap: 4px; padding: 4px; border-radius: 10px; background: var(--face-soft); border: 1px solid var(--face-line)}
+.face-tabs button {background: transparent; color: var(--sys-text); border: 0; min-height: 34px; padding: 6px 14px; font-size: 12px}
+.face-tabs button:hover {background: var(--face-surface)}
+.face-tabs button[aria-pressed=true] {background: var(--face-surface); color: var(--sys-text); box-shadow: 0 1px 2px rgba(0, 0, 0, .08)}
+.face-samples {display: grid; grid-template-columns: repeat(auto-fill, minmax(124px, 1fr)); gap: 12px}
+.face-sample {position: relative; display: grid; border: 1px solid var(--face-line); border-radius: 10px; overflow: hidden; background: var(--face-surface)}
+.face-sample img {display: block; width: 100%; aspect-ratio: 1; object-fit: cover; background: var(--face-soft)}
+.face-sample > div {display: grid; gap: 2px; padding: 8px 10px; font-size: 11px; color: var(--sys-text)}
+.face-sample > div b {color: var(--sys-text); font-size: 11px}
+.face-registration-preview {display: flex; flex-wrap: wrap; gap: 16px; align-items: flex-start}
+.face-registration-preview .face-sample {width: 180px; max-width: 100%}
+.face-dropzone {position: relative; display: grid; place-items: center; gap: 8px; padding: 26px 16px; border: 1.5px dashed var(--face-line);
+ border-radius: 12px; background: var(--face-soft); text-align: center; color: var(--sys-text); font-size: 12px; cursor: pointer}
+.face-dropzone.is-over {border-color: var(--face-accent); background: var(--face-accent-bg)}
+.face-dropzone input {position: absolute; inset: 0; opacity: 0; cursor: pointer; height: 100%}
+.face-dropzone strong {color: var(--sys-text); font-size: 13px}
+.face-capture {display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(220px, 1fr); gap: 18px; align-items: start}
+
+/* Statistics */
+.face-banner {display: flex; gap: 10px; align-items: flex-start; padding: 12px 16px; border-radius: 10px; font-size: 12px; line-height: 1.6;
+ background: var(--face-warn-bg); color: var(--face-warn-ink)}
+.face-banner.is-success {background: var(--face-accent-bg); color: var(--sys-text)}
+.face-banner svg {flex: 0 0 auto; margin-top: 2px}
+.face-filters {display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 14px}
+.face-filters button {font-size: 12px; padding: 6px 12px; min-height: 32px}
+.face-filters button[aria-pressed=true] {background: var(--face-accent-bg)!important; color: var(--sys-text)!important; border-color: transparent!important}
+.face-meter {display: grid; grid-template-columns: minmax(80px, 1fr) 52px; gap: 8px; align-items: center; min-width: 150px}
+.face-meter-track {position: relative; height: 8px; border-radius: 999px; background: var(--meter-track, var(--face-line))}
+.face-meter-fill {position: absolute; left: 0; top: 0; bottom: 0; border-radius: 999px; background: var(--meter-fill, var(--face-muted))}
+.face-meter-target {position: absolute; top: -4px; bottom: -4px; left: 80%; width: 2px; border-radius: 1px; background: var(--face-ink); opacity: .45}
+.face-meter b {font-size: 12px; text-align: right; font-variant-numeric: tabular-nums}
+.face-meter.is-success {--meter-fill: var(--face-accent); --meter-track: var(--face-accent-track)}
+.face-meter.is-warning {--meter-fill: var(--face-warn); --meter-track: var(--face-warn-track)}
+.face-meter.is-danger {--meter-fill: var(--face-danger); --meter-track: var(--face-danger-track)}
+.face-report-table th, .face-report-table td {padding-left: 12px; padding-right: 12px}
+.face-report-table th {white-space: normal; line-height: 1.4}
+.face-report-table td {white-space: nowrap}
+.face-report-table th:first-child, .face-report-table td:first-child {padding-left: 16px}
+.face-report-table td:first-child, .face-report-table td:last-child {width: auto}
+.face-report-table td:nth-child(2), .face-report-table .face-person {white-space: normal}
+.face-report-table td:nth-child(2) {min-width: 150px}
+
+/* Daily session code (lecturer) */
+.face-kiosk aside > .face-ui, .attendance-code {margin-bottom: 16px}
+.face-code-card {display: grid; gap: 12px; padding: 16px; border-radius: 12px; border: 1px solid var(--face-line); background: var(--face-soft)}
+.face-code-card header {display: flex; align-items: center; gap: 10px}
+.face-code-card header b {display: block; font-size: 14px}
+.face-code-card header small {font-size: 12px; color: var(--sys-text)}
+.face-code-card p {margin: 0}
+.face-code-card.is-muted {display: flex; align-items: center; gap: 8px; padding: 12px 14px; font-size: 12px; color: var(--sys-text)}
+.face-code-icon {display: grid; place-items: center; flex: 0 0 auto; width: 34px; height: 34px; border-radius: 9px; background: var(--face-accent-bg); color: var(--face-accent-ink)}
+.face-code {display: flex; justify-content: center; gap: 6px}
+.face-code > span[aria-hidden] {display: grid; place-items: center; width: 1.6em; height: 2em; border-radius: 8px; border: 1px solid var(--face-line);
+ background: var(--face-surface); color: var(--sys-text); font: 700 28px/1 ui-monospace, "Cascadia Mono", Consolas, monospace}
+.face-code-stats {display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--sys-text)}
+.face-code-projector {position: fixed; inset: 0; z-index: 2000; display: grid; place-content: center; justify-items: center; gap: 28px;
+ padding: 32px; background: #0f2a20; color: #eef8f2; text-align: center; outline: none}
+.face-code-projector p {margin: 0; font-size: clamp(16px, 2.4vw, 30px)}
+.face-code-projector small {font-size: clamp(14px, 1.6vw, 22px); color: #a9d8c2}
+.face-code.is-projected {gap: clamp(6px, 1.2vw, 18px); max-width: 100%}
+.face-code.is-projected > span[aria-hidden] {width: 1.35em; height: 1.7em; font-size: clamp(32px, 8vw, 150px);
+ background: #173d2f; border-color: #2f7558; color: #fff}
+.face-code-close {position: absolute; top: 20px; right: 20px; width: 44px; height: 44px; padding: 0; border-radius: 50%; background: rgba(255, 255, 255, .12)}
+
+/* Learner self check-in */
+.face-checkin {display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(260px, 1fr); gap: 20px; align-items: start}
+.face-checkin > .admin-card {padding: 20px}
+.face-code-form {display: grid; gap: 14px; max-width: 560px}
+.face-code-form.is-wide {max-width: none}
+.face-step-title {display: flex; align-items: center; gap: 8px}
+.face-ui .face-code-input {height: 64px; text-align: center; letter-spacing: .4em; text-transform: uppercase;
+ font: 700 30px/1 ui-monospace, "Cascadia Mono", Consolas, monospace}
+.face-banner.is-error {background: var(--face-danger-bg); color: var(--face-danger-ink)}
+.face-today {list-style: none; margin: 12px 0; padding: 0; display: grid; gap: 8px}
+.face-today li {display: grid; grid-template-columns: 96px minmax(0, 1fr) auto; gap: 10px; align-items: center; padding: 10px 12px;
+ border: 1px solid var(--face-line); border-radius: 10px; background: var(--face-surface)}
+.face-today time {font-size: 12px; font-weight: 600; font-variant-numeric: tabular-nums}
+.face-today b {display: block; font-size: 13px}
+.face-today small {font-size: 11px; color: var(--sys-text)}
+
+@media (max-width: 980px) {
+ .face-kiosk, .face-capture, .face-checkin {grid-template-columns: 1fr}
+ .face-toolbar {grid-template-columns: 1fr 1fr}
+ .face-toolbar > :first-child {grid-column: 1 / -1}
+}
+@media (max-width: 640px) {
+ .face-ui > .admin-card, .face-kiosk > .admin-card {padding: 18px 16px}
+ .face-toolbar {grid-template-columns: 1fr}
+ .face-sessions li {grid-template-columns: 1fr auto}
+ .face-sessions li > div {grid-column: 1 / -1; grid-row: 2}
+ .face-result {grid-template-columns: 60px minmax(0, 1fr)}
+ .face-result > .face-avatar {width: 60px; height: 60px}
+ .face-result > small {grid-column: 1 / -1}
+ .face-today li {grid-template-columns: 1fr auto}
+ .face-today li > div {grid-column: 1 / -1; grid-row: 2}
+ .face-code > span[aria-hidden] {font-size: 22px}
+}
+@media (prefers-reduced-motion: reduce) {
+ .face-scan-line {animation: none; top: 50%}
+ .face-camera-badge i, .face-result.is-fresh {animation: none}
+}

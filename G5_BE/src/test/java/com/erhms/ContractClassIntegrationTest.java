@@ -32,9 +32,9 @@ class ContractClassIntegrationTest {
     @Autowired MockMvc mvc;@Autowired JdbcTemplate jdbc;@Autowired ObjectMapper json;
     @Autowired UserRepository users;@Autowired RoleRepository roles;
     @Autowired ContractTemplateData templates;
-    User admin,manager,otherManager,hr,student,accountant,teacher;UUID admission,cl,course;int planSlot;
+    User manager,otherManager,hr,student,accountant,teacher;UUID admission,cl,course;int planSlot;
     @BeforeEach void setup()throws Exception{
-        admin=actor("ADMIN");manager=actor("MANAGER");otherManager=actor("MANAGER");hr=actor("HR");student=actor("STUDENT");accountant=actor("ACCOUNTANT");teacher=actor("LECTURER");planSlot=0;
+        manager=actor("MANAGER");otherManager=actor("MANAGER");hr=actor("HR");student=actor("STUDENT");accountant=actor("ACCOUNTANT");teacher=actor("LECTURER");planSlot=0;
         jdbc.update("INSERT INTO student_profiles(user_id,manager_id) VALUES (?,?)",student.id,manager.id);
         admission=admission(student,EnrollmentCourses.NAMES.get(0));
         course=course(manager,EnrollmentCourses.NAMES.get(0));cl=plan(course,"2027-01-04",20);
@@ -47,7 +47,7 @@ class ContractClassIntegrationTest {
         UUID room=UUID.randomUUID();jdbc.update("INSERT INTO m_classroom(id,code,name,name_key) VALUES (?,?,?,?)",room,room.toString(),"Phòng "+room,"phòng "+room);
         LocalDate first=LocalDate.parse(start);int hour=8+2*planSlot++;
         var input=values("courseId",selectedCourse.toString(),"name","Lớp "+room,"planYear",first.getYear(),"startsOn",start,"endsOn",first.plusMonths(4).toString(),"weekdays",List.of(first.getDayOfWeek().getValue()),"startTime",String.format(Locale.ROOT,"%02d:00",hour),"endTime",String.format(Locale.ROOT,"%02d:00",hour+2),"classroomId",room.toString(),"lecturerId",teacher.id,"capacity",capacity);
-        return UUID.fromString(body(write(admin,"AddClass",null,input).andExpect(status().isOk()).andReturn()).path("id").asText());
+        return UUID.fromString(body(write(manager,"AddClass",null,input).andExpect(status().isOk()).andReturn()).path("id").asText());
     }
     Map<String,Object> input(){return values("consultationId",admission.toString(),"classId",cl.toString(),"paymentDueOn","2027-01-01","tuitionDue",1000,"depositDue",200,"terms","Theo lớp đã đăng ký");}
     String path(String screen,String id){return "/api/workspace/screens/"+screen+(id==null?"":"/"+id);}
@@ -69,6 +69,27 @@ class ContractClassIntegrationTest {
         var forged=input();forged.put("startsOn","2027-02-01");write(manager,"AddTrainingContract",null,forged).andExpect(status().isBadRequest()).andExpect(jsonPath("$.fields.startsOn").exists());
         String id=create(input());var record=read("TrainingContractDetail",id).path("record");assertEquals(cl.toString(),record.path("classId").asText());assertEquals(course.toString(),record.path("courseId").asText());assertEquals("2027-01-04",record.path("startsOn").asText());assertEquals("DRAFT",record.path("status").asText());assertFalse(eligible(cl));
         assertEquals(0,jdbc.queryForObject("SELECT COUNT(*) FROM training_enrollments WHERE contract_id=?",Integer.class,UUID.fromString(id)));
+    }
+
+    @Test void creatingAndEditingDraftsUseTheFixedEquipmentDeposit()throws Exception{
+        fetch(manager,"AddTrainingContract",null).andExpect(status().isOk())
+                .andExpect(jsonPath("$.options.fixedEquipmentDeposit").value(5_000_000));
+        var input=input();
+        input.remove("depositDue");
+        String id=create(input);
+        assertEquals(5_000_000,read("TrainingContractDetail",id).path("record").path("depositDue").asInt());
+
+        jdbc.update("UPDATE training_contracts SET deposit_due=1000000 WHERE id=?",UUID.fromString(id));
+        fetch(manager,"EditTrainingContract",id).andExpect(status().isOk())
+                .andExpect(jsonPath("$.options.fixedEquipmentDeposit").value(5_000_000));
+        input.put("version",0);input.put("depositDue",1);
+        write(manager,"EditTrainingContract",id,input).andExpect(status().isOk());
+        assertEquals(5_000_000,read("TrainingContractDetail",id).path("record").path("depositDue").asInt());
+
+        jdbc.update("UPDATE training_contracts SET status='SIGNED',deposit_due=1000000 WHERE id=?",UUID.fromString(id));
+        input.put("version",1);
+        write(manager,"EditTrainingContract",id,input).andExpect(status().isConflict());
+        assertEquals(1_000_000,read("TrainingContractDetail",id).path("record").path("depositDue").asInt());
     }
 
     @Test void foreignWrongCourseUnfixedAndClosedClassesCannotBeBound()throws Exception{
@@ -103,6 +124,23 @@ class ContractClassIntegrationTest {
         edit.put("courseId",otherCourse.toString());edit.put("classId",otherClass.toString());
         write(manager,"EditTrainingContract",id,edit).andExpect(status().isOk());
         assertEquals(otherCourse.toString(),read("TrainingContractDetail",id).path("record").path("courseId").asText());
+    }
+
+    @Test void managerContractTabsSeparateActiveAndPendingContractsBeforePagination()throws Exception{
+        String active=create(input());
+        jdbc.update("UPDATE training_contracts SET status='ACTIVE' WHERE id=?",UUID.fromString(active));
+        var pendingInput=input();pendingInput.put("consultationId",admission(actor("STUDENT"),EnrollmentCourses.NAMES.get(0)).toString());
+        String draft=create(pendingInput);
+        String url=path("ListTrainingContract",null);
+        mvc.perform(get(url).param("tab","active").with(user(manager.email).roles("MANAGER")))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.total").value(1)).andExpect(jsonPath("$.items[0].id").value(active));
+        mvc.perform(get(url).param("tab","preparation").with(user(manager.email).roles("MANAGER")))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.total").value(1)).andExpect(jsonPath("$.items[0].id").value(draft));
+        mvc.perform(get(url).param("tab","active").with(user(otherManager.email).roles("MANAGER")))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.total").value(0));
+        jdbc.update("UPDATE training_contracts SET status='COMPLETED' WHERE id=?",UUID.fromString(active));
+        mvc.perform(get(url).param("tab","active").param("status","COMPLETED").with(user(manager.email).roles("MANAGER")))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.total").value(1)).andExpect(jsonPath("$.items[0].id").value(active));
     }
 
     @Test void aLegacyAdmissionDraftRequiresAnExplicitCourseChangeBeforeBindingAnotherCourse()throws Exception{
@@ -257,11 +295,13 @@ class ContractClassIntegrationTest {
     }
 
     @Test void thePdfUsesTheSelectedClassDatesAndIgnoresForgedTemplateDates()throws Exception{
-        var details=completeTemplate();details.put("startsOn","2099-01-01");details.put("endsOn","2099-04-01");details.put("latestOpeningOn","2099-02-01");
+        var details=completeTemplate();details.put("startsOn","2099-01-01");details.put("endsOn","2099-04-01");details.put("latestOpeningOn","2099-02-01");details.put("depositDue",100);
         var input=input();input.put("templateData",details);String id=create(input);var record=read("TrainingContractDetail",id).path("record");var template=record.path("templateData");
         assertEquals("2027-01-04",record.path("classStartsOn").asText());assertEquals("2027-05-04",record.path("classEndsOn").asText());
         assertEquals("2027-01-04",template.path("startsOn").asText());assertEquals("2027-05-04",template.path("endsOn").asText());assertEquals("2027-01-04",template.path("latestOpeningOn").asText());
         var pdf=mvc.perform(get("/api/workspace/contracts/"+id+"/pdf").with(user(manager.email).roles("MANAGER"))).andExpect(status().isOk()).andExpect(content().contentType("application/pdf")).andReturn();
-        try(var document=Loader.loadPDF(pdf.getResponse().getContentAsByteArray())){String text=new PDFTextStripper().getText(document);assertTrue(text.contains("2027"));assertFalse(text.contains("2099"));assertTrue(text.replaceAll("\\s+","").contains(student.fullName.replaceAll("\\s+","")));}
+        assertEquals(5_000_000,template.path("depositDue").asInt());
+        assertEquals(5_001_000,template.path("initialTotal").asInt());
+        try(var document=Loader.loadPDF(pdf.getResponse().getContentAsByteArray())){String text=new PDFTextStripper().getText(document);assertTrue(text.contains("2027"));assertFalse(text.contains("2099"));assertTrue(text.contains("5.000.000"));assertTrue(text.replaceAll("\\s+","").contains(student.fullName.replaceAll("\\s+","")));}
     }
 }

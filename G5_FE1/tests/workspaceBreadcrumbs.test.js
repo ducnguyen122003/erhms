@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {equipmentRequestFolderPath,screens} from '../src/screens/access.js';
+import {contractPreparationReturnPath,contractQueueReturnPath,equipmentRequestFolderPath,otherEquipmentPath,screens} from '../src/screens/access.js';
 import {rolesById,dashboardPath} from '../src/roles.js';
 import {breadcrumbHome,breadcrumbLocation,initialBreadcrumbTrail,restoreBreadcrumbTrail,updateBreadcrumbTrail} from '../src/workspaceBreadcrumbs.js';
 
@@ -33,6 +33,14 @@ test('the initial equipment screen has the request list as its breadcrumb parent
  assert.deepEqual(paths(updateBreadcrumbTrail(trail,list,user,functions)),['/dashboard/lecturer',list]);
 });
 
+test('IT can reach the recovery tab from an incident breadcrumb',()=>{
+ const user=actor('IT_SUPPORT'),detail='/screens/AssetIncidentDetail/'+record;
+ const incidents='/screens/ListAssetIncident',recovery='/screens/ListAssetRecovery';
+ assert.deepEqual(paths(initialBreadcrumbTrail(detail,user,grants(user.role))),[dashboardPath(user),recovery,incidents,detail]);
+ const incidentOnly=['DASHBOARD','ListAssetIncident','AssetIncidentDetail'];
+ assert.deepEqual(paths(initialBreadcrumbTrail(detail,user,incidentOnly)),[dashboardPath(user),incidents,detail]);
+});
+
 test('admin account list, detail and edit have precise clickable parents and retain list queries',()=>{
  const functions=grants('ADMIN'),list='/admin/users?status=ACTIVE#results',detail='/admin/users/51/view',edit='/admin/users/51/edit';
  let trail=initialBreadcrumbTrail('/dashboard/admin',admin,functions);
@@ -46,10 +54,31 @@ test('admin account list, detail and edit have precise clickable parents and ret
 test('manager retains the actual account-to-contract workflow rather than an unrelated hardcoded chain',()=>{
  const functions=grants('MANAGER'),list='/screens/ListStudentAccount?q=learner',create='/screens/AddTrainingContract?consultationId='+record,detail='/screens/TrainingContractDetail/'+other,review='/screens/ContractSignature/'+other;
  let trail=initialBreadcrumbTrail(list,manager,functions);
+ const createTrail=updateBreadcrumbTrail(trail,create,manager,functions);
+ assert.equal(contractQueueReturnPath(new URL(create,'https://workspace.invalid').searchParams,createTrail.at(-2).href),list);
  for(const path of [create,detail,review])trail=updateBreadcrumbTrail(trail,path,manager,functions);
  assert.deepEqual(paths(trail),['/dashboard/manager',list,create,detail,review]);
  assert.deepEqual(paths(updateBreadcrumbTrail(trail,detail,manager,functions,{trailIndex:3})),['/dashboard/manager',list,create,detail]);
  assert.deepEqual(paths(initialBreadcrumbTrail(review,manager,functions)),['/dashboard/manager','/screens/ListTrainingContract',detail,review]);
+});
+
+test('creating a contract from all student accounts returns to the same search and page',()=>{
+ const functions=grants('MANAGER'),search='Học viên & email';
+ const list='/screens/ListStudentAccount?'+new URLSearchParams({q:search,page:2});
+ const params=new URLSearchParams({consultationId:record,returnStage:'ALL',returnQuery:search,returnPage:'2'});
+ const create='/screens/AddTrainingContract?'+params;
+ assert.equal(contractQueueReturnPath(params),list);
+ assert.deepEqual(paths(initialBreadcrumbTrail(create,manager,functions)),['/dashboard/manager',list,create]);
+ assert.equal(contractQueueReturnPath(new URLSearchParams(),'/screens/ListTrainingContract'),null);
+ assert.equal(contractQueueReturnPath(new URLSearchParams({returnStage:'ALL',returnPage:'100001'})),'/screens/ListStudentAccount');
+});
+
+test('creating a contract from the contract intake tab returns to that tab with its queue filters',()=>{
+ const search='Học viên & email',params=new URLSearchParams({returnContractQueue:'1',returnQuery:search,returnPage:2});
+ const queue='/screens/ListTrainingContract?'+new URLSearchParams({tab:'preparation',q:search,page:2});
+ const create='/screens/AddTrainingContract?'+params;
+ assert.equal(contractPreparationReturnPath(params),queue);
+ assert.deepEqual(paths(initialBreadcrumbTrail(create,manager,grants('MANAGER'))),['/dashboard/manager',queue,create]);
 });
 
 test('a contract opened from the filtered account queue retains that queue as its parent on reload',()=>{
@@ -136,30 +165,42 @@ test('direct links never invent another entity ID for student contracts or equip
  assert.deepEqual(paths(studentTrail),['/dashboard/student','/screens/StudentProfileDetail_Student','/screens/TuitionDetail_Student/'+record]);
  assert.equal(studentTrail.some(item=>item.href==='/screens/StudentProfileDetail_Student/'+record),false);
  const support=actor('IT_SUPPORT'),receipt=initialBreadcrumbTrail('/screens/AssetHandover_Receipt/'+record,support,grants('IT_SUPPORT'));
- assert.deepEqual(paths(receipt),['/dashboard/it-support','/screens/ListEquipmentRequest_IT','/screens/AssetHandover_Receipt/'+record]);
+ assert.deepEqual(paths(receipt),['/dashboard/it-support','/screens/EquipmentHandoverDashboard','/screens/AssetHandover_Receipt/'+record]);
  assert.equal(receipt.some(item=>item.href==='/screens/AssetHandover/'+record),false);
 });
 
 test('equipment handovers and receipts preserve the class folder on reload',()=>{
  const support=actor('IT_SUPPORT'),functions=grants('IT_SUPPORT');
  const folder='/screens/ListEquipmentRequest_IT?folder='+record;
- for(const screen of ['EquipmentRequestDetail_IT','AssetHandover','AssetHandover_Receipt']){
+ for(const screen of ['EquipmentRequestDetail_IT','AssetHandover']){
   const detail='/screens/'+screen+'/'+other+'?folder='+record;
   assert.deepEqual(paths(initialBreadcrumbTrail(detail,support,functions)),['/dashboard/it-support',folder,detail]);
  }
+ const receipt='/screens/AssetHandover_Receipt/'+other+'?folder='+record;
+ const handover=equipmentRequestFolderPath(record,new URLSearchParams({equipmentView:'handover',equipmentStage:'ALL'}));
+ assert.deepEqual(paths(initialBreadcrumbTrail(receipt,support,functions)),['/dashboard/it-support',handover,receipt]);
 });
 
 test('equipment receipt breadcrumbs keep the learner view, search and page in the class folder',()=>{
  const support=actor('IT_SUPPORT'),functions=grants('IT_SUPPORT');
  const filters=new URLSearchParams({equipmentView:'handover',equipmentStage:'ALL',equipmentSearch:'  Nguyễn An  ',equipmentPage:'2',equipmentLearner:'42',other:'irrelevant'});
  const folder=equipmentRequestFolderPath(record.toUpperCase(),filters);
- assert.equal(folder,'/screens/ListEquipmentRequest_IT?'+new URLSearchParams({folder:record,equipmentView:'handover',equipmentStage:'ALL',equipmentSearch:'Nguyễn An',equipmentPage:'2',equipmentLearner:'42'}));
+ assert.equal(folder,'/screens/EquipmentHandoverDashboard?'+new URLSearchParams({folder:record,equipmentView:'handover',equipmentStage:'ALL',equipmentSearch:'Nguyễn An',equipmentPage:'2',equipmentLearner:'42'}));
  const receipt='/screens/AssetHandover_Receipt/'+other+folder.slice(folder.indexOf('?'));
  const trail=initialBreadcrumbTrail(receipt,support,functions);
  assert.deepEqual(paths(trail),['/dashboard/it-support',folder,receipt]);
  assert.equal(trail.at(-2).label,'Bàn giao theo học viên');
  assert.deepEqual(paths(updateBreadcrumbTrail(trail,folder,support,functions)),['/dashboard/it-support',folder]);
  assert.equal(equipmentRequestFolderPath('unassigned',filters),'/screens/ListEquipmentRequest_IT?folder=unassigned');
+});
+
+test('other equipment requests return to their independent queue and filters',()=>{
+ const support=actor('IT_SUPPORT'),functions=grants('IT_SUPPORT');
+ const parent=otherEquipmentPath(new URLSearchParams({equipmentSearch:'Đổi',equipmentType:'DAMAGED_EXCHANGE',equipmentStatus:'READY',equipmentPage:'2'}));
+ const detail='/screens/AssetHandover/'+record+parent.slice(parent.indexOf('?'));
+ const trail=initialBreadcrumbTrail(detail,support,functions);
+ assert.deepEqual(paths(trail),['/dashboard/it-support','/screens/ListEquipmentRequest_IT',parent,detail]);
+ assert.deepEqual(trail.slice(1,3).map(item=>item.label),['Tiếp nhận yêu cầu thiết bị','Yêu cầu khác']);
 });
 
 test('a learner opening a retake notice can return to their offers and continue to the new contract',()=>{

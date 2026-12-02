@@ -1,14 +1,16 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {changeTrainingContractValue,initialTrainingContractValues,trainingContractCourseField,trainingContractSelection} from '../src/screens/trainingContract.js';
+import {computedContractTemplateData} from '../src/screens/contractTemplate.js';
 
 const catalog=[
  {name:'Sửa chữa máy tính Laptop chuyên nghiệp',durationMonths:4,tuitionFee:14200000},
  {name:'Sửa chữa máy tính PC & máy in',durationMonths:4,tuitionFee:13000000},
- {name:'Sửa chữa Điện tử - Điện gia dụng',durationMonths:4,tuitionFee:11000000},
- {name:'Sửa chữa Điện lạnh, Điện gia dụng & Inverter',durationMonths:7,tuitionFee:21900000}
+ {name:'Sửa chữa Điện tử',durationMonths:4,tuitionFee:11000000},
+ {name:'Sửa chữa Điện lạnh & Inverter',durationMonths:7,tuitionFee:21900000}
 ];
 const fixtures=()=>({
+ fixedEquipmentDeposit:5000000,
  enrollmentCourseCatalog:catalog,
  admissions:catalog.map((entry,index)=>({id:'admission-'+index,enrollmentCourse:entry.name,email:' Learner'+index+'@GMAIL.COM '})),
  courses:catalog.map((entry,index)=>({...entry,id:'course-'+index,status:'OPEN',tuitionFee:1}))
@@ -61,10 +63,20 @@ test('all four registered courses populate their name fee and duration without a
   const values=initialTrainingContractValues('AddTrainingContract',{consultationId:'admission-'+index,tuitionDue:0,depositDue:0},options);
   const selected=trainingContractSelection(values,options),field=trainingContractCourseField(courseField,selected);
   assert.equal(values.courseId,'');assert.equal(values.tuitionDue,catalog[index].tuitionFee);
-  assert.equal(values.studentEmail,'learner'+index+'@gmail.com');assert.equal(values.depositDue,0);
+  assert.equal(values.studentEmail,'learner'+index+'@gmail.com');assert.equal(values.depositDue,5000000);
   assert.equal(selected.durationMonths,catalog[index].durationMonths);assert.equal(selected.tuitionFee,catalog[index].tuitionFee);
   assert.equal(field.type,'text');assert.equal(field.readOnly,true);assert.equal(field.required,false);assert.equal(field.displayValue,catalog[index].name);
  }
+});
+
+test('fixed equipment deposit is included in the total when opening or changing a draft',()=>{
+ const options=fixtures();
+ const draft=initialTrainingContractValues('EditTrainingContract',{consultationId:'admission-0',courseId:'course-0',tuitionDue:14200000,depositDue:200},options);
+ assert.equal(draft.depositDue,5000000);
+ assert.equal(computedContractTemplateData(draft).initialTotal,'19200000');
+ const changed=changeTrainingContractValue(draft,'consultationId','admission-1',options);
+ assert.equal(changed.depositDue,5000000);
+ assert.equal(computedContractTemplateData(changed).initialTotal,'18000000');
 });
 
 test('a unique scoped matching training course is an optional real id link while the registered name stays read-only',()=>{
@@ -112,7 +124,7 @@ test('optional course links accept normalized exact names and skip unrelated or 
 test('opening an existing contract preserves its saved course and negotiated tuition',()=>{
  const options=fixtures(),record={id:'contract',consultationId:'admission-0',courseId:'course-0',tuitionDue:12000000,studentEmail:'learner0@gmail.com',studentId:99};
  const opened=initialTrainingContractValues('EditTrainingContract',record,options);
- assert.deepEqual(opened,record);assert.notEqual(opened,record);
+ assert.deepEqual(opened,{...record,depositDue:5000000});assert.notEqual(opened,record);
  const selection=trainingContractSelection(opened,options);assert.equal(selection.tuitionFee,14200000);assert.equal(opened.tuitionDue,12000000);
  const changed=changeTrainingContractValue(opened,'consultationId','admission-2',options);
  assert.equal(changed.courseId,'course-2');assert.equal(changed.tuitionDue,11000000);

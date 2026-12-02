@@ -1,5 +1,5 @@
 import {dashboardPath,firstAllowedPath,resolveRole,workspaceRoute} from './roles.js';
-import {contractQueueReturnPath,equipmentRequestFolderPath,screenNavigation,screenPath,screenRoute,screens,screenTitle} from './screens/access.js';
+import {contractPreparationReturnPath,contractQueueReturnPath,equipmentRequestFolderPath,hasEquipmentRecoveryTabs,otherEquipmentPath,screenNavigation,screenPath,screenRoute,screens,screenTitle} from './screens/access.js';
 
 const origin='https://workspace.invalid';
 const forbiddenSections=new Set(['unsupported','redirect','forbidden','missing']);
@@ -26,8 +26,12 @@ function item(href,user,functions){
   const {screen,id}=route;
   if(screen.code==='AdmissionContractSigning'&&id)label='Chi tiết hợp đồng cần ký';
   else if(screen.code==='ClassGradebook'&&id)label='Bảng điểm lớp';
+  else if(screen.code==='FaceEnrollment'&&id)label='Mẫu khuôn mặt học viên';
+  else if(screen.code==='FaceAttendance'&&id)label='Quét khuôn mặt';
+  else if(screen.code==='AttendanceReport'&&id)label='Thống kê lớp học';
+  else if(screen.code==='StudentCertificates'&&id)label='Chi tiết chứng chỉ';
   else if(screen.code==='StudentRetake'&&!id)label='Lời mời học lại';
-  else if(screen.code==='ListEquipmentRequest_IT'){
+  else if(['ListEquipmentRequest_IT','EquipmentHandoverDashboard'].includes(screen.code)){
    const params=new URL(href,origin).searchParams,folder=equipmentRequestFolderPath(params.get('folder'),params);
    label=folder.includes('equipmentView=handover')?'Bàn giao theo học viên':folder.includes('?')?'Thư mục lớp':screenTitle(screen.code,user);
   }
@@ -50,16 +54,27 @@ function ancestor(href,user,functions){
  if(path==='/admin/users/new'||/^\/admin\/users\/[1-9][0-9]*\/view$/.test(path))return '/admin/users';
  if(!route)return null;
  const {screen,id}=route,code=screen.code;
+ if(code==='ListAssetIncident'&&hasEquipmentRecoveryTabs(user,functions))return screenPath('ListAssetRecovery');
+ if(code==='ListOtherEquipmentRequests_IT'&&permitted(screenPath('ListEquipmentRequest_IT'),user,functions))return screenPath('ListEquipmentRequest_IT');
  if(['EquipmentRequestDetail_IT','AssetHandover','AssetHandover_Receipt'].includes(code)){
-  const folder=equipmentRequestFolderPath(url.searchParams.get('folder'),url.searchParams);
+  if(url.searchParams.get('equipmentView')==='other'){
+   const parent=otherEquipmentPath(url.searchParams);
+   if(permitted(parent,user,functions))return parent;
+  }
+  const params=url.searchParams;
+  if(code==='AssetHandover_Receipt'&&!params.has('equipmentView')){
+   params.set('equipmentView','handover');params.set('equipmentStage','ALL');
+  }
+  const folder=equipmentRequestFolderPath(params.get('folder'),params);
   if(folder.includes('?')&&permitted(folder,user,functions))return folder;
+  if(code==='AssetHandover_Receipt'&&permitted(screenPath('EquipmentHandoverDashboard'),user,functions))return screenPath('EquipmentHandoverDashboard');
  }
  if(code==='StudentRetake'&&id)return screenPath(code);
  if(code==='AddTrainingContract'){
-  const queue=contractQueueReturnPath(url.searchParams);
+  const queue=contractPreparationReturnPath(url.searchParams)||contractQueueReturnPath(url.searchParams);
   if(queue&&permitted(queue,user,functions))return queue;
  }
- if(user.role==='ADMIN'&&['AddClass','ClassDetail'].includes(code))return screenPath('CourseSchedules');
+ if(user.role==='ADMIN'&&code==='ClassDetail')return screenPath('CourseSchedules');
  if(code==='ListAdmissionApplicationDetail'){
   const from=url.searchParams.get('from');
   if(from==='ListAdmissionEnrollment'){

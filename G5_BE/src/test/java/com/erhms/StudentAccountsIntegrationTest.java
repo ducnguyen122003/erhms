@@ -139,12 +139,19 @@ class StudentAccountsIntegrationTest {
             eligibleIds.add(result.path("items").get(0).path("id").asText());
         }
         assertEquals(Set.of(forwarded,excel,cancelled),eligibleIds);
+        var contractQueue=mvc.perform(get(API+"/contract-queue").param("q",unique).with(user(manager.email).roles("MANAGER")))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.total").value(3))
+                .andExpect(jsonPath("$.items[0].accountStatus").doesNotExist()).andReturn();
+        assertEquals(eligibleIds,new HashSet<>(body(contractQueue).path("items").findValuesAsText("id")));
+        mvc.perform(get(API+"/contract-queue").with(user(actors.get("HR").email).roles("HR"))).andExpect(status().isForbidden());
         mvc.perform(get(API).param("q",forwardedEmail).param("stage","NEEDS_CONTRACT").with(user(manager.email).roles("MANAGER")))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.total").value(1)).andExpect(jsonPath("$.items[0].id").value(forwarded));
         createContract(forwarded);
         mvc.perform(get(API).param("q",forwardedEmail).param("stage","NEEDS_CONTRACT").with(user(manager.email).roles("MANAGER")))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.total").value(0));
         assertEquals(2,list().path("needsContractCount").asInt());
+        mvc.perform(get(API+"/contract-queue").param("q",forwardedEmail).with(user(manager.email).roles("MANAGER")))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.total").value(0));
         mvc.perform(get(API).param("stage","unknown").with(user(manager.email).roles("MANAGER"))).andExpect(status().isBadRequest());
         jdbc.update("DELETE FROM role_function WHERE role_id=6 AND function_code='AddTrainingContract'");
         try {

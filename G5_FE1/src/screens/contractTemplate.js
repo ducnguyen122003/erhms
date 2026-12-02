@@ -1,4 +1,13 @@
+import {vietnamLocalDay} from '../localCalendar.js';
+
 const authoritativeFields=new Set(['contractNumber','studentName','studentPhone','studentEmail','courseName','durationMonths','startsOn','endsOn','latestOpeningOn','tuitionDue','depositDue','paymentDueOn']);
+
+export function adultBirthDateLimit(now) {
+ const [year,month,day]=vietnamLocalDay(now).split('-').map(Number);
+ const birthYear=year-18;
+ const lastDay=new Date(Date.UTC(birthYear,month,0)).getUTCDate();
+ return [birthYear,month,Math.min(day,lastDay)].map(part=>String(part).padStart(2,'0')).join('-');
+}
 const map=value=>value&&typeof value==='object'&&!Array.isArray(value)?value:{};
 
 export function editableTemplateData(value,metadata){

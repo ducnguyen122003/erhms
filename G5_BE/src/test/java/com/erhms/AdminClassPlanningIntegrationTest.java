@@ -42,11 +42,11 @@ class AdminClassPlanningIntegrationTest {
     ResultActions read(User actor,String screen,String id)throws Exception{return mvc.perform(get(path(screen,id)).with(user(actor.email).roles(actor.getRoleCode())));}
     JsonNode body(MvcResult r)throws Exception{return json.readTree(r.getResponse().getContentAsString(StandardCharsets.UTF_8));}
     JsonNode detail(User actor,String id)throws Exception{return body(read(actor,"ClassDetail",id).andExpect(status().isOk()).andReturn());}
-    String create(Map<String,Object> input)throws Exception{return body(write(admin,"AddClass",null,input).andExpect(status().isOk()).andReturn()).path("id").asText();}
+    String create(Map<String,Object> input)throws Exception{return body(write(manager,"AddClass",null,input).andExpect(status().isOk()).andReturn()).path("id").asText();}
     Map<String,Object> edit(String id)throws Exception{return values("version",detail(admin,id).path("record").path("version").asLong(),"lecturerId",teacher.id,"capacity",20,"status","PLANNED","changeNote","Điều chỉnh phân công");}
     int classes(){return jdbc.queryForObject("SELECT COUNT(*) FROM training_classes WHERE course_id=? AND lecturer_id=?",Integer.class,course,teacher.id);}
 
-    @Test void adminCreatesAnAnnualPlanAndGeneratesExactlyItsWeeklyLocalDates()throws Exception{
+    @Test void managerCreatesAnAnnualPlanAndGeneratesExactlyItsWeeklyLocalDates()throws Exception{
         var p=plan();p.put("code","CLIENT-CODE");p.put("managerId",otherManager.id);String first=create(p);
         var record=detail(admin,first).path("record");assertTrue(record.path("code").asText().matches("L-\\d{6,}"));assertTrue(record.path("planFixed").asBoolean());assertTrue(record.path("managerId").isNull());assertEquals(2027,record.path("planYear").asInt());assertEquals(4,record.path("totalSessions").asInt());
         assertEquals(List.of("2027-01-04","2027-01-06","2027-01-11","2027-01-13"),jdbc.query("SELECT starts_at FROM training_sessions WHERE class_id=? ORDER BY starts_at",(rs,n)->rs.getObject(1,OffsetDateTime.class).atZoneSameInstant(ZoneId.of("Asia/Ho_Chi_Minh")).toLocalDate().toString(),UUID.fromString(first)));
@@ -58,22 +58,30 @@ class AdminClassPlanningIntegrationTest {
         var secondPlan=plan();secondPlan.put("managerId","IGNORED-CLIENT-ASSIGNMENT");secondPlan.put("startTime","10:00");secondPlan.put("endTime","12:00");String other=create(secondPlan);assertTrue(detail(admin,other).path("record").path("managerId").isNull());read(manager,"ClassDetail",other).andExpect(status().isOk());
     }
 
-    @Test void onlyAdminCanWritePlansAndCalendarEvenWithAnInjectedRoleGrant()throws Exception{
-        mvc.perform(post(path("AddClass",null)).with(user(admin.email).roles("ADMIN")).contentType("application/json").content(json.writeValueAsString(plan()))).andExpect(status().isForbidden());
-        for(String role:List.of("MANAGER","HR","LECTURER","STUDENT","ACCOUNTANT","IT_SUPPORT")){
-            User wrong=role.equals("MANAGER")?manager:actor(role);
+    @Test void onlyManagerCanCreatePlansEvenWithAnInjectedRoleGrant()throws Exception{
+        read(manager,"AddClass",null).andExpect(status().isOk()).andExpect(jsonPath("$.canWrite").value(true))
+                .andExpect(jsonPath("$.options.courses.length()").value(4))
+                .andExpect(jsonPath("$.options.lecturers").isNotEmpty())
+                .andExpect(jsonPath("$.options.classrooms").isNotEmpty());
+        read(admin,"AddClass",null).andExpect(status().isForbidden());
+        mvc.perform(post(path("AddClass",null)).with(user(manager.email).roles("MANAGER")).contentType("application/json").content(json.writeValueAsString(plan()))).andExpect(status().isForbidden());
+        for(String role:List.of("ADMIN","HR","LECTURER","STUDENT","ACCOUNTANT","IT_SUPPORT")){
+            User wrong=role.equals("ADMIN")?admin:actor(role);
             jdbc.update("INSERT INTO role_function(role_id,function_code) SELECT ?,'AddClass' WHERE NOT EXISTS(SELECT 1 FROM role_function WHERE role_id=? AND function_code='AddClass')",wrong.getRoleId(),wrong.getRoleId());
             try{read(wrong,"AddClass",null).andExpect(status().isForbidden());write(wrong,"AddClass",null,plan()).andExpect(status().isForbidden());}
             finally{jdbc.update("DELETE FROM role_function WHERE role_id=? AND function_code='AddClass'",wrong.getRoleId());}
         }
         String id=create(plan());write(manager,"EditClass",id,edit(id)).andExpect(status().isForbidden());write(manager,"TimeTable_EditSession",null,values("classId",id)).andExpect(status().isForbidden());
-        jdbc.update("DELETE FROM role_function WHERE role_id=1 AND function_code='AddClass'");
-        try{write(admin,"AddClass",null,plan()).andExpect(status().isForbidden());}finally{jdbc.update("INSERT INTO role_function(role_id,function_code) VALUES (1,'AddClass')");}
+        jdbc.update("DELETE FROM role_function WHERE role_id=6 AND function_code='AddClass'");
+        try{
+            read(manager,"AddClass",null).andExpect(status().isForbidden());
+            write(manager,"AddClass",null,plan()).andExpect(status().isForbidden());
+        }finally{jdbc.update("INSERT INTO role_function(role_id,function_code) VALUES (6,'AddClass')");}
     }
 
     @Test void invalidYearsWeekdaysHoursLecturersAndCoursesNeverCreatePartialPlans()throws Exception{
-        for(Map<String,Object> change:List.of(values("planYear",2026),values("weekdays",List.of()),values("weekdays",List.of(1,1)),values("weekdays",List.of(8)),values("startTime","10:00","endTime","08:00"),values("startTime","08:00","endTime","08:00"),values("endsOn","2026-12-31"),values("endsOn","2028-01-06"),values("startsOn","2027-01-05","endsOn","2027-01-05","weekdays",List.of(1)),values("lecturerId",actor("STUDENT").id))){var p=plan();p.putAll(change);write(admin,"AddClass",null,p).andExpect(status().isBadRequest());}
-        jdbc.update("UPDATE m_user SET account_locked=TRUE WHERE user_id=?",teacher.id);write(admin,"AddClass",null,plan()).andExpect(status().isBadRequest());jdbc.update("UPDATE m_user SET account_locked=FALSE WHERE user_id=?",teacher.id);
+        for(Map<String,Object> change:List.of(values("planYear",2026),values("weekdays",List.of()),values("weekdays",List.of(1,1)),values("weekdays",List.of(8)),values("startTime","10:00","endTime","08:00"),values("startTime","08:00","endTime","08:00"),values("endsOn","2026-12-31"),values("endsOn","2028-01-06"),values("startsOn","2027-01-05","endsOn","2027-01-05","weekdays",List.of(1)),values("lecturerId",actor("STUDENT").id))){var p=plan();p.putAll(change);write(manager,"AddClass",null,p).andExpect(status().isBadRequest());}
+        jdbc.update("UPDATE m_user SET account_locked=TRUE WHERE user_id=?",teacher.id);write(manager,"AddClass",null,plan()).andExpect(status().isBadRequest());jdbc.update("UPDATE m_user SET account_locked=FALSE WHERE user_id=?",teacher.id);
         assertEquals(0,classes());
     }
 
@@ -81,7 +89,7 @@ class AdminClassPlanningIntegrationTest {
         var plan=plan();
         plan.put("weekdays",List.of(1,2,3,4,5));
         plan.put("endsOn",plan.get("startsOn"));
-        write(admin,"AddClass",null,plan).andExpect(status().isBadRequest()).andExpect(jsonPath("$.fields.endsOn").exists());
+        write(manager,"AddClass",null,plan).andExpect(status().isBadRequest()).andExpect(jsonPath("$.fields.endsOn").exists());
         assertEquals(0,classes());
 
         plan.remove("endsOn");
@@ -95,8 +103,8 @@ class AdminClassPlanningIntegrationTest {
     }
 
     @Test void roomAndTeacherConflictsRollbackWholePlansWhileTouchingTimeRangesAreAllowed()throws Exception{
-        String id=create(plan());var byTeacher=plan();byTeacher.put("classroomId",otherRoom.toString());write(admin,"AddClass",null,byTeacher).andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("TIMETABLE_CONFLICT"));
-        var byRoom=plan();byRoom.put("lecturerId",otherTeacher.id);write(admin,"AddClass",null,byRoom).andExpect(status().isConflict());assertEquals(1,classes());
+        String id=create(plan());var byTeacher=plan();byTeacher.put("classroomId",otherRoom.toString());write(manager,"AddClass",null,byTeacher).andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("TIMETABLE_CONFLICT"));
+        var byRoom=plan();byRoom.put("lecturerId",otherTeacher.id);write(manager,"AddClass",null,byRoom).andExpect(status().isConflict());assertEquals(1,classes());
         var adjacent=plan();adjacent.put("startTime","10:00");adjacent.put("endTime","12:00");create(adjacent);assertEquals(2,classes());
         assertEquals(4,jdbc.queryForObject("SELECT COUNT(*) FROM training_sessions WHERE class_id=?",Integer.class,UUID.fromString(id)));
     }
@@ -118,7 +126,7 @@ class AdminClassPlanningIntegrationTest {
     @Test void concurrentPlansGetUniqueCodesWithoutBypassingCalendarSerialization()throws Exception{
         var first=plan();var second=plan();second.put("startTime","10:00");second.put("endTime","12:00");
         var executor=Executors.newFixedThreadPool(2);var ready=new CountDownLatch(2);var start=new CountDownLatch(1);
-        try{List<Future<MvcResult>> results=new ArrayList<>();for(var input:List.of(first,second))results.add(executor.submit(()->{ready.countDown();assertTrue(start.await(10,TimeUnit.SECONDS));return write(admin,"AddClass",null,input).andReturn();}));assertTrue(ready.await(10,TimeUnit.SECONDS));start.countDown();Set<String> codes=new HashSet<>();for(var result:results){var response=result.get(30,TimeUnit.SECONDS);assertEquals(200,response.getResponse().getStatus());codes.add(detail(admin,body(response).path("id").asText()).path("record").path("code").asText());}assertEquals(2,codes.size());}
+        try{List<Future<MvcResult>> results=new ArrayList<>();for(var input:List.of(first,second))results.add(executor.submit(()->{ready.countDown();assertTrue(start.await(10,TimeUnit.SECONDS));return write(manager,"AddClass",null,input).andReturn();}));assertTrue(ready.await(10,TimeUnit.SECONDS));start.countDown();Set<String> codes=new HashSet<>();for(var result:results){var response=result.get(30,TimeUnit.SECONDS);assertEquals(200,response.getResponse().getStatus());codes.add(detail(admin,body(response).path("id").asText()).path("record").path("code").asText());}assertEquals(2,codes.size());}
         finally{executor.shutdownNow();}
     }
 

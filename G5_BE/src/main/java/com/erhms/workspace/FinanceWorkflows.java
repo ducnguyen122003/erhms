@@ -144,6 +144,15 @@ public class FinanceWorkflows {
                 SELECT COUNT(*) FROM training_enrollments WHERE contract_id=? AND closed_at IS NULL
                   AND (academic_completed_at IS NOT NULL OR academic_failed_at IS NOT NULL OR status='WITHDRAWN')
                 """,id)==0))reason="Hồ sơ chưa được xác nhận kết quả khóa học hoặc ghi nhận nghỉ giữa chừng";
+        else if(d.count("""
+                SELECT COUNT(*) FROM equipment_incidents i JOIN equipment_loans l ON l.id=i.loan_id
+                WHERE l.contract_id=? AND
+                """+EquipmentReplacement.UNPAID_COMPENSATION,id)>0)reason="Chờ xác nhận đã nộp đủ tiền bồi thường thiết bị";
+        else if(d.count("""
+                SELECT COUNT(*) FROM equipment_incidents i JOIN equipment_loans l ON l.id=i.loan_id
+                WHERE l.contract_id=? AND i.damage_percent IS NOT NULL AND i.approval_reference IS NULL
+                  AND i.replacement_payment_required=FALSE
+                """,id)>0)reason="Chờ kế toán xác nhận khoản trừ cọc do thiệt hại thiết bị";
 
         boolean canRequest=hasLoans&&reason.isEmpty();
         if(hasLoans&&reason.isEmpty()){
@@ -160,28 +169,57 @@ public class FinanceWorkflows {
         return d.jdbc.queryForObject("""
                 SELECT COALESCE(SUM(i.approved_amount),0) FROM equipment_incidents i
                 JOIN equipment_loans l ON l.id=i.loan_id WHERE l.contract_id=? AND i.settled_at IS NULL
+                  AND i.replacement_payment_required=FALSE
                 """,BigDecimal.class,contractId);
     }
     public Map<String,Object> incident(String id,Map<String,Object> p,User u){
         role(u,"ACCOUNTANT");UUID key=uuid(id);var i=d.record("incidents",id,u);
         if(i.get("contractId")==null)throw conflict("Sự cố chưa liên kết biên bản và hợp đồng để quyết toán");
         UUID ct=uuid(i.get("contractId").toString());claim(ct,u);d.lock("equipment_incidents",key,p);
+        i=d.record("incidents",id,u);
+        if(Boolean.TRUE.equals(i.get("replacementPaymentRequired")))
+            throw conflict("Khoản bồi thường này được xác nhận trong danh sách đối chiếu bill chuyển khoản của học viên.");
         if(List.of("COMPLETED","CANCELLED").contains(d.record("contracts",ct.toString(),u).get("status")))throw conflict("Hồ sơ đào tạo đã đóng, không thay đổi khoản quyết toán");
-        if(i.get("technicalNote")==null||i.get("evidence")==null)throw conflict("Chờ IT ghi nhận kết quả kỹ thuật và minh chứng");
+        boolean replacement=i.get("replacementRequestId")!=null;
+        boolean confirmedLoss=replacement&&"LOST_EQUIPMENT".equals(i.get("returnOutcome"));
+        if(i.get("technicalNote")==null||(!confirmedLoss&&i.get("evidence")==null))
+            throw conflict(confirmedLoss?"Chờ IT ghi nhận nội dung xác nhận mất thiết bị.":"Chờ IT ghi nhận kết quả kỹ thuật và minh chứng");
         if(i.get("settledAt")!=null)throw conflict("Hồ sơ đã quyết toán");
-        BigDecimal amount=money(p,"approvedAmount");if(amount.compareTo(new BigDecimal(i.get("compensationDue").toString()))>0)throw invalid("approvedAmount","Khoản duyệt không được vượt khoản IT đề xuất");
+        if(replacement&&i.get("approvalReference")!=null)throw conflict("Khoản khấu trừ này đã được xác nhận.");
+        BigDecimal amount=money(p,"approvedAmount");
+        BigDecimal proposed=new BigDecimal(i.get("compensationDue").toString());
+        if(amount.compareTo(proposed)>0)throw invalid("approvedAmount","Khoản duyệt không được vượt khoản IT đề xuất");
+        String method=amount.signum()==0?"DEPOSIT":choice(p,"settlementMethod","TRANSFER","DEPOSIT");
+        if(replacement){
+            if(!"DEPOSIT".equals(method))throw invalid("settlementMethod","Xác nhận khoản bồi thường này bằng khấu trừ tiền cọc.");
+            if(d.count("SELECT COUNT(*) FROM deposit_settlements WHERE contract_id=?",ct)>0)throw conflict("Tiền cọc đã được quyết toán.");
+            BigDecimal available=availableDeposit(ct,i.get("damagePercent")!=null);
+            if(i.get("damagePercent")!=null&&amount.compareTo(proposed.min(available))!=0)
+                throw conflict("Khoản khấu trừ phải khớp tỷ lệ đã xác nhận và số dư cọc. Hãy tải lại hồ sơ.");
+            if(amount.compareTo(available)>0)
+                throw invalid("approvedAmount","Khoản trừ vượt số dư tiền cọc chưa được dùng.");
+        }
         String approval=text(p,"approvalReference",1000,true);
         // Approval evidence is supplied by the centre's existing approval process, not invented by the application.
         d.jdbc.update("UPDATE equipment_incidents SET approved_amount=?,approval_reference=?,version=version+1 WHERE id=?",amount,approval,key);
         if(amount.signum()==0)d.jdbc.update("UPDATE equipment_incidents SET settled_at=CURRENT_TIMESTAMP,status='RESOLVED' WHERE id=?",key);
-        else if("TRANSFER".equals(text(p,"settlementMethod",40,true))){
+        else if("TRANSFER".equals(method)){
             String ref=text(p,"bankReference",120,true),evidence=text(p,"paymentEvidence",1000,true);
             if(d.count("SELECT COUNT(*) FROM financial_transactions WHERE bank_reference=?",ref)>0)throw invalid("bankReference","Mã giao dịch đã tồn tại");
             d.jdbc.update("INSERT INTO financial_transactions(id,contract_id,incident_id,kind,amount,status,bank_reference,evidence,confirmed_by,confirmed_at) VALUES (?,?,?,'COMPENSATION',?,'CONFIRMED',?,?,?,CURRENT_TIMESTAMP)",UUID.randomUUID(),ct,key,amount,ref,evidence,u.id);
             d.jdbc.update("UPDATE equipment_incidents SET settled_at=CURRENT_TIMESTAMP,status='RESOLVED' WHERE id=?",key);
-        }else if(!"DEPOSIT".equals(text(p,"settlementMethod",40,true)))throw invalid("settlementMethod","Chọn thu chuyển khoản hoặc khấu trừ cọc");
+        }
+        if(replacement)training.notify(((Number)i.get("studentId")).longValue(),"Đã xác nhận khoản trừ cọc thiết bị",
+                "Kế toán đã duyệt khấu trừ "+amount.stripTrailingZeros().toPlainString()+" đ khi quyết toán tiền cọc.",
+                "TuitionDetail_Student",ct.toString(),u);
         d.jdbc.update("UPDATE training_contracts SET version=version+1 WHERE id=?",ct);
-        return saved("AssetIncidentDetail_Accountant",key);
+        return replacement?Map.of("screen","AssetIncidentDetail_Accountant","id",key,"notice","Đã xác nhận khoản khấu trừ tiền cọc."):
+                saved("AssetIncidentDetail_Accountant",key);
+    }
+    BigDecimal availableDeposit(UUID contractId,boolean fixedEquipmentDeposit){
+        BigDecimal deposit=sum(contractId,"DEPOSIT");
+        if(fixedEquipmentDeposit)deposit=deposit.min(TrainingWorkflows.FIXED_EQUIPMENT_DEPOSIT);
+        return deposit.subtract(approvedDepositOffsets(contractId)).max(BigDecimal.ZERO);
     }
     public Map<String,Object> settlement(String id,Map<String,Object> p,User u){
         role(u,"ACCOUNTANT");UUID ct=uuid(id);claim(ct,u);d.lock("training_contracts",ct,p);
@@ -191,7 +229,10 @@ public class FinanceWorkflows {
         BigDecimal deposits=(BigDecimal)context.get("depositAmount");
         var reviews=d.rows("SELECT * FROM deposit_refund_requests WHERE contract_id=?",ct);
         Map<String,Object> review=reviews.isEmpty()?null:reviews.get(0);
-        var incidents=d.rows("SELECT i.* FROM equipment_incidents i JOIN equipment_loans l ON l.id=i.loan_id WHERE l.contract_id=? AND i.settled_at IS NULL FOR UPDATE",ct);
+        var incidents=d.rows("""
+                SELECT i.* FROM equipment_incidents i JOIN equipment_loans l ON l.id=i.loan_id
+                WHERE l.contract_id=? AND i.settled_at IS NULL AND i.replacement_payment_required=FALSE FOR UPDATE
+                """,ct);
         BigDecimal previouslyApproved=BigDecimal.ZERO;
         for(var incident:incidents)if(incident.get("approvedAmount")!=null)previouslyApproved=previouslyApproved.add(new BigDecimal(incident.get("approvedAmount").toString()));
         BigDecimal refund=review==null?deposits.subtract(previouslyApproved):new BigDecimal(review.get("refundAmount").toString());

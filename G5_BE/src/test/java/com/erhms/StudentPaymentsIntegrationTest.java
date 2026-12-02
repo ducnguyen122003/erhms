@@ -61,7 +61,7 @@ class StudentPaymentsIntegrationTest {
     String memo(User actor,UUID id,String kind)throws Exception{for(JsonNode option:guide(actor,id).path("paymentOptions"))if(kind.equals(option.path("kind").asText()))return option.path("transferMemo").asText();throw new AssertionError("Missing payment option "+kind);}
     String receipt(User actor)throws Exception{return upload(actor,"TuitionDetail_Student",PDF,"bill.pdf").path("id").asText();}
     JsonNode upload(User actor,String screen,byte[] bytes,String filename)throws Exception{return body(mvc.perform(multipart("/api/workspace/files").file(new MockMultipartFile("file",filename,"application/pdf",bytes)).param("screen",screen).with(user(actor.email).roles(actor.getRoleCode())).with(csrf())).andExpect(status().isOk()).andReturn());}
-    Map<String,Object> submission(User actor,UUID id,String kind,int amount,String file)throws Exception{return values("kind",kind,"amount",amount,"payerName",actor.fullName,"paidOn",paidOn,"transferMemo",memo(actor,id,kind),"receiptFileId",file,"declaredBankReference","CLAIM-"+UUID.randomUUID(),"note","Bill học viên cung cấp");}
+    Map<String,Object> submission(User actor,UUID id,String kind,int amount,String file)throws Exception{return values("kind",kind,"amount",amount,"payerName",actor.fullName,"paidOn",paidOn,"transferMemo",memo(actor,id,kind),"receiptFileId",file,"note","Bill học viên cung cấp");}
     Map<String,Object> combinedSubmission(int tuition,int deposit)throws Exception{
         var p=submission(student,contract,"TUITION",tuition+deposit,receipt(student));p.put("kind","COMBINED");p.put("tuitionAmount",tuition);p.put("depositAmount",deposit);return p;
     }
@@ -181,11 +181,12 @@ class StudentPaymentsIntegrationTest {
         mvc.perform(get("/api/workspace/files/"+file).with(user(otherAccountant.email).roles("ACCOUNTANT"))).andExpect(status().isNotFound());
     }
 
-    @Test void aBillRequiresMatchingStatementAmountMemoAndAllVerificationFlags()throws Exception{
+    @Test void aBillRequiresAConfirmedBankReferenceMatchingStatementDetailsAndAllVerificationFlags()throws Exception{
         String id=submit(student,contract,"TUITION",1000);var correct=confirmation(id,"CHECK-"+UUID.randomUUID());
         var p=new LinkedHashMap<>(correct);p.put("statementAmount",999);write(accountant,API+"/review/"+id+"/confirm",p).andExpect(status().isBadRequest());
         p=new LinkedHashMap<>(correct);p.put("statementMemo","WRONG CONTRACT MEMO");write(accountant,API+"/review/"+id+"/confirm",p).andExpect(status().isBadRequest());
         p=new LinkedHashMap<>(correct);p.put("identityVerified",false);write(accountant,API+"/review/"+id+"/confirm",p).andExpect(status().isBadRequest());
+        p=new LinkedHashMap<>(correct);p.remove("bankReference");write(accountant,API+"/review/"+id+"/confirm",p).andExpect(status().isBadRequest()).andExpect(jsonPath("$.fields.bankReference").exists());
         assertEquals(0,transactions(contract));assertEquals(0,enrollments());
         p=new LinkedHashMap<>(correct);p.put("statementMemo","  "+correct.get("statementMemo").toString().toLowerCase(Locale.ROOT).replace(" ","   ")+"  ");
         write(accountant,API+"/review/"+id+"/confirm",p).andExpect(status().isOk());assertEquals(1000,received(contract));

@@ -7,6 +7,7 @@ import com.erhms.user.repository.UserRepository;
 import com.erhms.workspace.FixedCourseCatalog;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import org.apache.poi.xwpf.usermodel.XWPFDocument;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -19,16 +20,19 @@ import org.springframework.test.web.servlet.ResultActions;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.io.ByteArrayInputStream;
 import java.time.LocalDate;
 import java.time.OffsetDateTime;
 import java.time.ZoneId;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import java.util.stream.LongStream;
+import java.util.zip.ZipInputStream;
 
 import static org.hamcrest.Matchers.contains;
 import static org.junit.jupiter.api.Assertions.*;
@@ -283,7 +287,7 @@ class EquipmentInitialRequestsIntegrationTest {
         String path=SCREENS+"ListAsset";
         mvc.perform(asActor(get(path),it)).andExpect(status().isOk())
                 .andExpect(jsonPath("$.stats[*].label",contains("Tổng số lượng","Sẵn sàng bàn giao","Pending","Đã bàn giao")))
-                .andExpect(jsonPath("$.stats[*].value",contains(7,3,2,1)));
+                .andExpect(jsonPath("$.stats[*].value",contains(6,3,2,1)));
         mvc.perform(asActor(get(path).param("status","AVAILABLE"),it)).andExpect(status().isOk())
                 .andExpect(jsonPath("$.stats[*].value",contains(4,3,1,0)));
         mvc.perform(asActor(get(path).param("q",ready.toString()),it)).andExpect(status().isOk())
@@ -295,7 +299,7 @@ class EquipmentInitialRequestsIntegrationTest {
 
         jdbc.update("UPDATE equipment_requests SET quantity=10 WHERE id=?",accepted);
         mvc.perform(asActor(get(path),it)).andExpect(status().isOk())
-                .andExpect(jsonPath("$.stats[*].value",contains(7,1,4,1)));
+                .andExpect(jsonPath("$.stats[*].value",contains(6,1,4,1)));
     }
 
     @Test
@@ -375,6 +379,159 @@ class EquipmentInitialRequestsIntegrationTest {
         mvc.perform(asActor(get(FOLDERS + "/" + classId), lecturer)).andExpect(status().isForbidden());
         mvc.perform(asActor(get(FOLDERS + "/" + classId + "/learners"), lecturer)).andExpect(status().isForbidden());
         acceptFolder(lecturer, classId.toString(), 1, folderToken(classId.toString())).andExpect(status().isForbidden());
+    }
+
+    @Test
+    void classIntakeOnlyAcceptsInitialRequestsAndOtherTypesJoinTheSeparateHandoverDashboard() throws Exception {
+        User first = student("An", classId, "ACTIVE");
+        User second = student("Bình", classId, "ACTIVE");
+        User third = student("Chi", otherClassId, "ACTIVE");
+        UUID initial = folderRequest(classId, first, equipmentType, "NEW", "Cấp đầu theo lớp");
+        UUID supplement = folderRequest(classId, first, equipmentType, "NEW", "Bổ sung theo yêu cầu riêng");
+        UUID replacement = folderRequest(classId, second, equipmentType("Thiết bị đổi"), "READY", "Đổi thiết bị hỏng");
+        UUID otherOnly = folderRequest(otherClassId, third, equipmentType, "NEW", "Yêu cầu cũ");
+        jdbc.update("UPDATE equipment_requests SET request_type='SUPPLEMENT' WHERE id=?", supplement);
+        jdbc.update("UPDATE equipment_requests SET request_type='DAMAGED_EXCHANGE' WHERE id=?", replacement);
+        jdbc.update("UPDATE equipment_requests SET request_type=NULL WHERE id=?", otherOnly);
+        asset(equipmentType, "AVAILABLE");
+
+        String folder = FOLDERS + "/" + classId;
+        mvc.perform(asActor(get(FOLDERS), it)).andExpect(status().isOk()).andExpect(jsonPath("$.total").value(1));
+        mvc.perform(asActor(get(folder), it)).andExpect(status().isOk()).andExpect(jsonPath("$.total").value(1))
+                .andExpect(jsonPath("$.items[0].id").value(initial.toString()))
+                .andExpect(jsonPath("$.inventory.pendingCount").value(1));
+        acceptFolder(it, classId.toString(), 1).andExpect(status().isOk()).andExpect(jsonPath("$.acceptedCount").value(1));
+        assertEquals("NEW", jdbc.queryForObject("SELECT status FROM equipment_requests WHERE id=?", String.class, supplement));
+
+        mvc.perform(asActor(get(FOLDERS + "/other-requests"), it)).andExpect(status().isOk()).andExpect(jsonPath("$.total").value(3));
+        mvc.perform(asActor(get(FOLDERS + "/other-requests").param("type", "SUPPLEMENT").param("status", "NEW"), it))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.items[0].id").value(supplement.toString()));
+        mvc.perform(asActor(get(FOLDERS + "/other-requests").param("type", "LEGACY"), it))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.items[0].id").value(otherOnly.toString()));
+        mvc.perform(asActor(get(FOLDERS + "/other-requests").param("type", "INITIAL"), it)).andExpect(status().isBadRequest());
+        mvc.perform(asActor(get(FOLDERS + "/handover-folders"), it)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.total").value(1)).andExpect(jsonPath("$.items[0].id").value(classId.toString()))
+                .andExpect(jsonPath("$.items[0].accepted").value(2));
+        mvc.perform(asActor(get(folder + "/learners").param("stage", "HANDOVER"), it)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.total").value(2)).andExpect(jsonPath("$.folder.pending").value(0));
+        mvc.perform(asActor(get(FOLDERS + "/other-requests"), lecturer)).andExpect(status().isForbidden());
+        mvc.perform(asActor(get(FOLDERS + "/handover-folders"), lecturer)).andExpect(status().isForbidden());
+    }
+
+    @Test
+    void bulkHandoverDocumentsLeaveTheEquipmentDetailsBlankAndReuseTheirAnnualNumbers() throws Exception {
+        User first = student("Nguyễn Văn An", classId, "ACTIVE");
+        User second = student("Trần Thị Bình", classId, "ACTIVE");
+        activateContract(first);
+        activateContract(second);
+        String firstContract = jdbc.queryForObject("SELECT code FROM training_contracts WHERE class_id=? AND student_id=?", String.class, classId, first.id);
+        String secondContract = jdbc.queryForObject("SELECT code FROM training_contracts WHERE class_id=? AND student_id=?", String.class, classId, second.id);
+        jdbc.update("INSERT INTO training_contracts(id,code,student_id,class_id,status) VALUES (?,'HD-OTHER-CLASS',?,?,'ACTIVE')",
+                UUID.randomUUID(), first.id, otherClassId);
+        jdbc.update("INSERT INTO student_profiles(user_id,identity_number,address) VALUES (?,'012345678901','Địa chỉ học viên An')", first.id);
+        jdbc.update("UPDATE training_contracts SET applicant_phone=?,template_data=? WHERE code=?", "0912345678",
+                json.writeValueAsString(Map.of("studentIdentityNumber", "001200000008", "studentAddress", "Địa chỉ trên hợp đồng của Bình")), secondContract);
+        jdbc.update("UPDATE training_classes SET ends_on=DATE '2027-03-30' WHERE id=?", classId);
+        for (String end : List.of("2027-03-17T17:00:00Z", "2027-03-03T10:00:00Z")) {
+            OffsetDateTime sessionEnd = OffsetDateTime.parse(end);
+            jdbc.update("INSERT INTO training_sessions(id,class_id,title,starts_at,ends_at) VALUES (?,?, 'Thực hành',?,?)",
+                    UUID.randomUUID(), classId, sessionEnd.minusHours(1), sessionEnd);
+        }
+        UUID handover = folderRequest(classId, first, equipmentType, "DELIVERED", "Đã giao cho An");
+        UUID pending = folderRequest(classId, second, equipmentType, "PREPARING", "Chuẩn bị cho Bình");
+        jdbc.update("UPDATE equipment_requests SET description='Nội dung chỉ dùng để kiểm thử' WHERE id=?", pending);
+        UUID device = asset(equipmentType, "ASSIGNED");
+        jdbc.update("UPDATE equipment_assets SET code='BK-001',serial_number='SN-001',accessories='Dây nguồn',recorded_value=1500000 WHERE id=?", device);
+        jdbc.update("""
+                INSERT INTO equipment_loans(id,request_id,asset_id,student_id,class_id,contract_id,handed_over_by,received_at)
+                VALUES (?,?,?,?,?,?,?,?)
+                """, UUID.randomUUID(), handover, device, first.id, classId, UUID.fromString(firstContract), it.id,
+                OffsetDateTime.parse("2027-03-01T09:00:00+07:00"));
+        String export = FOLDERS + "/" + classId + "/handover-documents";
+        mvc.perform(asActor(post(export), it)).andExpect(status().isForbidden());
+        mvc.perform(asActor(post(export).with(csrf()), lecturer)).andExpect(status().isForbidden());
+        int year = LocalDate.now(ZoneId.of("Asia/Ho_Chi_Minh")).getYear();
+        String prefix = String.format(Locale.ROOT, "%02d", year % 100);
+        User historical = student("Học viên năm trước", otherClassId, "ACTIVE");
+        UUID oldRequest = folderRequest(otherClassId, historical, equipmentType, "PREPARING", "Biên bản của năm trước");
+        jdbc.update("INSERT INTO equipment_handover_document_counters(issued_year,last_number) VALUES (?,4)", year - 1);
+        jdbc.update("UPDATE equipment_requests SET handover_document_year=?,handover_document_number=4 WHERE id=?", year - 1, oldRequest);
+        String individual = FOLDERS + "/requests/" + handover + "/handover-document";
+        mvc.perform(asActor(post(individual), it)).andExpect(status().isForbidden());
+        mvc.perform(asActor(post(individual).with(csrf()), lecturer)).andExpect(status().isForbidden());
+        UUID notAccepted = folderRequest(classId, first, equipmentType, "NEW", "Chưa tiếp nhận");
+        mvc.perform(asActor(post(FOLDERS + "/requests/" + notAccepted + "/handover-document").with(csrf()), it))
+                .andExpect(status().isConflict());
+        assertNull(jdbc.queryForObject("SELECT handover_document_number FROM equipment_requests WHERE id=?", Integer.class, notAccepted));
+        mvc.perform(asActor(post(individual).with(csrf()), it)).andExpect(status().isOk())
+                .andExpect(header().string("Content-Disposition", "attachment; filename=\"bien-ban-" + StudentCode.fromId(first.id) + "-" + prefix + "0001.docx\""));
+        byte[] archive = mvc.perform(asActor(post(export).param("stage", "ALL").with(csrf()), it))
+                .andExpect(status().isOk()).andExpect(content().contentType("application/zip"))
+                .andExpect(header().string("Cache-Control", "no-store")).andReturn().getResponse().getContentAsByteArray();
+        try (var zip = new ZipInputStream(new ByteArrayInputStream(archive))) {
+            var deliveredEntry = zip.getNextEntry();
+            assertEquals("bien-ban-" + StudentCode.fromId(first.id) + "-" + prefix + "0001.docx", deliveredEntry.getName());
+            try (var word = new XWPFDocument(new ByteArrayInputStream(zip.readAllBytes()))) {
+                String text = String.join("\n", word.getParagraphs().stream().map(p -> p.getText()).toList());
+                for (String expected : List.of(first.fullName, StudentCode.fromId(first.id), firstContract, "46A Phố Vọng, Hà Nội",
+                        "Hạn hoàn trả: 18/03/2027", "012345678901", "Số: " + prefix + "0001/BBBG-BK"))
+                    assertTrue(text.contains(expected), expected);
+                for (String omitted : List.of("HD-OTHER-CLASS", "${", "HOÀN TRẢ THIẾT BỊ", "ĐỐI SOÁT TIỀN CỌC", it.fullName,
+                        lecturer.fullName, "01/03/2027")) assertFalse(text.contains(omitted), omitted);
+                assertEquals(2, word.getTables().size());
+                assertTrue(word.getTables().get(0).getRows().stream().skip(1)
+                        .flatMap(row -> row.getTableCells().stream().skip(1)).allMatch(cell -> cell.getText().isBlank()));
+            }
+            var pendingEntry = zip.getNextEntry();
+            assertEquals("bien-ban-" + StudentCode.fromId(second.id) + "-" + prefix + "0002.docx", pendingEntry.getName());
+            try (var word = new XWPFDocument(new ByteArrayInputStream(zip.readAllBytes()))) {
+                String text = String.join("\n", word.getParagraphs().stream().map(p -> p.getText()).toList());
+                assertTrue(text.contains(second.fullName));assertTrue(text.contains(secondContract));
+                assertTrue(text.contains("Địa chỉ trên hợp đồng của Bình"));assertTrue(text.contains("001200000008"));assertTrue(text.contains("0912345678"));
+                assertFalse(text.contains("Nội dung chỉ dùng để kiểm thử"));
+                assertEquals("", word.getTables().get(0).getRow(1).getCell(2).getText());
+            }
+            assertNull(zip.getNextEntry());
+        }
+        mvc.perform(asActor(post(export).param("q", "không có yêu cầu").with(csrf()), it)).andExpect(status().isConflict());
+        byte[] reprint = mvc.perform(asActor(post(export).with(csrf()), it)).andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsByteArray();
+        try (var zip = new ZipInputStream(new ByteArrayInputStream(reprint))) {
+            assertEquals("bien-ban-" + StudentCode.fromId(second.id) + "-" + prefix + "0002.docx", zip.getNextEntry().getName());
+            assertNull(zip.getNextEntry());
+        }
+        assertEquals(1, jdbc.queryForObject("SELECT handover_document_number FROM equipment_requests WHERE id=?", Integer.class, handover));
+        assertEquals("PREPARING", jdbc.queryForObject("SELECT status FROM equipment_requests WHERE id=?", String.class, pending));
+
+        User other = student("Chi", otherClassId, "ACTIVE");
+        String otherContract = "HD-CAP-LAI";
+        jdbc.update("INSERT INTO training_contracts(id,code,student_id,class_id,status) VALUES (?,?,?,?,'ACTIVE')",
+                UUID.randomUUID(), otherContract, other.id, otherClassId);
+        UUID next = folderRequest(otherClassId, other, equipmentType, "PREPARING", "Yêu cầu lớp khác");
+        jdbc.update("UPDATE equipment_requests SET request_type='SUPPLEMENT' WHERE id=?", next);
+        String nextFilename = "bien-ban-" + StudentCode.fromId(other.id) + "-" + prefix + "0003.docx";
+        byte[] wordBytes = mvc.perform(asActor(post(FOLDERS + "/requests/" + next + "/handover-document").with(csrf()), it))
+                .andExpect(status().isOk())
+                .andExpect(content().contentType("application/vnd.openxmlformats-officedocument.wordprocessingml.document"))
+                .andExpect(header().string("Cache-Control", "no-store"))
+                .andExpect(header().string("Content-Disposition", "attachment; filename=\"" + nextFilename + "\""))
+                .andReturn().getResponse().getContentAsByteArray();
+        try (var word = new XWPFDocument(new ByteArrayInputStream(wordBytes))) {
+            String text = String.join("\n", word.getParagraphs().stream().map(p -> p.getText()).toList());
+            for (String expected : List.of(other.fullName, StudentCode.fromId(other.id), otherContract, "Số: " + prefix + "0003/BBBG-BK"))
+                assertTrue(text.contains(expected), expected);
+            assertFalse(text.contains(first.fullName));
+        }
+        byte[] otherFolder = mvc.perform(asActor(post(FOLDERS + "/" + otherClassId + "/handover-documents").with(csrf()), it))
+                .andExpect(status().isOk()).andReturn().getResponse().getContentAsByteArray();
+        try (var zip = new ZipInputStream(new ByteArrayInputStream(otherFolder))) {
+            assertEquals(nextFilename, zip.getNextEntry().getName());
+            assertEquals("bien-ban-" + StudentCode.fromId(historical.id) + "-" + String.format(Locale.ROOT, "%02d0004", (year - 1) % 100) + ".docx",
+                    zip.getNextEntry().getName());
+            assertNull(zip.getNextEntry());
+        }
+        assertEquals(3, jdbc.queryForObject("SELECT handover_document_number FROM equipment_requests WHERE id=?", Integer.class, next));
+        assertEquals(3, jdbc.queryForObject("SELECT last_number FROM equipment_handover_document_counters WHERE issued_year=?", Integer.class, year));
     }
 
     @Test
@@ -556,8 +713,8 @@ class EquipmentInitialRequestsIntegrationTest {
     private UUID folderRequest(UUID classroom, User learner, UUID group, String status, String title) {
         UUID id = UUID.randomUUID();
         jdbc.update("""
-                INSERT INTO equipment_requests(id,requested_by,class_id,title,quantity,status,student_id,equipment_group_id)
-                VALUES (?,?,?,?,1,?,?,?)
+                INSERT INTO equipment_requests(id,requested_by,class_id,title,quantity,status,student_id,equipment_group_id,request_type)
+                VALUES (?,?,?,?,1,?,?,?,'INITIAL')
                 """, id, lecturer.id, classroom, title, status, learner.id, group);
         return id;
     }

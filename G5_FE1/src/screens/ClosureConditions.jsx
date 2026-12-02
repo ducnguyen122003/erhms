@@ -23,9 +23,9 @@ function AcademicRequirements({details}) {
 
  return <>
   <Condition
-   label="Tham dự ít nhất 80% số buổi"
-   description={attendance + attendanceStatus}
-   complete={details.attendanceComplete && details.attendancePass}
+   label="Đã chốt điểm danh tất cả các buổi"
+   description={attendance + (details.absentSessions ? ` · vắng ${details.absentSessions} buổi` : '') + attendanceStatus}
+   complete={details.attendanceComplete}
   />
   <Condition
    label="Điểm cuối kỳ trên 4"

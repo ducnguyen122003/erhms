@@ -35,35 +35,34 @@ const careers = [
     "durationMonths": 4
   },
   {
-    "id": "electronics-household-repair",
+    "id": "electronics-repair",
     "category": "electronics",
     "number": "03",
-    "title": "Sửa chữa Điện tử - Điện gia dụng",
+    "title": "Sửa chữa Điện tử",
     "icon": "bolt",
-    "description": "Tìm hiểu linh kiện, mạch điện tử và nguyên lý thiết bị điện gia dụng; thực hành kiểm tra, tìm lỗi và sửa chữa theo hướng dẫn.",
+    "description": "Tìm hiểu linh kiện và mạch điện tử. Thực hành kiểm tra, chẩn đoán lỗi và sửa chữa theo hướng dẫn.",
     "skills": [
       "Nhận biết, đo kiểm linh kiện điện tử",
       "Đọc và phân tích mạch điện tử cơ bản",
-      "Chẩn đoán, sửa chữa thiết bị điện gia dụng"
+      "Chẩn đoán lỗi trên mạch điện tử"
     ],
-    "audience": "Người quan tâm điện tử, thiết bị gia dụng và muốn học nghề sửa chữa từ kiến thức nền tảng.",
-    "context": "Dịch vụ kiểm tra, bảo dưỡng và sửa chữa thiết bị điện tử, điện gia dụng.",
+    "audience": "Người muốn học nghề sửa chữa điện tử từ kiến thức nền tảng.",
+    "context": "Kiểm tra, bảo dưỡng và sửa chữa thiết bị điện tử tại cơ sở dịch vụ kỹ thuật.",
     "durationMonths": 4
   },
   {
     "id": "refrigeration-inverter-repair",
     "category": "refrigeration",
     "number": "04",
-    "title": "Sửa chữa Điện lạnh, Điện gia dụng & Inverter",
+    "title": "Sửa chữa Điện lạnh & Inverter",
     "icon": "shield",
-    "description": "Học nguyên lý điện lạnh, thiết bị điện gia dụng và công nghệ Inverter; rèn kỹ năng kiểm tra, bảo dưỡng và xử lý lỗi trong thực hành.",
+    "description": "Học nguyên lý điện lạnh và công nghệ Inverter. Thực hành kiểm tra, bảo dưỡng và xử lý lỗi.",
     "skills": [
       "Kiểm tra, bảo dưỡng thiết bị điện lạnh",
-      "Chẩn đoán, sửa chữa thiết bị điện gia dụng",
       "Nhận biết và xử lý lỗi hệ thống Inverter"
     ],
-    "audience": "Người muốn học nghề điện lạnh, điện gia dụng và tìm hiểu kỹ thuật sửa chữa thiết bị sử dụng Inverter.",
-    "context": "Bảo dưỡng, sửa chữa thiết bị điện lạnh và điện gia dụng tại cơ sở dịch vụ kỹ thuật.",
+    "audience": "Người muốn học nghề điện lạnh và kỹ thuật sửa chữa thiết bị sử dụng Inverter.",
+    "context": "Bảo dưỡng và sửa chữa thiết bị điện lạnh tại cơ sở dịch vụ kỹ thuật.",
     "durationMonths": 7
   }
 ];
@@ -433,7 +432,7 @@ renderCareers();renderCourses();
 if(query('#consultation-form')){
   const params=new URLSearchParams(window.location.search);
   const selected=params.get('quan-tam');
-  selectConsultation('training',selected,false);
+  selectConsultation('training',selected==='electronics-household-repair'?'electronics-repair':selected,false);
   query('#interest').addEventListener('change',()=>updateConsultationUrl(query('#interest').value));
 }
 const legacyPages={'#trang-chu':'index.html','#gioi-thieu':'ve-chung-toi.html','#viec-lam':'nganh-nghe.html','#dao-tao':'dao-tao.html','#lo-trinh':'lo-trinh.html','#doanh-nghiep':'doanh-nghiep.html','#lien-he':'lien-he.html'};

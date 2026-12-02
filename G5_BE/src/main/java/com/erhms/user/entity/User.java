@@ -47,6 +47,10 @@ public class User {
     @Column(name = "admin_version", nullable = false)
     public long adminVersion = 0;
 
+    /** Assigned by SQL (StudentCodes) when a student profile is created; JPA never writes it. */
+    @Column(name = "student_code", length = 8, insertable = false, updatable = false)
+    public String studentCode;
+
     @ManyToOne(fetch = FetchType.LAZY, optional = false)
     @JoinColumn(name = "role_id", nullable = false, foreignKey = @ForeignKey(name = "fk_m_user_role"))
     public Role role;
@@ -59,7 +63,7 @@ public class User {
     }
 
     public String getStudentCode() {
-        return hasRole("STUDENT") ? StudentCode.fromId(id) : null;
+        return hasRole("STUDENT") ? StudentCode.of(studentCode, id) : null;
     }
 
     public String getRoleCode() {

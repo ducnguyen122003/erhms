@@ -16,7 +16,10 @@ public class StudentPaymentsController {
     public ResponseEntity<Map<String,Object>> guide(@PathVariable String id){return privateResponse(service.guide(id));}
 
     @GetMapping("/contracts/{id}/qr")
-    public ResponseEntity<Map<String,Object>> qr(@PathVariable String id,@RequestParam(defaultValue="TUITION") String kind,@RequestParam String amount){return privateResponse(service.qr(id,kind,amount));}
+    public ResponseEntity<Map<String,Object>> qr(@PathVariable String id,@RequestParam(defaultValue="TUITION") String kind,
+                                                  @RequestParam String amount,@RequestParam(defaultValue="") String incidentId){
+        return privateResponse(service.qr(id,kind,amount,incidentId));
+    }
 
     @PostMapping("/contracts/{id}/submissions")
     public Map<String,Object> submit(@PathVariable String id,@RequestBody Map<String,Object> input,HttpServletRequest request){

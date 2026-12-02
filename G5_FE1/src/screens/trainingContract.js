@@ -39,6 +39,7 @@ function admissionDefaults(values,consultationId,options){
 
 export function initialTrainingContractValues(code,values,options={}){
  const next=code==='AddTrainingContract'?admissionDefaults(values,values.consultationId||'',options):{...values};
+ if(options.fixedEquipmentDeposit!==undefined)next.depositDue=options.fixedEquipmentDeposit;
  if(code==='EditTrainingContract'&&Array.isArray(options.classes)&&!next.courseId){
   const {registeredName,courses}=trainingContractSelection(next,options);
   const savedClass=options.classes.find(row=>String(row.id)===String(next.classId));

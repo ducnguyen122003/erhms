@@ -35,16 +35,14 @@ test('the draft batch selection caps the size and drops refreshed rows with chan
  assert.equal(changeDraftSelection(refreshed,[rows[3]],false).has('3'),false);
 });
 
-test('signature approval and rejection omit manual accountant assignment',()=>{
+test('signature review only asks for the decision and the review note',()=>{
  const approval=signingReviewFields(forms.ContractSignature,{decision:'APPROVE'}),rejection=signingReviewFields(forms.ContractSignature,{decision:'REJECT'});
- assert.ok(!approval.some(field=>field.key==='accountantId'));
- assert.ok(approval.some(field=>field.key==='handoverNote'));
+ assert.deepEqual(approval.map(field=>field.key),['decision','reviewNote']);
+ assert.deepEqual(rejection.map(field=>field.key),['decision','reviewNote']);
  assert.equal(approval.find(field=>field.key==='reviewNote').required,false);
  assert.equal(rejection.find(field=>field.key==='reviewNote').required,true);
- assert.ok(!rejection.some(field=>['accountantId','handoverNote'].includes(field.key)));
- assert.ok(!forms.ContractSignature.some(field=>['signatureEvidence','signatureMethod','signedOn'].includes(field.key)));
  const values={version:1,decision:'APPROVE',reviewNote:'Đã kiểm tra',handoverNote:'Đã bàn giao',accountantId:44,admissionsId:7};
- assert.deepEqual(signingReviewPayload(values),{version:1,decision:'APPROVE',reviewNote:'Đã kiểm tra',handoverNote:'Đã bàn giao'});
+ assert.deepEqual(signingReviewPayload(values),{version:1,decision:'APPROVE',reviewNote:'Đã kiểm tra'});
  assert.deepEqual(signingReviewPayload({...values,decision:'REJECT'}),{version:1,decision:'REJECT',reviewNote:'Đã kiểm tra'});
 });
 

@@ -26,8 +26,11 @@ import static com.erhms.workspace.WorkflowData.*;
 @Service
 public class ContractTemplateData {
     private static final ZoneId LOCAL_ZONE=ZoneId.of("Asia/Ho_Chi_Minh");
+    private static final String BIRTH_DATE="studentDateOfBirth";
+    private static final String ADULT_REQUIRED="Học viên phải đủ 18 tuổi.";
     private static final BigDecimal MAX_MONEY=new BigDecimal("9999999999999999.99");
     private static final Set<String> ROOT_FIELDS=Set.of("contractNumber","studentName","studentPhone","studentEmail","courseName","durationMonths","startsOn","tuitionDue","depositDue","paymentDueOn","centerName");
+    private static final Set<String> RETIRED_CONTACT_FIELDS=Set.of("academicContact","accountingContact","equipmentContact");
     private static final String[] DIGITS={"không","một","hai","ba","bốn","năm","sáu","bảy","tám","chín"};
     private static final String[] GROUPS={"","nghìn","triệu","tỷ","nghìn tỷ","triệu tỷ"};
     private final WorkflowData data;
@@ -61,7 +64,6 @@ public class ContractTemplateData {
         values.put("agreementDate",LocalDate.now(LOCAL_ZONE).toString());
         values.put("effectiveOn",LocalDate.now(LOCAL_ZONE).toString());
         if(actor!=null&&"MANAGER".equals(actor.getRoleCode())){
-            values.put("academicContact",Objects.toString(actor.fullName,""));
             String email=first(admission,"studentEmail","email").strip().toLowerCase(Locale.ROOT);
             if(!email.isEmpty()&&actor.id!=null){
                 var profiles=data.rows("SELECT scoped.date_of_birth,scoped.identity_number,scoped.address,scoped.emergency_name,scoped.emergency_phone FROM ("+data.base("students",actor)+") scoped WHERE LOWER(TRIM(scoped.email))=?",email);
@@ -87,20 +89,25 @@ public class ContractTemplateData {
 
     /** Called after the ordinary contract insert/update within the same transaction. */
     public void save(UUID contractId,Map<String,Object> input,User actor){
-        if(!input.containsKey("templateData"))return;
         role(actor,"MANAGER");
-        if(!(input.get("templateData") instanceof Map<?,?> submitted))throw invalid("templateData","Dữ liệu mẫu hợp đồng phải là một đối tượng.");
         var record=data.record("contracts",contractId.toString(),actor);
+        if(!input.containsKey("templateData")){
+            validateValue(BIRTH_DATE,values(record,actor).get(BIRTH_DATE),fields.get(BIRTH_DATE));
+            return;
+        }
+        if(!(input.get("templateData") instanceof Map<?,?> submitted))throw invalid("templateData","Dữ liệu mẫu hợp đồng phải là một đối tượng.");
         Map<String,Object> stored=new LinkedHashMap<>();
         for(var entry:submitted.entrySet()){
             if(!(entry.getKey() instanceof String key))throw invalid("templateData","Tên trường mẫu hợp đồng không hợp lệ.");
             // Prefilled template values, root snapshots and calculated totals cannot be overwritten by the client.
-            if(fixedValues.containsKey(key)||ROOT_FIELDS.contains(key))continue;
+            if(fixedValues.containsKey(key)||ROOT_FIELDS.contains(key)||RETIRED_CONTACT_FIELDS.contains(key))continue;
             var field=fields.get(key);
             if(field==null)throw invalid("templateData."+key,"Trường không có trong mẫu hợp đồng.");
             if(Boolean.TRUE.equals(field.get("readOnly")))continue;
             stored.put(key,validateValue(key,entry.getValue(),field));
         }
+        if(!stored.containsKey(BIRTH_DATE))
+            validateValue(BIRTH_DATE,admissionDefaults(record,actor).get(BIRTH_DATE),fields.get(BIRTH_DATE));
         try{data.jdbc.update("UPDATE training_contracts SET template_data=? WHERE id=?",json.writeValueAsString(stored),contractId);}
         catch(IOException failure){throw new IllegalStateException("Không lưu được dữ liệu mẫu hợp đồng",failure);}
     }
@@ -128,11 +135,19 @@ public class ContractTemplateData {
     }
 
     public void requireComplete(Map<String,Object> effective){
+        requireComplete(effective,true);
+    }
+
+    void requireComplete(Map<String,Object> effective,boolean checkAdultAge){
         Map<String,String> errors=new LinkedHashMap<>();
         for(var field:fields.values()){
             String key=field.get("key").toString();
             if(Boolean.TRUE.equals(field.get("requiredForPdf"))&&blank(effective.get(key)))
                 errors.put("templateData."+key,"Điền "+field.get("label").toString().toLowerCase(Locale.ROOT)+" trước khi xuất PDF.");
+        }
+        if(checkAdultAge){
+            try{validateValue(BIRTH_DATE,effective.get(BIRTH_DATE),fields.get(BIRTH_DATE));}
+            catch(WorkflowException failure){errors.putAll(failure.fields);}
         }
         for(String key:List.of("studentName","studentPhone","studentEmail","courseName","durationMonths","startsOn"))
             if(blank(effective.get(key)))errors.put("templateData."+key,"Thông tin hợp đồng còn thiếu.");
@@ -168,7 +183,7 @@ public class ContractTemplateData {
             try{
                 LocalDate date=LocalDate.parse(text);
                 if(date.getYear()<1900||date.getYear()>2200)throw new DateTimeParseException("range",text,0);
-                if(key.equals("studentDateOfBirth")&&date.isAfter(LocalDate.now(LOCAL_ZONE)))throw invalid(path,"Ngày sinh không được ở tương lai.");
+                if(key.equals(BIRTH_DATE)&&date.isAfter(LocalDate.now(LOCAL_ZONE).minusYears(18)))throw invalid(path,ADULT_REQUIRED);
             }catch(DateTimeParseException failure){throw invalid(path,"Nhập ngày hợp lệ theo định dạng năm-tháng-ngày.");}
         }
         if(type.equals("email")&&!text.isEmpty()&&!text.matches("[^\\s@]+@[^\\s@]+\\.[^\\s@]+"))throw invalid(path,"Email không hợp lệ.");

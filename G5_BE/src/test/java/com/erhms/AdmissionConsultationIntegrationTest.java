@@ -128,6 +128,46 @@ class AdmissionConsultationIntegrationTest {
                 .content(json.writeValueAsString(input)));
     }
 
+    @Test void consultationSavesCourseEmailAndAppointmentTogetherAndCanCloseTheRecord()throws Exception {
+        String originalEmail=detail().path("record").path("email").asText();
+        var consultation=mvc.perform(get("/api/workspace/screens/AdmissionConsultation/"+admission).with(user(hr.email).roles("HR")))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.options.enrollmentCourses.length()").value(4))
+                .andReturn().getResponse();
+        var courses=json.readTree(consultation.getContentAsString(StandardCharsets.UTF_8)).path("options").path("enrollmentCourses");
+        String course=courses.get(0).asText();
+        var booking=input("DOCUMENT_APPOINTMENT");
+        booking.put("email","new.admission@gmail.com");
+        booking.put("enrollmentCourse","Khóa không có trong danh mục");
+        booking.put("documentDueOn","2026-12-20");
+        save(hr,booking).andExpect(status().isBadRequest()).andExpect(jsonPath("$.fields.enrollmentCourse").exists());
+        assertEquals(originalEmail,detail().path("record").path("email").asText());
+
+        booking.put("enrollmentCourse",course);
+        save(hr,booking).andExpect(status().isOk());
+        var appointment=detail().path("record");
+        assertEquals("new.admission@gmail.com",appointment.path("email").asText());
+        assertEquals(course,appointment.path("enrollmentCourse").asText());
+        assertEquals("2026-12-20",appointment.path("documentDueOn").asText());
+
+        var cancel=input("NOT_PROCEEDING");
+        cancel.put("version",appointment.path("version").asInt());
+        cancel.put("email","discarded@gmail.com");
+        cancel.put("enrollmentCourse",courses.get(1).asText());
+        cancel.put("discontinuationReason","Học viên không còn quan tâm");
+        save(hr,cancel).andExpect(status().isOk());
+        var closed=detail();
+        assertEquals("NOT_PROCEEDING",closed.path("record").path("status").asText());
+        assertEquals("new.admission@gmail.com",closed.path("record").path("email").asText());
+        assertEquals(course,closed.path("record").path("enrollmentCourse").asText());
+        assertTrue(closed.path("record").path("documentDueOn").isNull());
+        assertFalse(closed.path("canConsult").asBoolean());
+        assertFalse(closed.path("canEditCourse").asBoolean());
+        assertFalse(closed.path("canEditEmail").asBoolean());
+        assertEquals("Học viên không còn quan tâm",jdbc.queryForObject(
+                "SELECT discontinuation_reason FROM consultation_notes WHERE consultation_id=? AND outcome='NOT_PROCEEDING'",
+                String.class,admission));
+    }
+
     @Test void furtherCounsellingRequiresContentAndSupportsAnOptionalCallback()throws Exception {
         var input=input("NEEDS_COUNSELING");save(hr,input).andExpect(status().isBadRequest()).andExpect(jsonPath("$.fields.notes").exists());
         input.put("notes","Cần giải đáp thêm về học phí");save(hr,input).andExpect(status().isOk());

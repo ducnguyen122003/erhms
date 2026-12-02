@@ -12,9 +12,15 @@
   gap: 12px;
 }
 
+/* Text ink for the whole workspace: pure black in light mode, the normal light ink in dark mode. */
+:root {
+  --sys-text: #000;
+}
+
 @media screen {
   :root[data-theme="dark"] {
     color-scheme: dark;
+    --sys-text: var(--theme-ink);
     --theme-bg: #111b18;
     --theme-surface: #192722;
     --theme-raised: #21332b;
@@ -59,7 +65,7 @@
   .admin-stats article, .dash-stat, .dash-panel, .dash-donut > div, .workspace-notification-panel,
   .workspace-notification-item, .admission-document-item, .admission-document-files li,
   .admission-document-upload-button, .fixed-course-card, .student-account-stages button,
-  .payment-charge, .admin-permission-table :is(thead th, tbody th)) {
+  .admin-permission-table :is(thead th, tbody th)) {
     background-color: var(--theme-surface);
     border-color: var(--theme-line);
   }
@@ -97,8 +103,7 @@
   .gradebook-assessment-actions > span:not(.admin-badge), .gradebook-published-score small,
   .student-account-guide p, .student-account-search > svg, .student-account-batch-toolbar > span,
   .student-account-confirm dt, .student-account-batch-review span, .student-account-batch-failures span,
-  .student-payment-heading p, .student-payment-identity span, .student-payment-totals span,
-  .student-payment-bank dt, .payment-charge-choice small, .student-payment-review-summary p) {
+  .student-payment-heading p, .student-payment-identity span, .student-payment-bank dt, .student-payment-review-summary p) {
     color: var(--theme-muted);
   }
 
@@ -118,7 +123,7 @@
 
   [data-theme="dark"] :is(.erhms-date, .environment, th, .screen-body, .screen-week h3,
   .dash-record-card, .admission-forward-dialog li, .attendance-day h3, .attendance-states button span,
-  .contract-template-section > summary, .student-account-confirm dl, .student-payment-totals > div,
+  .contract-template-section > summary, .student-account-confirm dl,
   .payment-receipt-preview, .user-detail-note, .demo-note) {
     background-color: var(--theme-raised);
     border-color: var(--theme-line);
@@ -284,7 +289,7 @@
   .admission-enrollment-tabs button[aria-selected="true"], .fixed-course-card.is-selected,
   .attendance-states button[aria-pressed="true"], .student-account-stages button[aria-pressed="true"],
   .class-student-selected, .contract-draft-table .contract-draft-selected, .initial-equipment-table .is-selected td,
-  .student-account-table .student-account-selected td, .payment-charge.is-selected) {
+  .student-account-table .student-account-selected td) {
     background-color: var(--theme-accent-bg);
     color: var(--theme-accent);
   }
@@ -295,7 +300,7 @@
   }
 
   [data-theme="dark"] :is(.fixed-course-card.is-selected, .attendance-states button[aria-pressed="true"],
-  .student-account-stages button[aria-pressed="true"], .payment-charge.is-selected) {
+  .student-account-stages button[aria-pressed="true"]) {
     border-color: #6ba18a;
   }
 
@@ -327,7 +332,7 @@
       var(--theme-line) calc(33.333% - 1px), var(--theme-line) 33.333%);
   }
 
-  [data-theme="dark"] :is(.payment-receipt-preview iframe, .contract-pdf-preview iframe, .student-payment-qr) {
+  [data-theme="dark"] :is(.payment-receipt-preview iframe, .contract-pdf-preview iframe) {
     color-scheme: light;
   }
 }

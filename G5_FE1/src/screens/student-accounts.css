@@ -1,17 +1,17 @@
-.student-account-guide{display:flex;align-items:center;gap:16px;padding:20px 24px;margin-bottom:22px;border:1px solid #d9e9e2;border-radius:12px;background:#edf6f1;color:#245342}
+.student-account-guide{display:flex;align-items:center;gap:16px;padding:20px 24px;margin-bottom:22px;border:1px solid #d9e9e2;border-radius:12px;background:#edf6f1;color:#000}
 .student-account-guide-icon{display:grid;place-items:center;flex:none;width:46px;height:46px;border-radius:12px;background:#fff;color:#26785c}
 .student-account-guide strong{font-size:14px}
-.student-account-guide p{margin:7px 0 0;font-size:12px;line-height:1.7;color:#627f71}
+.student-account-guide p{margin:7px 0 0;font-size:12px;line-height:1.7;color:#000}
 .student-account-import-actions{display:flex;align-items:center;justify-content:flex-end;flex-wrap:wrap;gap:10px;flex-shrink:0}
-.student-account-source{display:inline-block;padding:3px 7px;border-radius:4px;background:#f1f4f3;color:#687f73;font-size:10px;line-height:1.5}
-.student-account-source.is-excel{background:#eaf4ee;color:#26785c}
+.student-account-source{display:inline-block;padding:3px 7px;border-radius:4px;background:#f1f4f3;color:#000;font-size:10px;line-height:1.5}
+.student-account-source.is-excel{background:#eaf4ee;color:#000}
 .student-account-toolbar{display:flex;align-items:center;gap:12px;padding:0 24px 20px}
 .student-account-search{position:relative;display:block;min-width:0;flex:1;margin:0}
 .student-account-search>svg{position:absolute;left:13px;top:50%;transform:translateY(-50%);pointer-events:none;color:#81938d}
 .admin-page .student-account-search>input{width:100%;height:42px;margin:0;padding-left:38px}
 .student-account-toolbar>button{height:42px;flex:none}
 .student-account-batch-toolbar{display:flex;align-items:center;gap:12px;flex-wrap:wrap;padding:0 24px 16px}
-.student-account-batch-toolbar>span{color:#587465;font-size:12px}
+.student-account-batch-toolbar>span{color:#000;font-size:12px}
 .student-account-batch-toolbar>button:last-child{margin-left:auto}
 .student-account-table{min-width:980px}
 .student-account-table td{overflow-wrap:anywhere}
@@ -21,10 +21,10 @@
 .student-account-table:not(.is-contract-queue) td:nth-child(5){width:20%}
 .student-account-table.is-contract-queue{min-width:720px}
 .student-account-stages{display:flex;flex-wrap:wrap;gap:8px;padding:0 24px 16px}
-.student-account-stages button{padding:8px 12px;border-color:#d9e5de;background:#fff;color:#436753;font-size:12px}
+.student-account-stages button{padding:8px 12px;border-color:#d9e5de;background:#fff;color:#000;font-size:12px}
 .student-account-stages button:hover{background:#f1f7f3}
-.student-account-stages button[aria-pressed=true]{border-color:#b8d7c8;background:#e9f3ee;color:#155f49}
-.student-account-stage-count{padding:2px 6px;border-radius:6px;background:#f0f5f2;color:#155f49;font-size:11px}
+.student-account-stages button[aria-pressed=true]{border-color:#b8d7c8;background:#e9f3ee;color:#000}
+.student-account-stage-count{padding:2px 6px;border-radius:6px;background:#f0f5f2;color:#000;font-size:11px}
 .student-account-table .student-account-select{width:48px;text-align:center}
 .student-account-select input[type=checkbox]{width:16px;height:16px;margin:0;vertical-align:middle;accent-color:#155f49;cursor:pointer}
 .student-account-select input[type=checkbox]:disabled{cursor:default}
@@ -33,20 +33,20 @@
 .student-account-table .admin-badge{white-space:normal;line-height:1.5}
 .student-account-table .student-account-reason{max-width:240px;line-height:1.65;margin-top:8px}
 .student-account-missing{color:#a16b27}
-.student-account-table .student-account-uncreated{background:#f1f4f3;color:#687f73}
+.student-account-table .student-account-uncreated{background:#f1f4f3;color:#000}
 .student-account-actions{display:flex;align-items:center;gap:8px}
 .student-account-actions>button{white-space:nowrap;font-size:11px}
 .student-account-actions>.admin-muted{font-size:11px}
 .student-account-confirm>p{font-size:13px;line-height:1.8}
 .student-account-confirm dl{display:grid;gap:18px;padding:20px;background:#f4f8f5;border:1px solid #e3ece6;border-radius:9px;margin:20px 0}
-.student-account-confirm dt{font-size:11px;color:#73897d;margin-bottom:7px}
-.student-account-confirm dd{display:flex;align-items:center;gap:8px;margin:0;overflow-wrap:anywhere;font-size:13px;color:#294e3d}
+.student-account-confirm dt{font-size:11px;color:#000;margin-bottom:7px}
+.student-account-confirm dd{display:flex;align-items:center;gap:8px;margin:0;overflow-wrap:anywhere;font-size:13px;color:#000}
 .student-account-confirm dd>svg{flex:none}
 .student-account-confirm .admin-dialog-actions{margin-top:24px}
 .student-account-batch-review{max-height:260px;overflow:auto;list-style:none;margin:14px 0;padding:0 14px;border:1px solid #e3ece6;border-radius:9px}
 .student-account-batch-review li{display:grid;gap:4px;padding:10px 0;overflow-wrap:anywhere}
 .student-account-batch-review li+li{border-top:1px solid #e3ece6}
-.student-account-batch-review span,.student-account-batch-failures span{color:#587465;font-size:12px}
+.student-account-batch-review span,.student-account-batch-failures span{color:#000;font-size:12px}
 .student-account-batch-failures{padding:16px 24px;margin-bottom:16px}
 .student-account-batch-failures h2{font-size:15px;margin-bottom:10px}
 .student-account-batch-failures ul{list-style:none;margin:0;padding:0}

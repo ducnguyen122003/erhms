@@ -11,4 +11,4 @@
 .contract-signing-history{margin-top:24px}
 .contract-signing-history ol{padding-left:22px}
 .contract-signing-history li{padding:8px 0;line-height:1.6}
-.contract-signing-history li small{display:block;color:var(--admin-muted,#778b86)}
+.contract-signing-history li small{display:block;color:var(--sys-text)}

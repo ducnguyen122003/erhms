@@ -17,10 +17,19 @@ test('Admin course-first schedule entry replaces the three former catalog and cl
  assert.equal(canScreen('ListClass',{role:'MANAGER'},['ListClass']),true);
 });
 
-test('Admin class plans have the course schedules entry as their clickable parent',()=>{
+test('Admin class details have the course schedules entry as their clickable parent',()=>{
  const id='20000000-0000-4000-8000-000000000001';
- for(const code of ['AddClass','ClassDetail']){
-  const target='/screens/'+code+(code==='AddClass'?'':'/'+id);
-  assert.deepEqual(initialBreadcrumbTrail(target,admin,['DASHBOARD',...grants]).map(item=>item.href),['/dashboard/admin','/screens/CourseSchedules',target]);
- }
+ const target='/screens/ClassDetail/'+id;
+ assert.deepEqual(initialBreadcrumbTrail(target,admin,['DASHBOARD',...grants]).map(item=>item.href),['/dashboard/admin','/screens/CourseSchedules',target]);
+ assert.equal(screens.CourseSchedules.action,undefined);
+});
+
+test('Học vụ opens class creation from its class list and can return there',()=>{
+ const manager={role:'MANAGER',roleId:6,id:6};
+ const functions=['DASHBOARD','ListClass','AddClass'];
+ assert.ok(screenNavigation(manager,functions).some(item=>item.code==='ListClass'));
+ const [,action]=screens.ListClass.action;
+ assert.equal(action,'AddClass');
+ assert.equal(canScreen(action,manager,functions),true);
+ assert.deepEqual(initialBreadcrumbTrail('/screens/AddClass',manager,functions).map(item=>item.href),['/dashboard/manager','/screens/ListClass','/screens/AddClass']);
 });

@@ -1,0 +1,145 @@
+/* Printable course completion certificate. Text rules are scoped under .cert-sheet so page-level heading styles
+   (for example .face-ui h2) cannot shrink them. Every size is relative to the sheet width (cqw), so the same layout
+   renders on screen, on a phone and on an A4 landscape page. The sheet is a paper document: it stays white in dark mode. */
+.cert-frame{container-type:inline-size;width:100%;max-width:1120px;margin-inline:auto}
+.cert-sheet{position:relative;display:grid;grid-template-columns:20.5cqw 1fr;padding-left:3.4cqw;aspect-ratio:297/210;overflow:hidden;
+ background:#fff;color:#000;border:1px solid #d6dfdb;box-shadow:0 1.2cqw 3.6cqw rgba(19,52,42,.14);
+ font-family:"Noto Sans","Segoe UI",Inter,Arial,sans-serif;-webkit-print-color-adjust:exact;print-color-adjust:exact;text-align:left}
+
+/* Left band: seal, ribbon and the learner's results, like the course list on the reference certificate. */
+.cert-band{position:relative;z-index:1;display:flex;flex-direction:column;background:#e8efeb;min-height:0}
+.cert-band-top{position:relative;height:26cqw;background:linear-gradient(160deg,#1d4c3f 0%,#2f6555 48%,#4f8373 48.2%,#6d9a8b 100%);display:grid;place-items:start center}
+.cert-band-top::after{content:"";position:absolute;inset:0;background:repeating-linear-gradient(115deg,rgba(255,255,255,.05) 0 .5cqw,transparent .5cqw 1.4cqw)}
+.cert-seal{position:relative;z-index:1;width:16.4cqw;height:16.4cqw;margin-top:1.4cqw;filter:drop-shadow(0 .35cqw .6cqw rgba(0,0,0,.28))}
+.cert-seal-outer{fill:#fff;stroke:#c9d6d0;stroke-width:1.5}
+.cert-seal-line{fill:none;stroke:#2c5a4c;stroke-width:1.2}
+.cert-seal-ring{font-size:12.5px;font-weight:700;letter-spacing:.4px;fill:#2c5a4c}
+.cert-seal-brand{font-size:22px;font-weight:800;fill:#155d47;letter-spacing:-.3px}
+.cert-seal-caption{font-size:8.5px;font-weight:700;fill:#44665b;letter-spacing:1.4px}
+.cert-seal-star{fill:#c49a2c}
+.cert-ribbon{position:relative;margin:-5.2cqw -1.2cqw 0;padding:1.15cqw .8cqw;background:#173d33;color:#fff;text-align:center;
+ font-size:1.45cqw;font-weight:600;letter-spacing:.02em;box-shadow:0 .3cqw .6cqw rgba(0,0,0,.22);z-index:2}
+.cert-ribbon::before,.cert-ribbon::after{content:"";position:absolute;top:100%;border-top:1.2cqw solid #0b2620;width:0;height:0}
+.cert-ribbon::before{left:0;border-left:1.2cqw solid transparent}
+.cert-ribbon::after{right:0;border-right:1.2cqw solid transparent}
+.cert-sheet .cert-facts{display:grid;gap:1.25cqw;margin:3.2cqw 2.2cqw 0;font-size:.98cqw;line-height:1.35}
+.cert-facts div{display:grid;gap:.2cqw}
+.cert-facts dt{font-weight:700;color:#000}
+.cert-facts dd{margin:0;color:#000;overflow-wrap:anywhere}
+
+/* Guilloché security rosette, partly cut by the right edge. */
+.cert-rosette{position:absolute;z-index:0;width:64cqw;height:64cqw;left:47cqw;top:10cqw;pointer-events:none;opacity:.5}
+.cert-rosette path{fill:none;stroke:#9dbfd0;stroke-width:.55px;vector-effect:non-scaling-stroke}
+
+.cert-main{position:relative;z-index:1;display:grid;grid-template-rows:auto 1fr auto;min-width:0;padding:2.1cqw 3cqw 2.3cqw 3.6cqw}
+.cert-logo{display:grid;justify-items:center;align-content:center;gap:.5cqw;width:14.8cqw;height:14.8cqw;padding:1cqw;box-sizing:border-box;
+ border:.34cqw solid #e1e8ec;background:#fff;text-align:center}
+.cert-logo-mark{display:grid;place-items:center;width:4.6cqw;height:4.6cqw;border-radius:1cqw;background:#155d47;color:#fff}
+.cert-logo-mark svg{width:2.9cqw;height:2.9cqw}
+.cert-logo b{display:block;font-size:1.95cqw;font-weight:800;letter-spacing:-.02em;color:#000;line-height:1.1}
+.cert-logo small{display:block;margin-top:.3cqw;font-size:.72cqw;line-height:1.25;color:#000;text-transform:uppercase;letter-spacing:.04em}
+
+.cert-signature{position:absolute;top:19.5cqw;right:6.5cqw;width:21cqw;display:grid;font-size:1cqw;line-height:1.4;color:#000}
+.cert-signature-hand{font-family:"Segoe Script","Brush Script MT","Lucida Handwriting","Snell Roundhand",cursive;font-size:2.4cqw;line-height:1.1;
+ color:#000;transform:rotate(-5deg);transform-origin:left bottom;margin-left:1cqw;white-space:nowrap}
+.cert-signature-flourish{width:11cqw;height:1.3cqw;margin:-.2cqw 0 .5cqw .6cqw}
+.cert-signature-flourish path{fill:none;stroke:#1c2f63;stroke-width:1.2;stroke-linecap:round}
+.cert-signature b{font-weight:500}
+
+.cert-body{align-self:start;padding-top:2.6cqw;max-width:45cqw}
+.cert-sheet .cert-date{margin:0 0 1.2cqw;font-size:1.22cqw;color:#000}
+.cert-sheet .cert-name{margin:0;font-size:2.35cqw;font-weight:500;line-height:1.25;color:#000}
+.cert-sheet .cert-lead{margin:.9cqw 0 1.5cqw;font-size:1.22cqw;color:#000}
+.cert-sheet .cert-course{margin:0 0 1.7cqw;font-size:3.6cqw;font-weight:500;line-height:1.22;letter-spacing:-.01em;color:#000}
+.cert-sheet .cert-text{margin:0;font-size:1.26cqw;line-height:1.48;color:#000}
+
+.cert-foot{display:flex;align-items:flex-end;justify-content:space-between;gap:3cqw}
+.cert-sheet .cert-fine{margin:0;max-width:40cqw;font-size:.74cqw;line-height:1.45;color:#000}
+.cert-fine b{color:#000}
+.cert-verify{display:flex;align-items:flex-end;gap:1.2cqw;max-width:27cqw}
+.cert-sheet .cert-verify p{margin:0;font-size:1.02cqw;line-height:1.45;color:#000}
+/* The workspace dark theme recolors every link; the certificate is paper and keeps its own ink. */
+.cert-sheet .cert-verify a{color:#000!important;text-decoration:underline;overflow-wrap:anywhere}
+.cert-qr{flex:none;display:block;width:7.2cqw;height:7.2cqw;padding:.4cqw;background:#fff;border:1px solid #dbe4e0}
+.cert-qr svg{display:block;width:100%;height:100%}
+
+/* Print only the certificate, one A4 landscape page. The learner's page adds .cert-print-mode while printing. */
+.cert-print-portal{display:none}
+@page certificate{size:A4 landscape;margin:0}
+@media print{
+ html:has(body.cert-print-mode),body.cert-print-mode{background:#fff!important;margin:0!important;padding:0!important}
+ body.cert-print-mode>*:not(.cert-print-portal){display:none!important}
+ body.cert-print-mode .cert-print-portal{display:block;page:certificate}
+ .cert-print-portal .cert-frame{max-width:none;width:297mm}
+ .cert-print-portal .cert-sheet{width:297mm;height:209.5mm;aspect-ratio:auto;border:0;box-shadow:none}
+}
+
+/* Learner's certificate list (inside .face-ui, which supplies the light/dark tokens). */
+.certs-overview{display:flex;align-items:center;justify-content:space-between;gap:12px 24px;flex-wrap:wrap;padding:16px 20px;border:1px solid var(--face-line);border-radius:10px;background:var(--face-accent-bg);color:var(--sys-text)}
+.certs-overview>div{display:flex;align-items:center;gap:10px;font-size:15px}
+.certs-overview b{font-size:22px}
+.certs-overview p{margin:0;font-size:12px;color:var(--sys-text);max-width:560px}
+.certs-list{display:grid;gap:14px}
+.certs-card{display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:start;gap:16px;padding:18px 20px;border:1px solid var(--face-line);border-left:4px solid var(--face-line);border-radius:10px;background:var(--face-surface);color:var(--sys-text)}
+.certs-card.is-success{border-left-color:var(--face-accent)}
+.certs-card.is-danger{border-left-color:var(--face-danger)}
+.certs-card.is-info{border-left-color:var(--face-info-ink)}
+.certs-card-icon{display:grid;place-items:center;width:46px;height:46px;border-radius:50%;background:var(--face-soft);color:var(--face-muted)}
+.certs-card.is-success .certs-card-icon{background:var(--face-accent-bg);color:var(--face-accent-ink)}
+.certs-card.is-danger .certs-card-icon{background:var(--face-danger-bg);color:var(--face-danger-ink)}
+.certs-card.is-info .certs-card-icon{background:var(--face-info-bg);color:var(--face-info-ink)}
+.certs-card-body{display:grid;gap:12px;min-width:0}
+.certs-card-title{display:flex;align-items:flex-start;justify-content:space-between;gap:8px 14px;flex-wrap:wrap}
+.certs-card-title h2{font-size:16px;line-height:1.35}
+.certs-card-title p{margin-top:4px}
+.certs-summary{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;margin:0}
+.certs-summary div{display:grid;gap:3px;padding:10px 12px;border-radius:8px;background:var(--face-soft)}
+.certs-summary dt{font-size:11px;color:var(--sys-text)}
+.certs-summary dd{margin:0;font-size:14px;font-weight:600;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+.certs-note{margin:0;font-size:13px;line-height:1.55;color:var(--sys-text)}
+.certs-checks{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+.certs-checks li{display:grid;grid-template-columns:auto 1fr;align-items:center;column-gap:7px;row-gap:2px;padding:9px 11px;border:1px dashed var(--face-line);border-radius:8px;font-size:12px;color:var(--sys-text)}
+.certs-checks li b{grid-column:2;font-size:13px;color:var(--sys-text);font-variant-numeric:tabular-nums}
+.certs-checks li.is-met{border-style:solid;border-color:var(--face-accent-track);color:var(--sys-text)}
+.certs-checks li.is-met svg{color:var(--face-accent)}
+.certs-checks li.is-missed{border-style:solid;border-color:var(--face-danger-track);color:var(--face-danger-ink)}
+.certs-checks li.is-missed .certs-dot{border-color:var(--face-danger)}
+.certs-dot{width:9px;height:9px;margin:3px;border-radius:50%;border:2px solid var(--face-muted)}
+.certs-open{align-self:center;white-space:nowrap;font-size:13px;padding:10px 16px}
+.certs-toolbar{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+.certs-back{display:inline-flex;align-items:center;gap:6px}
+.certs-link{display:inline-flex;align-items:center;gap:6px;font-size:12px}
+.certs-stage{padding:clamp(10px,2.5vw,28px);border-radius:12px;background:var(--face-soft);border:1px solid var(--face-line)}
+.certs-meta{text-align:center}
+@media (max-width:760px){
+ .certs-card{grid-template-columns:auto minmax(0,1fr)}
+ .certs-open{grid-column:1/-1;justify-self:start}
+ .certs-summary,.certs-checks{grid-template-columns:repeat(2,minmax(0,1fr))}
+}
+@media (max-width:420px){.certs-summary,.certs-checks{grid-template-columns:minmax(0,1fr)}.certs-card-icon{width:38px;height:38px}}
+
+/* Public verification page (inside .erhms-public). */
+.public-header nav.verify-nav{flex-direction:row;align-items:center}
+.verify-page{max-width:760px!important;padding:56px 20px 80px;display:grid;gap:18px}
+.verify-eyebrow{font-size:10px;letter-spacing:1.4px;color:#000}
+.verify-page h1{margin:0;font-size:clamp(26px,4vw,38px);letter-spacing:-.5px;line-height:1.25;color:#000}
+.verify-lead{margin:0;font-size:14px;line-height:1.8;color:#000}
+.verify-form{display:grid;gap:8px;padding:20px;border:1px solid #e3eae6;border-radius:10px;background:#fff}
+.verify-form label{font-size:12px;color:#000}
+.verify-form>div{display:flex;gap:10px;flex-wrap:wrap}
+.verify-form input{flex:1 1 220px;min-width:0;border:1px solid #dbe5dc;border-radius:6px;padding:12px;font:inherit;font-size:15px;letter-spacing:2px;color:#000;background:#fff;text-transform:uppercase}
+.verify-form button{display:inline-flex;align-items:center;gap:8px}
+.verify-status{margin:0;color:#000}
+.verify-card{display:grid;gap:16px;padding:22px 24px;border-radius:10px;border:1px solid #cfe3d6;background:#f3f9f5;color:#000}
+.verify-card header{display:flex;align-items:flex-start;gap:14px}
+.verify-card header strong{display:block;font-size:18px}
+.verify-card header span{display:block;margin-top:4px;font-size:13px;line-height:1.6;color:#000}
+.verify-card.is-valid header svg{color:#1f7a55;flex:none}
+.verify-card.is-invalid{border-color:#f0cfc8;background:#fdf3f1}
+.verify-card.is-invalid header svg{color:#b34e3c;flex:none}
+.verify-card dl{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin:0}
+.verify-card dl div{display:grid;gap:3px;padding:10px 12px;border-radius:8px;background:#fff;border:1px solid #e1ece5}
+.verify-card dt{font-size:11px;color:#000}
+.verify-card dd{margin:0;font-size:14px;font-weight:600;overflow-wrap:anywhere}
+.verify-card>p{margin:0;font-size:12px;line-height:1.7;color:#000}
+@media (max-width:560px){.verify-card dl{grid-template-columns:minmax(0,1fr)}.verify-page{padding-top:36px}}

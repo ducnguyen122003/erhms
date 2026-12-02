@@ -55,7 +55,7 @@ class ContractSigningIntegrationTest {
     long version(String id)throws Exception{return detail(id).path("version").asLong();}
     Map<String,Object> documentDetails(){
         var d=new LinkedHashMap<String,Object>();
-        d.put("agreementDate","2026-11-01");d.put("agreementPlace","Hà Nội");d.put("effectiveOn","2026-12-01");d.put("studentDateOfBirth","2000-01-02");d.put("studentIdentityNumber","001200000001");d.put("studentAddress","Hà Nội");d.put("studentExperience","Chưa có kinh nghiệm");d.put("emergencyContactName","Nguyễn Văn A");d.put("emergencyRelationship","Bố");d.put("emergencyContactPhone","0987654321");d.put("endsOn","2027-04-01");d.put("latestOpeningOn","2026-12-01");d.put("academicContact","Học vụ");d.put("accountingContact","Kế toán");d.put("equipmentContact","Thiết bị");return d;
+        d.put("agreementDate","2026-11-01");d.put("agreementPlace","Hà Nội");d.put("effectiveOn","2026-12-01");d.put("studentDateOfBirth","2000-01-02");d.put("studentIdentityNumber","001200000001");d.put("studentAddress","Hà Nội");d.put("studentExperience","Chưa có kinh nghiệm");d.put("emergencyContactName","Nguyễn Văn A");d.put("emergencyRelationship","Bố");d.put("emergencyContactPhone","0987654321");d.put("endsOn","2027-04-01");d.put("latestOpeningOn","2026-12-01");return d;
     }
     String draft()throws Exception{return draft(documentDetails());}
     String draft(Map<String,Object> details)throws Exception{
@@ -103,10 +103,13 @@ class ContractSigningIntegrationTest {
 
     @Test void assignedAdmissionsOnlyAndOwnerOnlyControlsCannotBeBypassedWithDirectRequests()throws Exception{
         String id=draft();read(hr,"AdmissionContractSigning",id).andExpect(status().isNotFound());
+        read(manager,"EditTrainingContract",id).andExpect(status().isOk()).andExpect(jsonPath("$.canWrite").value(true));
+        read(otherManager,"EditTrainingContract",id).andExpect(status().isNotFound());
         action(otherManager,"TrainingContractDetail",id,"send-for-signature",Map.of("version",version(id))).andExpect(status().isNotFound());
         action(hr,"TrainingContractDetail",id,"send-for-signature",Map.of("version",version(id))).andExpect(status().isForbidden());
         write(manager,"ContractSignature",id,approval(id)).andExpect(status().isConflict());
         send(id);read(otherHr,"AdmissionContractSigning",id).andExpect(status().isNotFound());pdf(otherHr,id).andExpect(status().isNotFound());pdf(otherManager,id).andExpect(status().isNotFound());
+        read(manager,"EditTrainingContract",id).andExpect(status().isOk()).andExpect(jsonPath("$.canWrite").value(false));
         for(User forbidden:List.of(manager,accountant,student,admin))read(forbidden,"AdmissionContractSigning",null).andExpect(status().isForbidden());
         assertFalse(body(read(otherHr,"AdmissionContractSigning",null).andExpect(status().isOk()).andReturn()).path("items").toString().contains(id));
         submit(otherHr,id,scan(otherHr),version(id)).andExpect(status().isNotFound());

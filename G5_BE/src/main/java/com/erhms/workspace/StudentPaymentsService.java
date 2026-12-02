@@ -8,6 +8,7 @@ import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.time.ZoneId;
 import java.util.*;
+import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import static com.erhms.workspace.WorkflowData.*;
@@ -16,6 +17,19 @@ import static com.erhms.workspace.WorkflowData.*;
 public class StudentPaymentsService {
     private static final ZoneId LOCAL_ZONE=ZoneId.of("Asia/Ho_Chi_Minh");
     private static final Set<String> RECEIPT_TYPES=Set.of("application/pdf","image/png","image/jpeg");
+    private static final String COMPENSATION="COMPENSATION";
+    private static final String COMPENSATION_SOURCE="""
+            SELECT i.id,i.compensation_due,i.compensation_reference,i.description,i.status,i.settled_at,
+                   a.code AS asset_code,r.id AS replacement_request_id,
+                   EXISTS (SELECT 1 FROM student_payment_submissions s WHERE s.incident_id=i.id AND s.status='PENDING') AS pending,
+                   EXISTS (SELECT 1 FROM financial_transactions t WHERE t.incident_id=i.id AND t.contract_id=l.contract_id
+                           AND t.kind='COMPENSATION' AND t.status='CONFIRMED' AND t.amount=i.compensation_due) AS confirmed
+            FROM equipment_incidents i
+            JOIN equipment_loans l ON l.id=i.loan_id
+            JOIN equipment_assets a ON a.id=i.asset_id
+            JOIN equipment_requests r ON r.id=i.replacement_request_id AND r.previous_loan_id=l.id
+            WHERE l.contract_id=? AND l.student_id=? AND i.replacement_payment_required=TRUE AND i.compensation_due>0
+            """;
     final WorkflowData d;
     final CurrentUser current;
     final ScreenPermissionsService permissions;
@@ -80,23 +94,75 @@ public class StudentPaymentsService {
         return option;
     }
 
-    @Transactional(readOnly=true)
-    public Map<String,Object> guide(String id){
-        User actor=access("STUDENT","TuitionDetail_Student");var contract=studentContract(id,actor);
-        var submissions=d.rows("SELECT s.id,s.kind,s.amount,s.tuition_amount,s.deposit_amount,s.status,s.transfer_memo,s.paid_on,s.payer_name,s.declared_bank_reference,s.note,s.receipt_file_id,w.filename,s.created_at,s.review_note,s.version FROM student_payment_submissions s JOIN workflow_files w ON w.id=s.receipt_file_id WHERE s.contract_id=? AND s.submitted_by=? ORDER BY s.created_at DESC,s.id",uuid(id),actor.id);
-        var options=new ArrayList<Map<String,Object>>();options.add(paymentOption(contract,"TUITION"));options.add(paymentOption(contract,"DEPOSIT"));
-        if(remaining(contract,"TUITION").signum()>0&&remaining(contract,"DEPOSIT").signum()>0)options.add(paymentOption(contract,"COMBINED"));
-        return Map.of("contract",contractSummary(contract),"bank",receivingAccount.details(),
-                "paymentOptions",options,
-                "submissions",submissions,"canSubmit",List.of("SIGNED","ACTIVE").contains(contract.get("status")));
+    private static BigDecimal compensationAmount(Map<String,Object> incident){
+        return new BigDecimal(incident.get("compensationDue").toString());
+    }
+
+    private static String compensationMemo(Map<String,Object> incident){
+        return "BT "+incident.get("compensationReference");
+    }
+
+    private static boolean canPayCompensation(Map<String,Object> incident){
+        return !Boolean.TRUE.equals(incident.get("confirmed"))&&incident.get("settledAt")==null
+                &&"IN_PROGRESS".equals(incident.get("status"));
+    }
+
+    private Map<String,Object> compensationOption(Map<String,Object> contract,Map<String,Object> incident){
+        BigDecimal amount=compensationAmount(incident);
+        boolean confirmed=Boolean.TRUE.equals(incident.get("confirmed")),pending=Boolean.TRUE.equals(incident.get("pending"));
+        String memo=compensationMemo(incident);
+        Map<String,Object> option=new LinkedHashMap<>();
+        option.put("kind",COMPENSATION);option.put("incidentId",incident.get("id"));
+        option.put("label","Bồi thường thiết bị");option.put("description",incident.get("description"));
+        option.put("assetCode",incident.get("assetCode"));option.put("amount",amount);
+        option.put("remaining",confirmed?BigDecimal.ZERO:amount);
+        option.put("transferMemo",memo);
+        option.put("status",confirmed?"CONFIRMED":pending?"PENDING":"UNPAID");
+        option.put("qrPayload",canPayCompensation(incident)&&!pending&&List.of("SIGNED","ACTIVE").contains(contract.get("status"))
+                ?receivingAccount.qrPayload(amount,memo):null);
+        return option;
+    }
+
+    private Map<String,Object> openCompensation(Map<String,Object> contract,UUID incidentId){
+        var incident=d.one(COMPENSATION_SOURCE+" AND i.id=?",uuid(contract.get("id").toString()),contract.get("studentId"),incidentId);
+        if(!canPayCompensation(incident))
+            throw conflict("Khoản bồi thường này đã được xử lý. Hãy tải lại thông tin thanh toán.");
+        return incident;
+    }
+
+    private static void checkCompensationAmount(Map<String,Object> incident,BigDecimal amount,boolean reviewing){
+        if(amount.compareTo(compensationAmount(incident))==0)return;
+        if(reviewing)throw conflict("Số tiền trên bill không khớp khoản bồi thường đã xác nhận. Hãy kiểm tra lại.");
+        throw invalid("amount","Phải nộp đủ số tiền bồi thường theo xác nhận của IT.");
     }
 
     @Transactional(readOnly=true)
-    public Map<String,Object> qr(String id,String kind,String rawAmount){
+    public Map<String,Object> guide(String id){
+        User actor=access("STUDENT","TuitionDetail_Student");var contract=studentContract(id,actor);
+        var submissions=d.rows("SELECT s.id,s.kind,s.incident_id,s.amount,s.tuition_amount,s.deposit_amount,s.status,s.transfer_memo,s.paid_on,s.payer_name,s.declared_bank_reference,s.note,s.receipt_file_id,w.filename,s.created_at,s.review_note,s.version FROM student_payment_submissions s JOIN workflow_files w ON w.id=s.receipt_file_id WHERE s.contract_id=? AND s.submitted_by=? ORDER BY s.created_at DESC,s.id",uuid(id),actor.id);
+        var options=new ArrayList<Map<String,Object>>();options.add(paymentOption(contract,"TUITION"));options.add(paymentOption(contract,"DEPOSIT"));
+        if(remaining(contract,"TUITION").signum()>0&&remaining(contract,"DEPOSIT").signum()>0)options.add(paymentOption(contract,"COMBINED"));
+        var compensation=d.rows(COMPENSATION_SOURCE+" ORDER BY i.created_at DESC,i.id",uuid(id),actor.id)
+                .stream().map(incident->compensationOption(contract,incident)).toList();
+        return Map.of("contract",contractSummary(contract),"bank",receivingAccount.details(),
+                "paymentOptions",options,
+                "compensationOptions",compensation,"submissions",submissions,
+                "canSubmit",List.of("SIGNED","ACTIVE").contains(contract.get("status")));
+    }
+
+    @Transactional(readOnly=true)
+    public Map<String,Object> qr(String id,String kind,String rawAmount,String rawIncidentId){
         User actor=access("STUDENT","TuitionDetail_Student");var contract=studentContract(id,actor);requirePayable(contract);
-        kind=choice(Map.of("kind",kind),"kind","TUITION","DEPOSIT","COMBINED");
+        kind=choice(Map.of("kind",kind),"kind","TUITION","DEPOSIT","COMBINED",COMPENSATION);
         if(kind.equals("COMBINED")&&(remaining(contract,"TUITION").signum()<=0||remaining(contract,"DEPOSIT").signum()<=0))throw invalid("kind","Chỉ chọn nộp gộp khi cả học phí và tiền cọc đều còn nghĩa vụ phải nộp.");
         BigDecimal amount=positiveVnd(Map.of("amount",rawAmount),"amount");
+        if(COMPENSATION.equals(kind)){
+            var incident=openCompensation(contract,uuid(Map.of("incidentId",rawIncidentId),"incidentId"));
+            if(Boolean.TRUE.equals(incident.get("pending")))throw conflict("Bill bồi thường đang chờ kế toán đối chiếu.");
+            checkCompensationAmount(incident,amount,false);
+            String memo=compensationMemo(incident);
+            return Map.of("qrPayload",receivingAccount.qrPayload(amount,memo),"amount",amount,"transferMemo",memo);
+        }
         if(amount.compareTo(remaining(contract,kind))>0)throw invalid("amount","Số tiền không được vượt nghĩa vụ còn lại đã trừ các khoản được kế toán xác nhận.");
         String memo=receivingAccount.memo(contract,kind);
         return Map.of("qrPayload",receivingAccount.qrPayload(amount,memo),"amount",amount,"transferMemo",memo);
@@ -107,13 +173,23 @@ public class StudentPaymentsService {
         User actor=access("STUDENT","TuitionDetail_Student");studentContract(id,actor);UUID contractId=uuid(id);
         d.one("SELECT id FROM training_contracts WHERE id=? FOR UPDATE",contractId);
         var contract=studentContract(id,actor);requirePayable(contract);
-        Allocation allocation=allocation(input);String kind=allocation.kind(),expected=receivingAccount.memo(contract,kind);
+        Allocation allocation=allocation(input);String kind=allocation.kind();
+        UUID incidentId=allocation.compensation()?uuid(input,"incidentId"):null;
+        var incident=allocation.compensation()?openCompensation(contract,incidentId):null;
+        String expected=allocation.compensation()?compensationMemo(incident):receivingAccount.memo(contract,kind);
         String submittedMemo=text(input,"transferMemo",120,true);
         if(!submittedMemo.equals(expected))throw invalid("transferMemo","Nội dung chuyển khoản phải đúng nội dung hệ thống cấp cho hợp đồng và khoản thu này.");
-        BigDecimal amount=allocation.total();checkRemaining(contract,allocation,false);
-        String overlap=kind.equals("COMBINED")?"kind IN ('TUITION','DEPOSIT','COMBINED')":kind.equals("TUITION")?"kind IN ('TUITION','COMBINED')":"kind IN ('DEPOSIT','COMBINED')";
-        if(d.count("SELECT COUNT(*) FROM student_payment_submissions WHERE contract_id=? AND status='PENDING' AND "+overlap,contractId)>0)
-            throw conflict("Đã có bill của một trong các khoản đã chọn đang chờ kế toán đối chiếu. Vui lòng chờ kết quả trước khi gửi tiếp.");
+        BigDecimal amount=allocation.total();
+        if(allocation.compensation()){
+            checkCompensationAmount(incident,amount,false);
+            if(Boolean.TRUE.equals(incident.get("pending")))
+                throw conflict("Bill bồi thường đang chờ kế toán đối chiếu. Vui lòng chờ kết quả trước khi gửi tiếp.");
+        }else{
+            checkRemaining(contract,allocation,false);
+            String overlap=kind.equals("COMBINED")?"kind IN ('TUITION','DEPOSIT','COMBINED')":kind.equals("TUITION")?"kind IN ('TUITION','COMBINED')":"kind IN ('DEPOSIT','COMBINED')";
+            if(d.count("SELECT COUNT(*) FROM student_payment_submissions WHERE contract_id=? AND status='PENDING' AND "+overlap,contractId)>0)
+                throw conflict("Đã có bill của một trong các khoản đã chọn đang chờ kế toán đối chiếu. Vui lòng chờ kết quả trước khi gửi tiếp.");
+        }
         LocalDate paidOn=notFuture(input,"paidOn");String payer=text(input,"payerName",160,true);
         UUID receipt=uuid(input,"receiptFileId");
         var files=d.rows("SELECT id,uploaded_by,content_type,upload_screen,filename,file_size FROM workflow_files WHERE id=? FOR UPDATE",receipt);
@@ -124,15 +200,17 @@ public class StudentPaymentsService {
         if(d.count("SELECT COUNT(*) FROM student_payment_submissions WHERE receipt_file_id=?",receipt)>0)
             throw invalid("receiptFileId","Bill này đã được gửi. Không dùng lại cùng tệp cho lần nộp khác.");
         Map<String,Object> bank=receivingAccount.details();UUID submission=UUID.randomUUID();
-        d.jdbc.update("INSERT INTO student_payment_submissions(id,contract_id,kind,amount,tuition_amount,deposit_amount,transfer_memo,paid_on,payer_name,declared_bank_reference,note,receipt_file_id,submitted_by,receiving_bank_code,receiving_bank_bin,receiving_bank_name,receiving_account_number,receiving_account_holder) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
-                submission,contractId,kind,amount,allocation.tuition(),allocation.deposit(),expected,paidOn,payer,nullable(text(input,"declaredBankReference",120,false)),nullable(text(input,"note",1000,false)),receipt,actor.id,
+        d.jdbc.update("INSERT INTO student_payment_submissions(id,contract_id,incident_id,kind,amount,tuition_amount,deposit_amount,transfer_memo,paid_on,payer_name,declared_bank_reference,note,receipt_file_id,submitted_by,receiving_bank_code,receiving_bank_bin,receiving_bank_name,receiving_account_number,receiving_account_holder) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                submission,contractId,incidentId,kind,amount,allocation.tuition(),allocation.deposit(),expected,paidOn,payer,nullable(text(input,"declaredBankReference",120,false)),nullable(text(input,"note",1000,false)),receipt,actor.id,
                 bank.get("bankCode"),bank.get("bankBin"),bank.get("bankName"),bank.get("accountNumber"),bank.get("accountHolder"));
         notifyAccountants(contract,actor,"Bill chuyển khoản chờ đối chiếu","Học viên đã gửi bill "+kindLabel(kind)+" cho hợp đồng "+contract.get("code")+". Đối chiếu sao kê trước khi xác nhận nhận tiền.");
         return Map.of("id",submission.toString(),"notice","Đã gửi bill cho kế toán đối chiếu. Khoản tiền chưa được ghi nhận cho đến khi kế toán xác nhận.");
     }
 
     private String reviewSource(User actor){
-        return " FROM student_payment_submissions s JOIN training_contracts c ON c.id=s.contract_id LEFT JOIN m_user student ON student.user_id=c.student_id JOIN workflow_files w ON w.id=s.receipt_file_id WHERE "+contractScope(actor,"c");
+        return " FROM student_payment_submissions s JOIN training_contracts c ON c.id=s.contract_id"
+                +" LEFT JOIN m_user student ON student.user_id=c.student_id JOIN workflow_files w ON w.id=s.receipt_file_id"
+                +" LEFT JOIN equipment_incidents i ON i.id=s.incident_id LEFT JOIN equipment_assets a ON a.id=i.asset_id WHERE "+contractScope(actor,"c");
     }
 
     @Transactional(readOnly=true)
@@ -141,13 +219,13 @@ public class StudentPaymentsService {
         if(q.length()>200||page<0||page>100000||!Set.of("","PENDING","MISMATCH","CONFIRMED").contains(status))throw invalid("filter","Bộ lọc không hợp lệ.");
         String search="%"+q.strip().toLowerCase(Locale.ROOT).replace("!","!!").replace("%","!%").replace("_","!_")+"%";
         String source=reviewSource(actor)+" AND (?='' OR s.status=?) AND LOWER(c.code||' '||COALESCE(c.applicant_name,student.full_name,'')||' '||COALESCE("+StudentCode.sql("c.student_id")+",'')||' '||s.transfer_memo) LIKE ? ESCAPE '!'";
-        var items=d.rows("SELECT s.id,s.contract_id,c.code AS contract_code,COALESCE(c.applicant_name,student.full_name) AS student_name,"+StudentCode.sql("c.student_id")+" AS student_code,s.kind,s.amount,s.tuition_amount,s.deposit_amount,s.status,s.transfer_memo,s.created_at,s.version"+source+" ORDER BY s.created_at,s.id LIMIT 25 OFFSET ?",status,status,search,page*25);
+        var items=d.rows("SELECT s.id,s.contract_id,c.code AS contract_code,COALESCE(c.applicant_name,student.full_name) AS student_name,"+StudentCode.sql("c.student_id")+" AS student_code,s.kind,s.incident_id,a.code AS asset_code,s.amount,s.tuition_amount,s.deposit_amount,s.status,s.transfer_memo,s.created_at,s.version"+source+" ORDER BY s.created_at,s.id LIMIT 25 OFFSET ?",status,status,search,page*25);
         long total=d.count("SELECT COUNT(*)"+source,status,status,search);
         return Map.of("items",items,"total",total,"totalPages",(total+24)/25,"page",page,"size",25);
     }
 
     private Map<String,Object> reviewRecord(String id,User actor){
-        return d.one("SELECT s.*,c.code AS contract_code,COALESCE(c.applicant_name,student.full_name) AS student_name,"+StudentCode.sql("c.student_id")+" AS student_code,w.filename"+reviewSource(actor)+" AND s.id=?",uuid(id));
+        return d.one("SELECT s.*,c.code AS contract_code,COALESCE(c.applicant_name,student.full_name) AS student_name,"+StudentCode.sql("c.student_id")+" AS student_code,w.filename,a.code AS asset_code"+reviewSource(actor)+" AND s.id=?",uuid(id));
     }
 
     @Transactional(readOnly=true)
@@ -179,6 +257,8 @@ public class StudentPaymentsService {
         String reference=text(input,"bankReference",120,true),reviewNote=text(input,"changeNote",1000,true);
         LocalDate statementDate=notFuture(input,"statementDate");
         if(!flag(input,"identityVerified")||!flag(input,"amountVerified")||!flag(input,"referenceVerified"))throw invalid("verified","Xác nhận đã đối chiếu người học, số tiền và mã giao dịch trên sao kê.");
+        var statement=new Statement(reference,amount,statementMemo,statementDate,reviewNote);
+        if(allocation.compensation())return confirmCompensation(contract,submission,statement,actor);
         checkRemaining(contract,allocation,true);
         var existing=d.rows("SELECT * FROM financial_transactions WHERE bank_reference=?",reference);
         UUID transaction;String evidence="file:"+submission.get("receiptFileId")+":"+submission.get("filename");
@@ -215,12 +295,66 @@ public class StudentPaymentsService {
         // be posted here, after verifying the one parent transfer under the same
         // contract lock; it is linked to that verified submission in this transaction.
         if(depositTransaction!=null)d.jdbc.update("UPDATE financial_transactions SET status='CONFIRMED',confirmed_by=?,confirmed_at=CURRENT_TIMESTAMP,version=version+1 WHERE id=?",actor.id,depositTransaction);
-        d.jdbc.update("UPDATE student_payment_submissions SET status='CONFIRMED',transaction_id=?,deposit_transaction_id=?,statement_bank_reference=?,statement_amount=?,statement_memo=?,statement_date=?,reviewed_by=?,reviewed_at=CURRENT_TIMESTAMP,review_note=?,version=version+1 WHERE id=?",
-                transaction,depositTransaction,reference,amount,statementMemo,statementDate,actor.id,reviewNote,submissionId);
+        confirmSubmission(submissionId,transaction,depositTransaction,statement,actor);
         if(depositTransaction!=null)training.notify(((Number)submission.get("submittedBy")).longValue(),"Đã xác nhận tiền cọc","Tiền cọc trong lần chuyển khoản gộp của hợp đồng "+submission.get("contractCode")+" đã được kế toán đối chiếu và xác nhận.","TuitionDetail_Student",contractId.toString(),actor);
         var result=new LinkedHashMap<String,Object>();result.put("id",id);result.put("transactionId",transaction.toString());
         if(depositTransaction!=null)result.put("depositTransactionId",depositTransaction.toString());
         result.put("notice",FinanceWorkflows.withEnrollmentNotice("Đã đối chiếu sao kê và xác nhận nhận tiền.",confirmation.get("enrollmentNotice").toString()));return result;
+    }
+
+    private record Statement(String reference,BigDecimal amount,String memo,LocalDate date,String reviewNote){}
+
+    private void confirmSubmission(UUID submissionId,UUID transactionId,UUID depositTransactionId,Statement statement,User actor){
+        d.jdbc.update("""
+                UPDATE student_payment_submissions SET status='CONFIRMED',transaction_id=?,deposit_transaction_id=?,
+                    statement_bank_reference=?,statement_amount=?,statement_memo=?,statement_date=?,reviewed_by=?,
+                    reviewed_at=CURRENT_TIMESTAMP,review_note=?,version=version+1 WHERE id=?
+                """,transactionId,depositTransactionId,statement.reference(),statement.amount(),statement.memo(),
+                statement.date(),actor.id,statement.reviewNote(),submissionId);
+    }
+
+    private Map<String,Object> confirmCompensation(Map<String,Object> contract,Map<String,Object> submission,Statement statement,User actor){
+        UUID contractId=uuid(contract.get("id").toString()),incidentId=uuid(submission.get("incidentId").toString());
+        long student=((Number)contract.get("studentId")).longValue();
+        if(student!=((Number)submission.get("submittedBy")).longValue())
+            throw conflict("Tài khoản trên bill bồi thường không khớp học viên của hợp đồng.");
+        var incident=openCompensation(contract,incidentId);
+        checkCompensationAmount(incident,statement.amount(),true);
+        if(d.count("SELECT COUNT(*) FROM financial_transactions WHERE bank_reference=?",statement.reference())>0
+                ||d.count("SELECT COUNT(*) FROM deposit_settlements WHERE bank_reference=?",statement.reference())>0)
+            throw conflict("Mã giao dịch đã tồn tại. Không ghi nhận khoản thu lần thứ hai.");
+
+        UUID transactionId=UUID.randomUUID(),submissionId=uuid(submission.get("id").toString());
+        String evidence="file:"+submission.get("receiptFileId")+":"+submission.get("filename");
+        try{
+            d.jdbc.update("""
+                    INSERT INTO financial_transactions(id,contract_id,incident_id,kind,amount,status,
+                        bank_reference,payer_name,bank_name,memo,evidence,confirmed_by,confirmed_at)
+                    VALUES (?,?,?,'COMPENSATION',?,'CONFIRMED',?,?,?,?,?,?,CURRENT_TIMESTAMP)
+                    """,transactionId,contractId,incidentId,statement.amount(),statement.reference(),submission.get("payerName"),
+                    submission.get("receivingBankName"),statement.memo(),evidence,actor.id);
+        }catch(DuplicateKeyException duplicate){
+            throw conflict("Mã giao dịch đã tồn tại. Không ghi nhận khoản thu lần thứ hai.");
+        }
+        d.jdbc.update("""
+                UPDATE equipment_incidents SET approved_amount=?,approval_reference=?,status='RESOLVED',
+                    settled_at=CURRENT_TIMESTAMP,version=version+1 WHERE id=?
+                """,statement.amount(),statement.reference(),incidentId);
+        confirmSubmission(submissionId,transactionId,null,statement,actor);
+        String notice="Đã xác nhận nhận đủ tiền bồi thường thiết bị.";
+        String message="Kế toán đã đối chiếu và xác nhận khoản bồi thường thiết bị "+incident.get("assetCode")
+                +" của hợp đồng "+contract.get("code")+".";
+        training.notify(student,notice,message+" IT có thể tiếp nhận yêu cầu cấp thiết bị thay thế.",
+                "TuitionDetail_Student",contractId.toString(),actor);
+        for(var it:d.rows("""
+                SELECT u.user_id FROM m_user u JOIN role_function f
+                    ON f.role_id=u.role_id AND f.function_code='EquipmentRequestDetail_IT'
+                WHERE u.role_id=5 AND u.account_enabled=TRUE AND u.account_locked=FALSE
+                """)){
+            training.notify(((Number)it.get("userId")).longValue(),"Học viên đã nộp đủ tiền bồi thường",message,
+                    "EquipmentRequestDetail_IT",incident.get("replacementRequestId").toString(),actor);
+        }
+        return Map.of("id",submissionId.toString(),"transactionId",transactionId.toString(),"notice",notice);
     }
 
     @Transactional
@@ -242,13 +376,15 @@ public class StudentPaymentsService {
     }
     private record Allocation(String kind,BigDecimal total,BigDecimal tuition,BigDecimal deposit){
         boolean combined(){return kind.equals("COMBINED");}
+        boolean compensation(){return kind.equals(COMPENSATION);}
         String primaryKind(){return combined()?"TUITION":kind;}
         BigDecimal primaryAmount(){return combined()?tuition:total;}
     }
     private Allocation allocation(Map<String,Object> input){
-        String kind=choice(input,"kind","TUITION","DEPOSIT","COMBINED");BigDecimal total=positiveVnd(input,"amount");
+        String kind=choice(input,"kind","TUITION","DEPOSIT","COMBINED",COMPENSATION);BigDecimal total=positiveVnd(input,"amount");
         if(kind.equals("TUITION"))return new Allocation(kind,total,total,BigDecimal.ZERO);
         if(kind.equals("DEPOSIT"))return new Allocation(kind,total,BigDecimal.ZERO,total);
+        if(kind.equals(COMPENSATION))return new Allocation(kind,total,BigDecimal.ZERO,BigDecimal.ZERO);
         BigDecimal tuition=positiveVnd(input,"tuitionAmount"),deposit=positiveVnd(input,"depositAmount");
         if(tuition.add(deposit).compareTo(total)!=0)throw invalid("amount","Tổng tiền chuyển khoản phải bằng học phí cộng tiền cọc đã chọn.");
         return new Allocation(kind,total,tuition,deposit);
@@ -268,7 +404,12 @@ public class StudentPaymentsService {
     }
     private static String normalizedMemo(String text){return text.strip().replaceAll("(?U)\\s+"," ").toUpperCase(Locale.ROOT);}
     private static String nullable(String text){return text.isEmpty()?null:text;}
-    private static String kindLabel(String kind){return kind.equals("COMBINED")?"học phí và cọc theo hợp đồng":kind.equals("TUITION")?"học phí":"cọc theo hợp đồng";}
+    private static String kindLabel(String kind){return switch(kind){
+        case "COMBINED"->"học phí và cọc theo hợp đồng";
+        case "TUITION"->"học phí";
+        case COMPENSATION->"bồi thường thiết bị";
+        default->"cọc theo hợp đồng";
+    };}
     private void notifyAccountants(Map<String,Object> contract,User actor,String title,String content){
         if(contract.get("accountantId") instanceof Number accountant){training.notify(accountant.longValue(),title,content,"ListPayment",null,actor);return;}
         for(var accountant:d.rows("SELECT u.user_id FROM m_user u WHERE u.role_id=4 AND u.account_enabled=TRUE AND u.account_locked=FALSE AND EXISTS(SELECT 1 FROM role_function rf WHERE rf.role_id=4 AND rf.function_code='ListPayment')"))

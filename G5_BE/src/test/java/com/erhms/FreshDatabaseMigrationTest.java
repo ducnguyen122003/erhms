@@ -24,7 +24,104 @@ import static org.junit.jupiter.api.Assertions.*;
 
 class FreshDatabaseMigrationTest {
     private static final String PASSWORD = "Demo@123456";
-    private static final int LATEST_MIGRATION = 38;
+    private static final int LATEST_MIGRATION = 51;
+
+    @Test
+    void compensationPaymentUpgradeMovesOnlyUnapprovedOpenReplacementsToDirectPayment() throws Exception {
+        String url = databaseUrl();
+        Flyway.configure().dataSource(url, "sa", "").locations("classpath:db/migration").target("49").load().migrate();
+        UUID waiting, ready, delivered, approved, rejected, settled;
+        try (Connection connection = connection(url)) {
+            long student = migrationUser(connection, "compensation-student", 3);
+            long lecturer = migrationUser(connection, "compensation-lecturer", 2);
+            long manager = migrationUser(connection, "compensation-manager", 6);
+            long it = migrationUser(connection, "compensation-it", 5);
+            UUID course = UUID.fromString("64000000-0000-0000-0000-000000000001");
+            UUID clazz = migrationClass(connection, "COMPENSATION-CLASS", course, lecturer, "ACTIVE", 20);
+            UUID contract = migrationContract(connection, "COMPENSATION-CONTRACT", student, manager, course, clazz, 1000);
+            waiting = migrationReplacement(connection, student, lecturer, it, clazz, contract, "NEW", false, false);
+            ready = migrationReplacement(connection, student, lecturer, it, clazz, contract, "READY", false, false);
+            delivered = migrationReplacement(connection, student, lecturer, it, clazz, contract, "DELIVERED", false, false);
+            approved = migrationReplacement(connection, student, lecturer, it, clazz, contract, "PREPARING", true, false);
+            rejected = migrationReplacement(connection, student, lecturer, it, clazz, contract, "REJECTED", false, false);
+            settled = migrationReplacement(connection, student, lecturer, it, clazz, contract, "PREPARING", true, true);
+        }
+        assertEquals(LATEST_MIGRATION - 49, flyway(url).migrate().migrationsExecuted);
+        try (Connection connection = connection(url)) {
+            assertTrue(columnNames(connection, "student_payment_submissions").contains("incident_id"));
+            assertEquals(2, scalarLong(connection, "SELECT COUNT(*) FROM equipment_incidents WHERE replacement_payment_required=TRUE"));
+            for (UUID incident : List.of(waiting, ready)) {
+                assertEquals(1, scalarLong(connection, "SELECT COUNT(*) FROM equipment_incidents WHERE replacement_payment_required=TRUE AND id='"+incident+"' AND compensation_due=5000000"));
+            }
+            for (UUID incident : List.of(delivered, approved, rejected, settled)) {
+                assertEquals(1, scalarLong(connection, "SELECT COUNT(*) FROM equipment_incidents WHERE replacement_payment_required=FALSE AND id='"+incident+"' AND compensation_due=5000000"));
+            }
+            for (UUID incident : List.of(approved, settled)) {
+                assertEquals(1, scalarLong(connection, "SELECT COUNT(*) FROM equipment_incidents WHERE id='"+incident+"' AND approval_reference='Historical deposit approval' AND approved_amount=5000000"));
+            }
+            assertEquals(0, scalarLong(connection, "SELECT COUNT(*) FROM student_payment_submissions"));
+            assertEquals(0, scalarLong(connection, "SELECT COUNT(*) FROM financial_transactions"));
+        }
+        assertEquals(0, flyway(url).migrate().migrationsExecuted);
+    }
+
+    private static UUID migrationReplacement(Connection connection, long student, long lecturer, long it,
+                                              UUID clazz, UUID contract, String requestStatus,
+                                              boolean approved, boolean settled) throws SQLException {
+        UUID asset = UUID.randomUUID(), loan = UUID.randomUUID(), request = UUID.randomUUID(), incident = UUID.randomUUID();
+        execute(connection, "INSERT INTO equipment_assets(id,code,name,status) VALUES (?,?,'Historical device','RETIRED')",
+                asset, asset.toString());
+        execute(connection, """
+                INSERT INTO equipment_loans(id,asset_id,student_id,class_id,contract_id,return_status,return_outcome,returned_at)
+                VALUES (?,?,?,?,?,'RETURNED','LOST_EQUIPMENT',CURRENT_TIMESTAMP)
+                """, loan, asset, student, clazz, contract);
+        execute(connection, """
+                INSERT INTO equipment_requests(id,requested_by,class_id,student_id,title,quantity,status,request_type,previous_loan_id)
+                VALUES (?,?,?,?,'Historical loss report',1,?,'LOST_REPLACEMENT',?)
+                """, request, lecturer, clazz, student, requestStatus, loan);
+        execute(connection, """
+                INSERT INTO equipment_incidents(id,asset_id,reported_by,description,status,compensation_due,loan_id,
+                    replacement_request_id,damage_percent,approval_reference,approved_amount,settled_at)
+                VALUES (?,?,?,'Historical loss assessment',?,5000000,?,?,100,?,?,?)
+                """, incident, asset, it, settled ? "RESOLVED" : "IN_PROGRESS", loan, request,
+                approved ? "Historical deposit approval" : null, approved ? 5000000 : null,
+                settled ? OffsetDateTime.parse("2026-11-15T10:00:00+07:00") : null);
+        return incident;
+    }
+
+    @Test
+    void faceEnrollmentUpgradeTransfersRegistrationAndPreservesLegacySamples() throws Exception {
+        String url = databaseUrl();
+        Flyway.configure().dataSource(url, "sa", "").locations("classpath:db/migration").target("48").load().migrate();
+        long student;
+        long lecturer;
+        long revision;
+        long otherGrants;
+        UUID first = UUID.randomUUID();
+        UUID second = UUID.randomUUID();
+        try (Connection connection = connection(url)) {
+            student = migrationUser(connection, "legacy-face-student", 3);
+            lecturer = migrationUser(connection, "legacy-face-lecturer", 2);
+            byte[] descriptor = new byte[512];
+            byte[] photo = new byte[]{1, 2, 3};
+            for (UUID id : List.of(first, second)) {
+                execute(connection, "INSERT INTO face_samples(id,user_id,descriptor,photo,source,created_by) VALUES (?,?,?,?,'UPLOAD',?)",
+                        id, student, descriptor, photo, lecturer);
+            }
+            revision = scalarLong(connection, "SELECT version FROM permission_revision WHERE id=1");
+            otherGrants = scalarLong(connection, "SELECT COUNT(*) FROM role_function WHERE function_code<>'FaceEnrollment'");
+        }
+        assertEquals(LATEST_MIGRATION - 48, flyway(url).migrate().migrationsExecuted);
+        try (Connection connection = connection(url)) {
+            assertEquals(1, scalarLong(connection, "SELECT COUNT(*) FROM role_function WHERE function_code='FaceEnrollment'"));
+            assertEquals(7, scalarLong(connection, "SELECT role_id FROM role_function WHERE function_code='FaceEnrollment'"));
+            assertEquals(otherGrants, scalarLong(connection, "SELECT COUNT(*) FROM role_function WHERE function_code<>'FaceEnrollment'"));
+            assertEquals(revision + 1, scalarLong(connection, "SELECT version FROM permission_revision WHERE id=1"));
+            assertEquals(2, scalarLong(connection, "SELECT COUNT(*) FROM face_samples WHERE user_id=" + student
+                    + " AND created_by=" + lecturer + " AND id IN ('" + first + "','" + second + "')"));
+        }
+        assertEquals(0, flyway(url).migrate().migrationsExecuted);
+    }
 
     @Test
     void confirmsExistingPaidClassReservationsWithoutChangingPaymentsOrReassigningStudents() throws Exception {
@@ -182,7 +279,7 @@ class FreshDatabaseMigrationTest {
             long actor=scalarLong(c,"SELECT MIN(user_id) FROM m_user");
             execute(c,"INSERT INTO equipment_requests(id,requested_by,title,quantity,status) VALUES (?,?,'Yêu cầu cũ',1,'NEW')",legacyRequest,actor);
         }
-        assertEquals(1,flyway(url).migrate().migrationsExecuted);
+        assertEquals(LATEST_MIGRATION - 37,flyway(url).migrate().migrationsExecuted);
         try(Connection c=connection(url)){
             assertEquals(1,scalarLong(c,"SELECT COUNT(DISTINCT equipment_group_id) FROM equipment_assets WHERE code IN ('T-FIRST','T-SECOND')"));
             assertEquals(2,scalarLong(c,"SELECT COUNT(*) FROM equipment_assets a JOIN m_equipment_group g ON g.id=a.equipment_group_id WHERE a.code IN ('T-FIRST','T-SECOND') AND g.name_key='bộ kít'"));
@@ -208,9 +305,9 @@ class FreshDatabaseMigrationTest {
         try(Connection c=connection(url)){
             assertEquals(0,scalarLong(c,"SELECT COUNT(*) FROM role_function WHERE function_code IN ('ListEquipmentGroup','AddEquipmentGroup','EditEquipmentGroup','ListStorageLocation','AddStorageLocation','EditStorageLocation')"));
             assertEquals(6,scalarLong(c,"SELECT COUNT(*) FROM m_function WHERE function_code IN ('ListEquipmentGroup','AddEquipmentGroup','EditEquipmentGroup','ListStorageLocation','AddStorageLocation','EditStorageLocation')"));
-            assertEquals(otherGrants+1,scalarLong(c,"SELECT COUNT(*) FROM role_function WHERE function_code NOT IN ('ListEquipmentGroup','AddEquipmentGroup','EditEquipmentGroup','ListStorageLocation','AddStorageLocation','EditStorageLocation')"));
+            assertEquals(otherGrants+7,scalarLong(c,"SELECT COUNT(*) FROM role_function WHERE function_code NOT IN ('ListEquipmentGroup','AddEquipmentGroup','EditEquipmentGroup','ListStorageLocation','AddStorageLocation','EditStorageLocation')"));
             assertEquals(3,scalarLong(c,"SELECT role_id FROM role_function WHERE function_code='StudentRetake'"));
-            assertEquals(revision+2,scalarLong(c,"SELECT version FROM permission_revision WHERE id=1"));
+            assertEquals(revision+7,scalarLong(c,"SELECT version FROM permission_revision WHERE id=1"));
             assertEquals(1,scalarLong(c,"SELECT COUNT(*) FROM equipment_assets WHERE id='"+asset+"' AND category='Original group label' AND location='Original location label' AND equipment_group_id='"+group+"' AND storage_location_id='"+location+"' AND status='AVAILABLE' AND version=0"));
             assertEquals(1,scalarLong(c,"SELECT COUNT(*) FROM equipment_requests WHERE id='"+request+"' AND group_name='Original request group' AND equipment_group_id='"+group+"' AND title='Historical request' AND quantity=2 AND status='NEW'"));
             assertEquals(1,scalarLong(c,"SELECT COUNT(*) FROM m_equipment_group WHERE id='"+group+"' AND name='Historical group'"));
@@ -232,12 +329,12 @@ class FreshDatabaseMigrationTest {
         assertEquals(LATEST_MIGRATION - 29, flyway(url).migrate().migrationsExecuted);
         try(Connection c=connection(url)){
             assertEquals(4,scalarLong(c,"SELECT COUNT(*) FROM training_courses WHERE fixed_catalog=TRUE AND manager_id IS NULL"));
-            String[] names={"Sửa chữa máy tính Laptop chuyên nghiệp","Sửa chữa máy tính PC & máy in","Sửa chữa Điện tử - Điện gia dụng","Sửa chữa Điện lạnh, Điện gia dụng & Inverter"};int[] months={4,4,4,7};long[] fees={14200000,13000000,11000000,21900000};
+            String[] names={"Sửa chữa máy tính Laptop chuyên nghiệp","Sửa chữa máy tính PC & máy in","Sửa chữa Điện tử","Sửa chữa Điện lạnh & Inverter"};int[] months={4,4,4,7};long[] fees={14200000,13000000,11000000,21900000};
             for(int index=0;index<names.length;index++)assertEquals(1,scalarLong(c,"SELECT COUNT(*) FROM training_courses WHERE fixed_catalog=TRUE AND name='"+names[index]+"' AND duration_months="+months[index]+" AND tuition_fee="+fees[index]+" AND status='OPEN'"));
             assertEquals(1,scalarLong(c,"SELECT COUNT(*) FROM training_courses WHERE id='"+legacy+"' AND fixed_catalog=FALSE AND name='Legacy negotiated program' AND tuition_fee=900 AND total_sessions=10 AND class_capacity=12"));
             assertEquals(1,scalarLong(c,"SELECT COUNT(*) FROM training_classes WHERE id='"+cl+"' AND course_id='"+legacy+"' AND plan_fixed=FALSE AND status='ACTIVE' AND total_sessions=10 AND capacity=12"));
             assertEquals(1,scalarLong(c,"SELECT COUNT(*) FROM training_contracts WHERE id='"+contract+"' AND course_id='"+legacy+"' AND class_id='"+cl+"' AND tuition_due=850 AND registered_course_name='Historical signed title' AND status='SIGNED'"));
-            assertEquals(usersBefore,scalarLong(c,"SELECT COUNT(*) FROM m_user"));assertEquals(revision+3,scalarLong(c,"SELECT version FROM permission_revision WHERE id=1"));
+            assertEquals(usersBefore,scalarLong(c,"SELECT COUNT(*) FROM m_user"));assertEquals(revision+8,scalarLong(c,"SELECT version FROM permission_revision WHERE id=1"));
             assertEquals(1,scalarLong(c,"SELECT COUNT(*) FROM role_function WHERE role_id=1 AND function_code='CourseSchedules'"));
             assertEquals(0,scalarLong(c,"SELECT COUNT(*) FROM role_function WHERE function_code IN ('ListProfession','AddProfession','EditProfession','ListCourse','AddCourse','EditCourse','CourseDetail')"));
             assertEquals(0,scalarLong(c,"SELECT COUNT(*) FROM role_function WHERE role_id=1 AND function_code='ListClass'"));
@@ -247,7 +344,7 @@ class FreshDatabaseMigrationTest {
     }
 
     @Test
-    void annualClassPlanUpgradePreservesLegacyCalendarsContractsAndReadOnlyManagerAccess()throws Exception{
+    void annualClassPlanUpgradePreservesLegacyCalendarsAndTransfersClassCreationToManager()throws Exception{
         String url=databaseUrl();UUID course=UUID.randomUUID(),planned=UUID.randomUUID(),undated=UUID.randomUUID(),session=UUID.randomUUID(),contract=UUID.randomUUID();long revision;
         Flyway.configure().dataSource(url,"sa","").locations("classpath:db/migration").target("28").load().migrate();
         try(Connection c=connection(url)){
@@ -265,10 +362,11 @@ class FreshDatabaseMigrationTest {
             assertEquals(1,scalarLong(c,"SELECT COUNT(*) FROM training_sessions WHERE class_id='"+planned+"' AND id='"+session+"' AND title='Historical session' AND room='Original room'"));
             assertEquals(1,scalarLong(c,"SELECT COUNT(*) FROM training_contracts WHERE id='"+contract+"' AND class_id IS NULL AND status='SIGNED' AND tuition_due=1000 AND terms='Agreed terms'"));
             assertEquals(0,scalarLong(c,"SELECT COUNT(*) FROM training_enrollments WHERE contract_id='"+contract+"'"));
-            assertEquals(0,scalarLong(c,"SELECT COUNT(*) FROM role_function WHERE role_id<>1 AND function_code IN ('AddClass','EditClass','TimeTable_EditSession','TimeTable_Conflict')"));
-            assertEquals(6,scalarLong(c,"SELECT COUNT(*) FROM role_function WHERE role_id=1 AND function_code IN ('ListClass','ClassDetail','AddClass','EditClass','TimeTable_Manager','TimeTable_EditSession','TimeTable_Conflict')"));
+            assertEquals(0,scalarLong(c,"SELECT COUNT(*) FROM role_function WHERE role_id<>1 AND function_code IN ('EditClass','TimeTable_EditSession','TimeTable_Conflict')"));
+            assertEquals(5,scalarLong(c,"SELECT COUNT(*) FROM role_function WHERE role_id=1 AND function_code IN ('ListClass','ClassDetail','AddClass','EditClass','TimeTable_Manager','TimeTable_EditSession','TimeTable_Conflict')"));
             assertEquals(3,scalarLong(c,"SELECT COUNT(*) FROM role_function WHERE role_id=6 AND function_code IN ('ListClass','ClassDetail','TimeTable_Manager')"));
-            assertEquals(revision+4,scalarLong(c,"SELECT version FROM permission_revision WHERE id=1"));
+            assertEquals(6,scalarLong(c,"SELECT role_id FROM role_function WHERE function_code='AddClass'"));
+            assertEquals(revision+9,scalarLong(c,"SELECT version FROM permission_revision WHERE id=1"));
             assertIntegrityViolation(c,"UPDATE training_contracts SET class_id='"+UUID.randomUUID()+"' WHERE id='"+contract+"'");
             assertIntegrityViolation(c,"UPDATE training_classes SET plan_fixed=TRUE WHERE id='"+planned+"'");
         }
@@ -429,12 +527,40 @@ class FreshDatabaseMigrationTest {
         assertEquals(LATEST_MIGRATION - 22, flyway(url).migrate().migrationsExecuted);
         try(Connection c=connection(url)){
             assertEquals(1,scalarLong(c,"SELECT COUNT(*) FROM consultation_registrations WHERE id='"+admission+"' AND program_name='Sửa máy' AND enrollment_course IS NULL"));
-            for(String course:List.of("Sửa chữa máy tính Laptop chuyên nghiệp","Sửa chữa máy tính PC & máy in","Sửa chữa Điện tử - Điện gia dụng","Sửa chữa Điện lạnh, Điện gia dụng & Inverter"))
+            for(String course:List.of("Sửa chữa máy tính Laptop chuyên nghiệp","Sửa chữa máy tính PC & máy in","Sửa chữa Điện tử","Sửa chữa Điện lạnh & Inverter"))
                 execute(c,"UPDATE consultation_registrations SET enrollment_course=? WHERE id=?",course,admission);
             assertIntegrityViolation(c,"UPDATE consultation_registrations SET enrollment_course='UNKNOWN'");
             assertIntegrityViolation(c,"UPDATE consultation_registrations SET enrollment_course=''");
         }
         assertEquals(0,flyway(url).migrate().migrationsExecuted);
+    }
+
+    @Test
+    void courseRenameUpdatesOperationalDataAndPreservesIssuedContracts()throws Exception{
+        String url=databaseUrl();
+        UUID course=UUID.fromString("64000000-0000-0000-0000-000000000003");
+        UUID admission=UUID.randomUUID(),classId=UUID.randomUUID(),session=UUID.randomUUID();
+        UUID draft=UUID.randomUUID(),signed=UUID.randomUUID();
+        String former="Sửa chữa Điện tử - Điện gia dụng",renamed="Sửa chữa Điện tử";
+        Flyway.configure().dataSource(url,"sa","").locations("classpath:db/migration").target("45").load().migrate();
+        try(Connection c=connection(url)){
+            long student=scalarLong(c,"SELECT user_id FROM m_user WHERE email='manager@erhms.local'");
+            execute(c,"UPDATE training_courses SET name=?,profession=?,objectives=? WHERE id=?",former,former,"Đào tạo kiến thức và thực hành "+former,course);
+            execute(c,"INSERT INTO consultation_registrations(id,full_name,phone,program_name,enrollment_course,contact_time,created_date) VALUES (?,'Học viên','0912345678',?,?,'any',CURRENT_TIMESTAMP)",admission,former,former);
+            execute(c,"INSERT INTO training_classes(id,code,name,course_id,status) VALUES (?,'CLASS-RENAME',?,?,'PLANNED')",classId,former,course);
+            execute(c,"INSERT INTO training_sessions(id,class_id,title,starts_at,ends_at) VALUES (?,?,?,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP + INTERVAL '1' HOUR)",session,classId,"Buổi 1 - "+former);
+            execute(c,"INSERT INTO training_contracts(id,code,student_id,course_id,class_id,registered_course_name,status) VALUES (?,'DRAFT-RENAME',?,?,?,?,'DRAFT'),(?,'SIGNED-RENAME',?,?,?,?,'SIGNED')",draft,student,course,classId,former,signed,student,course,classId,former);
+        }
+        assertEquals(LATEST_MIGRATION - 45,flyway(url).migrate().migrationsExecuted);
+        try(Connection c=connection(url)){
+            assertEquals(1,scalarLong(c,"SELECT COUNT(*) FROM training_courses WHERE id='"+course+"' AND name='"+renamed+"' AND profession='"+renamed+"' AND objectives='Đào tạo kiến thức và thực hành "+renamed+"'"));
+            assertEquals(1,scalarLong(c,"SELECT COUNT(*) FROM consultation_registrations WHERE id='"+admission+"' AND program_name='"+renamed+"' AND enrollment_course='"+renamed+"'"));
+            assertEquals(1,scalarLong(c,"SELECT COUNT(*) FROM training_classes WHERE id='"+classId+"' AND course_id='"+course+"' AND name='"+renamed+"'"));
+            assertEquals(1,scalarLong(c,"SELECT COUNT(*) FROM training_sessions WHERE id='"+session+"' AND title='Buổi 1 - "+renamed+"'"));
+            assertEquals(1,scalarLong(c,"SELECT COUNT(*) FROM training_contracts WHERE id='"+draft+"' AND registered_course_name='"+renamed+"'"));
+            assertEquals(1,scalarLong(c,"SELECT COUNT(*) FROM training_contracts WHERE id='"+signed+"' AND registered_course_name='"+former+"'"));
+            assertIntegrityViolation(c,"UPDATE consultation_registrations SET enrollment_course='"+former+"' WHERE id='"+admission+"'");
+        }
     }
 
     @Test
@@ -585,7 +711,7 @@ class FreshDatabaseMigrationTest {
         try(Connection c=connection(url)) {
             assertEquals(1,scalarLong(c,"SELECT COUNT(*) FROM training_classes WHERE id='"+existing+"' AND code='LEGACY-CLASS' AND name='Lớp đã tồn tại'"));
             assertEquals(1,scalarLong(c,"SELECT COUNT(*) FROM role_function WHERE function_code='AddClass'"));
-            assertEquals(1,scalarLong(c,"SELECT role_id FROM role_function WHERE function_code='AddClass'"));
+            assertEquals(6,scalarLong(c,"SELECT role_id FROM role_function WHERE function_code='AddClass'"));
             assertEquals(1,scalarLong(c,"SELECT nextval('training_class_code_seq')"));
             assertEquals(2,scalarLong(c,"SELECT nextval('training_class_code_seq')"));
         }
@@ -604,7 +730,7 @@ class FreshDatabaseMigrationTest {
         assertEquals(LATEST_MIGRATION - 13, flyway(url).migrate().migrationsExecuted);
         try(Connection c=connection(url)) {
             assertEquals(usersBefore,scalarLong(c,"SELECT COUNT(*) FROM m_user"));
-            assertEquals(revision+8,scalarLong(c,"SELECT version FROM permission_revision WHERE id=1"));
+            assertEquals(revision+13,scalarLong(c,"SELECT version FROM permission_revision WHERE id=1"));
             assertEquals(1,scalarLong(c,"SELECT COUNT(*) FROM role_function WHERE function_code='ListStudentAccount'"));
             assertEquals(6,scalarLong(c,"SELECT role_id FROM role_function WHERE function_code='ListStudentAccount'"));
             assertEquals(1,scalarLong(c,"SELECT COUNT(*) FROM m_function WHERE function_code='ListStudentAccount' AND path='/screens/ListStudentAccount'"));
@@ -630,7 +756,7 @@ class FreshDatabaseMigrationTest {
         try(Connection c=connection(url)) {
             assertEquals(0,scalarLong(c,"SELECT COUNT(*) FROM role_function WHERE role_id<>1 AND function_code IN "+codes));
             assertEquals(0,scalarLong(c,"SELECT COUNT(*) FROM role_function WHERE role_id=1 AND function_code IN "+codes));
-            assertEquals(revision+9,scalarLong(c,"SELECT version FROM permission_revision WHERE id=1"));
+            assertEquals(revision+14,scalarLong(c,"SELECT version FROM permission_revision WHERE id=1"));
             assertEquals(1,scalarLong(c,"SELECT COUNT(*) FROM training_courses WHERE code='EXISTING' AND name='Khóa cũ' AND version=0 AND manager_id="+manager));
             assertEquals(1,scalarLong(c,"SELECT COUNT(*) FROM m_profession WHERE code='EXISTING' AND name='Ngành cũ'"));
             assertEquals(0,flyway(url).migrate().migrationsExecuted);
@@ -702,7 +828,8 @@ class FreshDatabaseMigrationTest {
                             "permission_revision", "system_settings", "system_audit_log", "training_courses", "course_assessments",
                             "course_lecturers", "student_profiles", "consultation_notes", "payment_instructions", "asset_maintenance",
                             "deposit_settlements", "deposit_refund_requests", "course_retake_offers", "user_notifications", "workflow_files", "admission_profile_documents", "m_equipment_group",
-                            "m_storage_location", "m_profession", "m_classroom", "m_bank", "contract_signing_history", "student_payment_submissions"),
+                            "m_storage_location", "m_profession", "m_classroom", "m_bank", "contract_signing_history", "student_payment_submissions",
+                            "face_samples", "session_check_in_codes", "self_check_in_attempts", "equipment_handover_document_counters", "training_certificates", "attendance_reminders", "student_code_years"),
                     names(connection, """
                             SELECT LOWER(table_name) FROM information_schema.tables
                             WHERE table_schema = CURRENT_SCHEMA()
@@ -710,7 +837,7 @@ class FreshDatabaseMigrationTest {
                             """));
             assertEquals(Set.of("role_id", "code", "name"), columnNames(connection, "m_role"));
             assertEquals(Set.of("user_id", "email", "password_hash", "full_name", "role_id", "phone",
-                            "account_enabled", "account_locked", "credentials_version", "admin_version"),
+                            "account_enabled", "account_locked", "credentials_version", "admin_version", "student_code"),
                     columnNames(connection, "m_user"));
             assertEquals(Set.of("email_key", "user_id", "challenge_id", "code_hash", "code_expires_at",
                             "requested_at", "request_window_at", "request_count", "attempts", "token_hash",
@@ -718,6 +845,8 @@ class FreshDatabaseMigrationTest {
                     columnNames(connection, "password_reset_challenges"));
             assertEquals(Set.of("client_key", "window_at", "request_count"),
                     columnNames(connection, "password_reset_rate_limits"));
+            assertEquals(Set.of("issued_year", "last_number"), columnNames(connection, "equipment_handover_document_counters"));
+            assertTrue(columnNames(connection, "equipment_requests").containsAll(Set.of("handover_document_year", "handover_document_number")));
             assertEquals(Set.of("id", "full_name", "phone", "email", "contact_time",
                             "description", "created_date", "program_name", "intake_source", "imported_by", "enrollment_course"),
                     columnNames(connection, "consultation_registrations"));

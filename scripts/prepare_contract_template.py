@@ -1,4 +1,4 @@
-"""Mark the supplied Word template's fillable blanks without rewriting its clauses/layout."""
+"""Prepare fillable fields and their layout in the supplied Word contract."""
 from pathlib import Path
 import re
 from zipfile import ZipFile
@@ -11,15 +11,20 @@ RESOURCES = ROOT / "G5_BE/src/main/resources/contracts"
 SOURCE = RESOURCES / "BK_VTCOMS_Hop_dong_dao_tao_nghe.docx"
 DESTINATION = RESOURCES / "training-contract-template.docx"
 NS = {"w": "http://schemas.openxmlformats.org/wordprocessingml/2006/main"}
+W = "{" + NS["w"] + "}"
 
 
 def date_parts(key):
     return [key + "Day", key + "Month", key + "Year"]
 
 
+def paragraph_text(node):
+    return "".join(n.text or "" for n in node.findall(".//w:t", NS))
+
+
 def tokens(node, keys):
     """Replace dot ranges even when Word splits one blank across several text runs."""
-    text = "".join(n.text or "" for n in node.findall(".//w:t", NS))
+    text = paragraph_text(node)
     matches = list(re.finditer(r"\.{2,}", text))
     if len(matches) != len(keys):
         raise ValueError(f"Expected {len(keys)} blanks, found {len(matches)}: {text}")
@@ -43,6 +48,21 @@ def full_text(node, value):
     elements[0].text = value
     for element in elements[1:]:
         element.text = ""
+
+
+def split_fields(body, index, second_label):
+    paragraph = body[index]
+    first, second_value = paragraph_text(paragraph).split(" " + second_label, 1)
+    full_text(paragraph, first)
+
+    second = ET.Element(W + "p")
+    second.append(deepcopy(paragraph.find("w:pPr", NS)))
+    run = ET.SubElement(second, W + "r")
+    run_properties = paragraph.find("w:r/w:rPr", NS)
+    if run_properties is not None:
+        run.append(deepcopy(run_properties))
+    ET.SubElement(run, W + "t").text = second_label + second_value
+    body.insert(index + 1, second)
 
 
 def prepare():
@@ -71,7 +91,6 @@ def prepare():
             31: ["courseName"], 36: ["durationMonths"],
             37: date_parts("startsOn") + date_parts("endsOn") + date_parts("latestOpeningOn"),
             49: ["initialTotalInWords"],
-            134: ["academicContact", "accountingContact"], 135: ["equipmentContact"],
             141: date_parts("effectiveOn"),
         }
         for index, keys in mapping.items():
@@ -88,6 +107,21 @@ def prepare():
         additional_terms = deepcopy(body[148])
         full_text(additional_terms, "${additionalTerms}")
         body.insert(149, additional_terms)
+
+        for index in (21, 37, 141):
+            for element in body[index].findall(".//w:t", NS):
+                element.text = (element.text or "").replace(" /${", "/${")
+
+        for index in (*range(12, 18), *range(20, 28)):
+            spacing = body[index].find("w:pPr/w:spacing", NS)
+            spacing.set(W + "after", "80")
+            spacing.set(W + "line", "264")
+
+        # Keep the contact section consistent with the current contract form.
+        del body[134:136]
+
+        for index, label in ((26, "Quan hệ:"), (24, "Email:"), (17, "Ngân hàng:"), (15, "Email:")):
+            split_fields(body, index, label)
 
         transformed = ET.tostring(document, xml_declaration=True, encoding="UTF-8")
         with ZipFile(DESTINATION, "w") as output:

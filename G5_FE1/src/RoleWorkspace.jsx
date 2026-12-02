@@ -21,7 +21,7 @@ import HRDashboard from './dashboards/HRDashboard';
 import './workspace.css';
 import ScreenRouter from './screens/ScreenRouter';
 import {DashboardNavigationContext} from './dashboards/DashboardUI';
-import {canScreen,dashboardLink,screenNavigation,screenRoute} from './screens/access';
+import {canScreen,dashboardLink,hasEquipmentRecoveryTabs,screenNavigation,screenRoute} from './screens/access';
 import {admissionDashboardCodes,admissionMenuActive} from './screens/admissionDashboard';
 import WorkspaceBreadcrumbs from './WorkspaceBreadcrumbNav.jsx';
 import {breadcrumbHome,breadcrumbLocation,restoreBreadcrumbTrail,updateBreadcrumbTrail} from './workspaceBreadcrumbs.js';
@@ -52,7 +52,17 @@ export default function RoleWorkspace({user,onUserUpdate,onLogout,theme,onToggle
  const mainRef=useRef(null),section=workspaceRoute(path,user,functions),has=code=>functions?.includes(code),canDashboard=Boolean(has('DASHBOARD'));
  const adminSection=administration.find(item=>item[4].includes(section));
  const businessRoute=screenRoute(path),businessNavigation=screenNavigation(user,functions||[]);
- const menuActive=item=>admissionDashboardCodes.includes(item.code)?admissionMenuActive(businessRoute?.screen.code,item.code,window.location.search):businessRoute?.screen.fe===item.fe&&(item.fe==='FE-09'?businessRoute.screen.code.startsWith('AutoAssignment')===item.code.startsWith('AutoAssignment'):item.fe==='FE-15'?businessRoute.screen.code.startsWith('Deposit')===item.code.startsWith('Deposit'):true);
+ const menuActive=item=>{
+  const current=businessRoute?.screen;
+  if(item.code==='ListAssetRecovery'&&hasEquipmentRecoveryTabs(user,functions)&&current?.fe==='FE-18')return true;
+  if(item.code==='ListEquipmentRequest_IT'&&current?.code==='ListOtherEquipmentRequests_IT')return true;
+  if(['ListEquipmentRequest_IT','EquipmentHandoverDashboard'].includes(item.code)&&['EquipmentRequestDetail_IT','AssetHandover','AssetHandover_Receipt'].includes(current?.code)){
+   const view=new URLSearchParams(window.location.search).get('equipmentView');
+   const handover=view==='handover'||(view!=='other'&&current.code==='AssetHandover_Receipt');
+   return item.code===(handover?'EquipmentHandoverDashboard':'ListEquipmentRequest_IT');
+  }
+  return admissionDashboardCodes.includes(item.code)?admissionMenuActive(current?.code,item.code,window.location.search):current?.fe===item.fe&&(item.fe==='FE-09'?current.code.startsWith('AutoAssignment')===item.code.startsWith('AutoAssignment'):item.fe==='FE-15'?current.code.startsWith('Deposit')===item.code.startsWith('Deposit'):true);
+ };
  function navigate(next,{replace=false,notice='',trailIndex=null}={}){
   if(!window.dispatchEvent(new Event('erhms-before-navigate',{cancelable:true})))return;
   const target=next==='dashboard'?firstAllowedPath(user,functions||[]):next==='profile'?'/profile':next==='recruitment'?'/recruitment':next,href=breadcrumbLocation(target);
@@ -92,7 +102,7 @@ export default function RoleWorkspace({user,onUserUpdate,onLogout,theme,onToggle
  useEffect(()=>{if(section!=='dashboard'||!pendingPanel||busy||!data)return;const panel=document.getElementById('dash-panel-'+pendingPanel);panel?.scrollIntoView({behavior:window.matchMedia('(prefers-reduced-motion: reduce)').matches?'instant':'smooth',block:'center'});panel?.focus({preventScroll:true});setPendingPanel(null);},[section,pendingPanel,busy,data]);
  const changed=()=>setReload(value=>value+1);
  async function signout(){if(signingOut)return;setSigningOut(true);setLogoutError('');try{await logout();onLogout();}catch(cause){if(cause.status===401)onLogout();else setLogoutError(cause.message);}finally{setSigningOut(false);}}
- const pageProps={user,onLogout,onNavigate:navigate,onUserUpdate,onChanged:changed,initialNotice:navigationNotice,functions:functions||[]};
+ const pageProps={user,onLogout,onNavigate:navigate,onUserUpdate,onChanged:changed,workspaceRevision:reload,initialNotice:navigationNotice,previousHref:breadcrumbs.at(-2)?.href,functions:functions||[]};
  let content;
  if(!functions||accessError)content=<section className="erhms-state" role={accessError?'alert':'status'}>{accessError?<><p>{accessError}</p><button onClick={()=>setAccessReload(value=>value+1)}>Thử lại</button></>:<><RefreshCw size={25} className="erhms-spinning"/><p>Đang tải quyền truy cập…</p></>}</section>;
  else if(section==='users')content=<UserAccounts {...pageProps}/>;
@@ -120,6 +130,7 @@ export default function RoleWorkspace({user,onUserUpdate,onLogout,theme,onToggle
    <ThemeToggle theme={theme} onToggle={onToggleTheme}/>
    <NotificationBell canList={canScreen('ListNotification',user,functions||[])} canView={canScreen('ViewNotification',user,functions||[])}
     canRetake={canScreen('StudentRetake',user,functions||[])} canOpenConsultation={canScreen('ListAdmissionApplicationDetail',user,functions||[])}
+    canOpenCompensation={canScreen('AssetIncidentDetail_Accountant',user,functions||[])} canOpenCertificate={canScreen('StudentCertificates',user,functions||[])}
     route={location} revision={reload} onNavigate={navigate} onLogout={onLogout}/>
    <button className="erhms-avatar" onClick={()=>has('PROFILE')&&navigate('/profile')} aria-label="Mở thông tin tài khoản">{initials(user.fullName)}</button></div></header>
    <main id="workspace-main" className="erhms-main" ref={mainRef} tabIndex={-1}>{logoutError&&<div role="alert" className="error">{logoutError}</div>}{content}</main><footer className="erhms-footer"><span><ShieldCheck size={13}/>BK-VTCMS · Kết nối tuyển sinh, đào tạo và quản lý thiết bị.</span><span>{data?.updatedAt?'Cập nhật: '+new Date(data.updatedAt).toLocaleString('vi-VN',{timeZone:'Asia/Ho_Chi_Minh'}):''}</span></footer>

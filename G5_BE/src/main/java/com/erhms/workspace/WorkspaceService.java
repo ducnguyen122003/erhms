@@ -17,8 +17,8 @@ public class WorkspaceService {
     final WorkflowData d;final CurrentUser current;final ScreenCatalog catalog;final ScreenPermissionsService permissions;
     final TrainingWorkflows training;final FinanceWorkflows finance;final EquipmentWorkflows equipment;final MasterDataService masters;final AdmissionProfiles profiles;
     final AdmissionDashboards admissionDashboards;final AdmissionForwarding admissionForwarding;final ContractTemplateData contractTemplate;final ContractSigningWorkflow signing;
-    final AdminClassPlanningService classPlanning;final CourseRetakeService retakes;
-    public WorkspaceService(WorkflowData d,CurrentUser current,ScreenCatalog catalog,ScreenPermissionsService permissions,TrainingWorkflows training,FinanceWorkflows finance,EquipmentWorkflows equipment,MasterDataService masters,AdmissionProfiles profiles,AdmissionDashboards admissionDashboards,AdmissionForwarding admissionForwarding,ContractTemplateData contractTemplate,ContractSigningWorkflow signing,AdminClassPlanningService classPlanning,CourseRetakeService retakes){this.retakes=retakes;this.classPlanning=classPlanning;this.signing=signing;this.contractTemplate=contractTemplate;this.admissionForwarding=admissionForwarding;this.admissionDashboards=admissionDashboards;this.profiles=profiles;this.masters=masters;this.d=d;this.current=current;this.catalog=catalog;this.permissions=permissions;this.training=training;this.finance=finance;this.equipment=equipment;}
+    final AdminClassPlanningService classPlanning;final CourseRetakeService retakes;final FaceRecognitionService faces;final AttendanceReportService attendanceReports;final SelfCheckInService selfCheckIn;final TrainingCertificates certificates;
+    public WorkspaceService(WorkflowData d,CurrentUser current,ScreenCatalog catalog,ScreenPermissionsService permissions,TrainingWorkflows training,FinanceWorkflows finance,EquipmentWorkflows equipment,MasterDataService masters,AdmissionProfiles profiles,AdmissionDashboards admissionDashboards,AdmissionForwarding admissionForwarding,ContractTemplateData contractTemplate,ContractSigningWorkflow signing,AdminClassPlanningService classPlanning,CourseRetakeService retakes,FaceRecognitionService faces,AttendanceReportService attendanceReports,SelfCheckInService selfCheckIn,TrainingCertificates certificates){this.certificates=certificates;this.faces=faces;this.attendanceReports=attendanceReports;this.selfCheckIn=selfCheckIn;this.retakes=retakes;this.classPlanning=classPlanning;this.signing=signing;this.contractTemplate=contractTemplate;this.admissionForwarding=admissionForwarding;this.admissionDashboards=admissionDashboards;this.profiles=profiles;this.masters=masters;this.d=d;this.current=current;this.catalog=catalog;this.permissions=permissions;this.training=training;this.finance=finance;this.equipment=equipment;}
     User access(String code){var screen=catalog.get(code);User u=current.get();catalog.requireRole(screen,u.getRoleCode());permissions.require(screen.functionCode());return u;}
     private String pdfScreen(User actor){return switch(actor.getRoleCode()){
         case "MANAGER"->permissions.codes(actor).contains("TrainingContractDetail")?"TrainingContractDetail":"ContractSignature";
@@ -30,7 +30,7 @@ public class WorkspaceService {
     @Transactional(readOnly=true)
     public Map<String,Object> contractPdfValues(String id){
         User actor=current.get();var record=pdfRecord(id,actor);
-        var values=contractTemplate.values(record,actor);contractTemplate.requireComplete(values);
+        var values=contractTemplate.values(record,actor);contractTemplate.requireComplete(values,"DRAFT".equals(record.get("status")));
         values.put("additionalTerms",Objects.toString(record.get("terms"),""));return values;
     }
     private Map<String,Object> pdfRecord(String id,User actor){
@@ -47,7 +47,7 @@ public class WorkspaceService {
         User actor=current.get();var record=pdfRecord(id,actor);
         Map<String,Object> out=new LinkedHashMap<>();out.put("code",record.get("code"));
         if(record.get("printFileId")!=null)out.put("pdf",d.jdbc.queryForObject("SELECT file_data FROM workflow_files WHERE id=?",byte[].class,uuid(record.get("printFileId").toString())));
-        else{var values=contractTemplate.values(record,actor);contractTemplate.requireComplete(values);values.put("additionalTerms",Objects.toString(record.get("terms"),""));out.put("values",values);}
+        else{var values=contractTemplate.values(record,actor);contractTemplate.requireComplete(values,"DRAFT".equals(record.get("status")));values.put("additionalTerms",Objects.toString(record.get("terms"),""));out.put("values",values);}
         return out;
     }
     public static String resource(String code){return switch(code){
@@ -82,7 +82,15 @@ public class WorkspaceService {
         User u=access(code);if(code.startsWith("Reports_"))return report(code,u,from,to);
         if(code.equals("AdmissionContractSigning"))return signing.view(id,q,status,page,u);
         if(code.equals("StudentRetake"))return retakes.view(id,u);
+        // Face attendance screens have dedicated endpoints in FaceAttendanceController; this keeps the generic one consistent.
+        if(code.equals("FaceEnrollment"))return id==null?faces.students(u,q,status,"",page):faces.student(id,u);
+        if(code.equals("FaceAttendance"))return id==null?faces.sessions(u,from):faces.session(id,u);
+        if(code.equals("AttendanceReport"))return id==null?attendanceReports.classes(u,q,page):attendanceReports.report(id,u);
+        if(code.equals("StudentCheckIn")){if(id!=null)throw missing();return selfCheckIn.overview(u);}
+        if(code.equals(TrainingCertificates.SCREEN))return id==null?certificates.courses(u):certificates.certificate(id,u);
         String resource=resource(code);if(page<0||page>100000||q.length()>200||status.length()>40)throw invalid("filter","Bộ lọc không hợp lệ");
+        if(code.equals("ListTrainingContract")&&id==null&&"MANAGER".equals(u.getRoleCode())&&Set.of("active","preparation").contains(tab))
+            return d.trainingContracts(u,q,status,page,tab.equals("active"));
         if(code.equals("CourseSchedules")){if(id!=null)throw missing();return courseSchedules(u,q,status,page,year,courseId);}
         if(Set.of("ListAdmissionApplication","ListAdmissionEnrollment").contains(code)){
             if(id!=null)throw missing();
@@ -94,9 +102,10 @@ public class WorkspaceService {
         if(id!=null){var record=d.record(resource,id,u);result.put("record",record);result.put("related",related(code,resource,record,u));
             if(resource.equals("students"))StudentProfileDetails.attach(d,record);
             if(code.equals("ContractSignature"))result.put("canWrite","SIGNATURE_REVIEW".equals(record.get("status"))&&record.get("signedScanFileId")!=null);
+            if(code.equals("EditTrainingContract"))result.put("canWrite",canWrite(code,u)&&TrainingWorkflows.isUnsentDraft(record));
             if(Set.of("contracts","tuition","deposits").contains(resource)){contractTemplate.attachRecord(record,u);result.put("canExportContract",pdfScreen(u)!=null&&permissions.codes(u).contains(pdfScreen(u)));}
             if(resource.equals("admissions")){
-                boolean canConsult=u.getRoleCode().equals("HR")&&!"NOT_PROCEEDING".equals(record.get("status"))&&!AdmissionProfiles.submitted(record)&&permissions.codes(u).contains("AdmissionConsultation");
+                boolean canConsult=u.getRoleCode().equals("HR")&&AdmissionProfiles.canEditCourse(record)&&!AdmissionProfiles.submitted(record)&&permissions.codes(u).contains("AdmissionConsultation");
                 result.put("canConsult",canConsult);if(code.equals("AdmissionConsultation"))result.put("canWrite",canConsult);
             }
             if(code.equals("ListAdmissionApplicationDetail")){
@@ -107,10 +116,12 @@ public class WorkspaceService {
                 boolean canUpload=u.getRoleCode().equals("HR")&&permissions.codes(u).contains("AdmissionConsultation");
                 result.put("canSubmitProfile",canUpload&&AdmissionProfiles.canSubmit(record));
                 result.put("canEditProfile",canUpload&&AdmissionProfiles.submitted(record));
-                result.put("canEditCourse",canUpload&&record.get("forwardedAt")==null);
+                result.put("canEditCourse",canUpload&&AdmissionProfiles.canEditCourse(record));
                 result.put("canEditEmail",canUpload&&TrainingWorkflows.canEditAdmissionEmail(record));
             }}
         else if(!Set.of("AddCourse","AddClass","AddTrainingContract","AddEquipmentRequest","AddAsset","SendNotification").contains(code)){
+            String listResource=code.equals("ListAssetRecovery")&&u.getRoleCode().equals("IT_SUPPORT")
+                    &&permissions.codes(u).contains("ListAssetIncident")?"recovery-loans":resource;
             long total;
             if(resource.equals("classes")&&year!=null){
                 if(year<1900||year>9999)throw invalid("year","Năm kế hoạch không hợp lệ");
@@ -135,16 +146,16 @@ public class WorkspaceService {
                 total=d.count("SELECT COUNT(*) FROM ("+query+") selected",start,finish,search);
                 long finalized=d.count("SELECT COUNT(*) FROM ("+query+") selected WHERE attendance_finalized=TRUE",start,finish,search),classes=d.count("SELECT COUNT(DISTINCT class_id) FROM ("+query+") selected",start,finish,search);
                 result.put("stats",List.of(Map.of("label","Buổi học trong kỳ","value",total),Map.of("label","Chưa chốt điểm danh","value",total-finalized),Map.of("label","Đã chốt điểm danh","value",finalized),Map.of("label","Lớp có lịch","value",classes)));
-            }else{result.put("items",d.page(resource,u,q,status,page));total=d.total(resource,u,q,status);}
+            }else{result.put("items",d.page(listResource,u,q,status,page));total=d.total(listResource,u,q,status);}
             result.put("total",total);result.put("page",page);result.put("totalPages",(total+24)/25);
             // Counts describe the same scoped/filter result, not the sample numbers from SVG.
-            if(!result.containsKey("stats"))result.put("stats",d.statistics(resource,u,q,status));
+            if(!result.containsKey("stats"))result.put("stats",d.statistics(listResource,u,q,status));
         }
         result.put("options",options(code,u,id));return result;
     }
     private boolean canWrite(String code,User u){return switch(u.getRoleCode()){
-        case "ADMIN"->Set.of("CourseSchedules","AddClass","EditClass","TimeTable_EditSession").contains(code);
-        case "MANAGER"->Set.of("AddTrainingContract","EditTrainingContract","ContractSignature","ClassDetail","EditStudentProfile","SendNotification","AutoAssignmentDetail","TrainingClosureDetail","TrainingClosureDetail_Ready","TrainingClosureDetail_Withdrawal","RecordWithdrawal").contains(code);
+        case "ADMIN"->Set.of("CourseSchedules","EditClass","TimeTable_EditSession").contains(code);
+        case "MANAGER"->Set.of("AddClass","AddTrainingContract","EditTrainingContract","ContractSignature","ClassDetail","EditStudentProfile","SendNotification","AutoAssignmentDetail","TrainingClosureDetail","TrainingClosureDetail_Ready","TrainingClosureDetail_Withdrawal","RecordWithdrawal").contains(code);
         case "HR"->code.equals("AdmissionConsultation");
         case "LECTURER"->Set.of("ClassAttendance","Attendance_Correction","ClassGradebook","AddEquipmentRequest").contains(code);
         case "ACCOUNTANT"->Set.of("ListPayment","PaymentDetail","PaymentDetail_Mismatch","PaymentInstruction","TuitionDetail","DepositRefund","AssetIncidentDetail_Accountant").contains(code);
@@ -168,7 +179,7 @@ public class WorkspaceService {
                     related.put("grades",d.rows("SELECT g.* FROM training_grades g JOIN training_enrollments e ON e.id=g.enrollment_id JOIN training_classes cl ON cl.id=e.class_id WHERE e.class_id=? AND (g.published_at IS NULL OR g.score IS NOT NULL) AND "
                             +learnerClassScope(u,"cl","e.student_id","e.contract_id")+" "+GRADEBOOK_GRADE_ORDER,key));
                 }}
-            case "sessions"->related.put("attendance",d.rows("SELECT e.student_id,"+StudentCode.sql("e.student_id")+" AS student_code,u.full_name AS student_name,a.id,a.status,a.note,a.version FROM training_enrollments e JOIN m_user u ON u.user_id=e.student_id JOIN training_classes cl ON cl.id=e.class_id LEFT JOIN training_attendance a ON a.student_id=e.student_id AND a.session_id=? WHERE e.class_id=? AND e.status='ACTIVE'"+(u.getRoleCode().equals("STUDENT")?" AND e.student_id="+u.id:"")+" AND "+learnerClassScope(u,"cl","e.student_id","e.contract_id")+" ORDER BY u.full_name",key,uuid(record.get("classId").toString())));
+            case "sessions"->related.put("attendance",d.rows("SELECT e.student_id,"+StudentCode.sql("e.student_id")+" AS student_code,u.full_name AS student_name,a.id,a.status,a.note,a.version,a.checked_in_at,a.check_in_method FROM training_enrollments e JOIN m_user u ON u.user_id=e.student_id JOIN training_classes cl ON cl.id=e.class_id LEFT JOIN training_attendance a ON a.student_id=e.student_id AND a.session_id=? WHERE e.class_id=? AND e.status='ACTIVE'"+(u.getRoleCode().equals("STUDENT")?" AND e.student_id="+u.id:"")+" AND "+learnerClassScope(u,"cl","e.student_id","e.contract_id")+" ORDER BY u.full_name",key,uuid(record.get("classId").toString())));
             case "contracts","tuition","deposits"->{
                 if(u.getRoleCode().equals("MANAGER"))related.put("signingHistory",signing.history(key));
                 if(u.getRoleCode().equals("MANAGER")&&record.get("consultationId")!=null)related.put("documents",profiles.documents(uuid(record.get("consultationId").toString())));
@@ -184,6 +195,14 @@ public class WorkspaceService {
             case "requests"->{
                 var loans=d.rows("SELECT l.id,a.code AS asset_code,a.name AS asset_name,l.received_at,l.receipt_evidence,l.return_status FROM equipment_loans l JOIN equipment_assets a ON a.id=l.asset_id WHERE l.request_id=?",key);
                 related.put("loans",loans);
+                if(record.get("previousLoanId")!=null){
+                    related.put("previousLoan",equipment.previousLoan(uuid(record.get("previousLoanId").toString())));
+                    var incident=d.rows("SELECT id,damage_percent,compensation_due,replacement_payment_required FROM equipment_incidents WHERE replacement_request_id=?",key);
+                    if(u.getRoleCode().equals("IT_SUPPORT")){
+                        related.put("equipmentDeposit",TrainingWorkflows.FIXED_EQUIPMENT_DEPOSIT);
+                        if(!incident.isEmpty())related.put("replacementIncident",incident.get(0));
+                    }
+                }
                 if(code.equals("EquipmentRequestDetail_IT")&&"NEW".equals(record.get("status")))
                     related.put("inventory",equipment.requestInventory(record));
                 if(code.equals("AssetHandover"))related.put("handover",equipment.handoverLimits(record,loans.size()));
@@ -191,8 +210,17 @@ public class WorkspaceService {
             case "loans"->{
                 if(u.getRoleCode().equals("IT_SUPPORT")&&Set.of("ListAssetDetail","Recovery_Withdrawal").contains(code)&&record.get("contractId")!=null){
                     finance.attachRefundReview(related,d.one("SELECT id,status,student_id,version FROM training_contracts WHERE id=?",uuid(record.get("contractId").toString())));
+                }
+                if(u.getRoleCode().equals("IT_SUPPORT")&&code.equals("AssetHandover_Receipt")&&record.get("requestId")!=null){
+                    var incidents=d.rows("SELECT id FROM equipment_incidents WHERE replacement_request_id=?",uuid(record.get("requestId").toString()));
+                    if(!incidents.isEmpty())related.put("replacementIncident",incidents.get(0));
                 }}
             case "closures"->related.put("conditions",training.closureConditions(record,u));
+            case "incidents"->{
+                if(code.equals("AssetIncidentDetail_Accountant")&&record.get("replacementRequestId")!=null
+                        &&!Boolean.TRUE.equals(record.get("replacementPaymentRequired")))
+                    related.put("availableDeposit",finance.availableDeposit(uuid(record.get("contractId").toString()),record.get("damagePercent")!=null));
+            }
             default->{}
         }
         return related;
@@ -203,13 +231,14 @@ public class WorkspaceService {
         if(resource(code).equals("classes")){SortedSet<Integer> years=new TreeSet<>(Comparator.reverseOrder());years.add(LocalDate.now(ZoneId.of("Asia/Ho_Chi_Minh")).getYear());for(var row:d.rows("SELECT DISTINCT plan_year FROM ("+d.base("classes",u)+") scoped WHERE plan_year IS NOT NULL"))years.add(((Number)row.get("planYear")).intValue());out.put("planYears",new ArrayList<>(years));}
         if(Set.of("contracts","tuition","deposits").contains(resource(code)))out.put("contractTemplate",contractTemplate.metadata());
         switch(code){
-            case "ListAdmissionApplicationDetail"->out.put("enrollmentCourses",AdmissionProfiles.ENROLLMENT_COURSES);
+            case "ListAdmissionApplicationDetail","AdmissionConsultation"->out.put("enrollmentCourses",AdmissionProfiles.ENROLLMENT_COURSES);
             case "AddClass"->{
                 out.put("classrooms",masters.choices("classrooms"));
                 out.put("courses",fixedCourses(null));out.put("lecturers",activeStaff(2));
             }
             case "EditClass"->out.put("lecturers",activeStaff(2));
             case "AddTrainingContract","EditTrainingContract"->{
+                out.put("fixedEquipmentDeposit",TrainingWorkflows.FIXED_EQUIPMENT_DEPOSIT);
                 out.put("enrollmentCourseCatalog",EnrollmentCourses.CATALOG);
                 Object currentAdmission=id==null?null:d.record("contracts",id,u).get("consultationId");
                 UUID admission=currentAdmission==null?null:uuid(currentAdmission.toString());
@@ -231,6 +260,7 @@ public class WorkspaceService {
                 out.put("classes",choices("classes",u));
                 out.put("students",d.rows("SELECT DISTINCT s.user_id AS id,s.full_name AS name,e.class_id FROM training_enrollments e JOIN m_user s ON s.user_id=e.student_id JOIN training_classes c ON c.id=e.class_id WHERE e.status='ACTIVE' AND e.academic_completed_at IS NULL AND e.academic_failed_at IS NULL AND "+classScope(u,"c")));
                 out.put("equipmentTypes",equipment.equipmentTypes(null));
+                out.put("previousLoans",equipment.replacementLoanChoices(u));
             }
             case "AddAsset","EditAsset"->out.put("equipmentTypes",equipment.equipmentTypes(id==null?null:uuid(id)));
             case "AssetHandover"->out.put("assets",id==null?List.of():equipment.handoverAssets(d.record("requests",id,u)));
@@ -287,6 +317,7 @@ public class WorkspaceService {
             case "ClassGradebook:save"->training.grades(requiredId,p,u,false);
             case "ClassGradebook:publish"->training.grades(requiredId,p,u,true);
             case "EquipmentRequestDetail_IT:prepare","EquipmentRequestDetail_IT:reject"->equipment.requestState(requiredId,p,u,action);
+            case "EquipmentRequestDetail_IT:confirm-damage","EquipmentRequestDetail_IT:resolve-loss"->equipment.confirmDamage(requiredId,p,u,action.equals("resolve-loss"));
             case "AssetDetail:complete-maintenance"->equipment.completeMaintenance(requiredId,p,u);
             case "ListAssetDetail:confirm","Recovery_Withdrawal:confirm"->{
                 var result=equipment.recover(requiredId,p,u);

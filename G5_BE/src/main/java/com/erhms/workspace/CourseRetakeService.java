@@ -63,7 +63,7 @@ public class CourseRetakeService {
                 VALUES (?,?,?,?,?,?)
                 """, offer, enrollmentId, source, student, original, reduced);
         training.notify(student, "Đăng ký học lại với 70% học phí",
-                "Bạn có thể đăng ký học lại khóa " + candidate.get("courseName") + " với 70% học phí gốc. Mở thông báo để chọn lớp và đăng ký.",
+                "Bạn có thể đăng ký học lại khóa " + EnrollmentCourses.currentName((String)candidate.get("courseName")) + " với 70% học phí gốc. Mở thông báo để chọn lớp và đăng ký.",
                 "StudentRetake", offer.toString(), actor);
     }
 
@@ -78,16 +78,22 @@ public class CourseRetakeService {
     public Map<String,Object> view(String id, User student) {
         role(student, "STUDENT");
         if (id == null) {
-            return Map.of("resource", "retakes", "canWrite", false, "items", data.rows(
-                    OFFER_FIELDS + "WHERE o.student_id=? ORDER BY o.offered_at DESC", student.id));
+            var offers=data.rows(OFFER_FIELDS + "WHERE o.student_id=? ORDER BY o.offered_at DESC", student.id);
+            offers.forEach(CourseRetakeService::updateCourseName);
+            return Map.of("resource", "retakes", "canWrite", false, "items", offers);
         }
         var offer = data.one(OFFER_FIELDS + "WHERE o.id=? AND o.student_id=?", uuid(id), student.id);
+        updateCourseName(offer);
         offer.put("retakePercent", RETAKE_PERCENT);
         var classes = offer.get("retakeContractId") == null
                 ? contracts.classes(sourceContract(offer), uuid(offer.get("originalClassId").toString()), student.id)
                 : List.<Map<String,Object>>of();
         return Map.of("resource", "retakes", "record", offer, "related", Map.of("classes", classes),
                 "canWrite", offer.get("retakeContractId") == null && !classes.isEmpty());
+    }
+
+    private static void updateCourseName(Map<String,Object> offer) {
+        offer.put("courseName",EnrollmentCourses.currentName((String)offer.get("courseName")));
     }
 
     public Map<String,Object> register(String id, Map<String,Object> input, User student) {

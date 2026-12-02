@@ -21,6 +21,9 @@ import static com.erhms.workspace.WorkflowData.uuid;
 public class EquipmentRequestFolders {
     private static final int PAGE_SIZE=25;
     private static final Set<String> STATUSES=Set.of("NEW","ACCEPTED","PREPARING","READY","DELIVERED","REJECTED");
+    static final String INITIAL_REQUEST="r.request_type='INITIAL'";
+    static final String OTHER_REQUEST="(r.request_type IS NULL OR r.request_type<>'INITIAL')";
+    private static final String HANDOVER_SCOPE="r.class_id IS NOT NULL AND r.student_id IS NOT NULL AND ";
     private static final String FOLDER_COLUMNS="""
             SELECT COALESCE(CAST(r.class_id AS VARCHAR),'unassigned') AS id,
                    COALESCE(c.code,'') AS class_code, COALESCE(c.name,'Chưa gắn lớp') AS class_name,
@@ -28,12 +31,13 @@ public class EquipmentRequestFolders {
                    COUNT(CASE WHEN r.status IN ('PREPARING','READY') THEN 1 END) AS accepted,
                    COUNT(CASE WHEN r.status='DELIVERED' THEN 1 END) AS delivered,
                    COUNT(CASE WHEN r.status='REJECTED' THEN 1 END) AS rejected,
+                   COUNT(CASE WHEN r.handover_document_number IS NOT NULL THEN 1 END) AS documents,
                    MAX(r.created_at) AS created_at
             FROM equipment_requests r
             LEFT JOIN training_classes c ON c.id=r.class_id
             """;
     private static final String FOLDER_GROUP=" GROUP BY r.class_id,c.code,c.name";
-    private static final String REQUEST_SEARCH=" AND LOWER(r.title||' '||COALESCE(r.student_name,'')||' '||COALESCE(r.student_code,'')) LIKE ? ESCAPE '!'";
+    private static final String REQUEST_SEARCH=" AND LOWER(r.title||' '||COALESCE(r.student_name,'')||' '||COALESCE(r.student_code,'')||' '||COALESCE(r.class_code,'')) LIKE ? ESCAPE '!'";
 
     private final WorkflowData data;
     private final EquipmentWorkflows equipment;
@@ -45,25 +49,39 @@ public class EquipmentRequestFolders {
 
     @Transactional(readOnly=true)
     public Map<String,Object> list(String q,int page) {
+        return folderList(q,page,INITIAL_REQUEST,false);
+    }
+
+    @Transactional(readOnly=true)
+    public Map<String,Object> handoverFolders(String q,int page) {
+        return folderList(q,page,HANDOVER_SCOPE+handoverStageCondition("ALL"),true);
+    }
+
+    private Map<String,Object> folderList(String q,int page,String scope,boolean handover) {
         validatePage(q,page);
         String grouped=FOLDER_COLUMNS;
         var args=new ArrayList<Object>();
         if(!q.isBlank()){
             grouped+="""
                     LEFT JOIN m_user student ON student.user_id=r.student_id
-                    """+FOLDER_GROUP+"""
+                    """+" WHERE "+scope+FOLDER_GROUP+"""
                      HAVING MAX(CASE WHEN LOWER(COALESCE(c.code,'')||' '||COALESCE(c.name,'')||' '||
                                   r.title||' '||COALESCE(student.full_name,'')) LIKE ? ESCAPE '!' THEN 1 ELSE 0 END)=1
                     """;
             args.add(searchPattern(q));
-        }else grouped+=FOLDER_GROUP;
+        }else grouped+=" WHERE "+scope+FOLDER_GROUP;
         String folders=" FROM ("+grouped+") folders";
         var metrics=data.one("""
                 SELECT COUNT(*) AS folder_count,COALESCE(SUM(total),0) AS total,COALESCE(SUM(pending),0) AS pending,
-                       COALESCE(SUM(accepted),0) AS accepted,COALESCE(SUM(delivered),0) AS delivered
+                       COALESCE(SUM(accepted),0) AS accepted,COALESCE(SUM(delivered),0) AS delivered,
+                       COALESCE(SUM(documents),0) AS documents
                 """+folders,args.toArray());
         long total=((Number)metrics.get("folderCount")).longValue();
-        var stats=List.of(Map.of("label","Tổng yêu cầu","value",metrics.get("total")),
+        var stats=handover?List.of(Map.of("label","Lớp có lượt bàn giao","value",total),
+                Map.of("label","Chờ bàn giao","value",metrics.get("accepted")),
+                Map.of("label","Đã bàn giao","value",metrics.get("delivered")),
+                Map.of("label","Biên bản đã cấp số","value",metrics.get("documents"))):
+                List.of(Map.of("label","Tổng yêu cầu cấp ban đầu","value",metrics.get("total")),
                 Map.of("label","Chờ tiếp nhận","value",metrics.get("pending")),
                 Map.of("label","Chờ bàn giao","value",metrics.get("accepted")),
                 Map.of("label","Đã bàn giao","value",metrics.get("delivered")));
@@ -78,7 +96,7 @@ public class EquipmentRequestFolders {
         validatePage(q,page);
         if(!status.isBlank()&&!STATUSES.contains(status))throw invalid("status","Trạng thái không hợp lệ.");
         UUID classId=classKey(id);
-        String classScope=classId==null?"r.class_id IS NULL":"r.class_id=?";
+        String classScope=(classId==null?"r.class_id IS NULL":"r.class_id=?")+" AND "+INITIAL_REQUEST;
         var args=new ArrayList<Object>();
         if(classId!=null)args.add(classId);
         var folder=data.one(FOLDER_COLUMNS+" WHERE "+classScope+FOLDER_GROUP,args.toArray());
@@ -98,17 +116,32 @@ public class EquipmentRequestFolders {
     }
 
     @Transactional(readOnly=true)
+    public Map<String,Object> otherRequests(String q,String status,String type,int page,User actor) {
+        validatePage(q,page);
+        boolean awaitingPayment=status.equals("COMPENSATION_PAYMENT_PENDING");
+        if(!status.isBlank()&&!awaitingPayment&&!STATUSES.contains(status))throw invalid("status","Trạng thái không hợp lệ.");
+        if(!Set.of("","SUPPLEMENT","REPLACEMENT","LOST_REPLACEMENT","DAMAGED_EXCHANGE","LEGACY").contains(type))
+            throw invalid("type","Loại yêu cầu không hợp lệ.");
+        var args=new ArrayList<Object>();
+        String requests=" FROM ("+data.base("requests",actor)+") r WHERE "+OTHER_REQUEST+requestSearch(q,args);
+        if(type.equals("LEGACY"))requests+=" AND r.request_type IS NULL";
+        else if(!type.isEmpty()){requests+=" AND r.request_type=?";args.add(type);}
+        if(awaitingPayment)requests+=" AND r.compensation_payment_pending=TRUE";
+        else if(status.equals("ACCEPTED"))requests+=" AND r.status IN ('PREPARING','READY')";
+        else if(!status.isBlank()){requests+=" AND r.status=?";args.add(status);}
+        long total=data.count("SELECT COUNT(*)"+requests,args.toArray());
+        args.add(PAGE_SIZE*page);
+        var items=data.rows("SELECT r.*"+requests+" ORDER BY r.created_at DESC,r.id LIMIT "+PAGE_SIZE+" OFFSET ?",args.toArray());
+        return Map.of("items",items,"total",total,"page",page,"size",PAGE_SIZE,"totalPages",pages(total));
+    }
+
+    @Transactional(readOnly=true)
     public Map<String,Object> learners(String id,String q,String stage,int page,User actor) {
         validatePage(q,page);
         UUID classId=classKey(id);
         if(classId==null)throw invalid("id","Chọn thư mục lớp để xem học viên bàn giao.");
-        String stageCondition=switch(stage){
-            case "HANDOVER"->"r.status IN ('PREPARING','READY')";
-            case "DELIVERED"->"r.status='DELIVERED'";
-            case "ALL"->"r.status IN ('PREPARING','READY','DELIVERED')";
-            default->throw invalid("stage","Giai đoạn bàn giao không hợp lệ.");
-        };
-        var folder=data.one(FOLDER_COLUMNS+" WHERE r.class_id=?"+FOLDER_GROUP,classId);
+        String stageCondition=handoverStageCondition(stage);
+        var folder=data.one(FOLDER_COLUMNS+" WHERE r.class_id=? AND "+HANDOVER_SCOPE+handoverStageCondition("ALL")+FOLDER_GROUP,classId);
         var args=new ArrayList<Object>();
         args.add(classId);
         String requests=" FROM ("+data.base("requests",actor)+") r WHERE r.class_id=? AND r.student_id IS NOT NULL AND "+stageCondition;
@@ -146,7 +179,16 @@ public class EquipmentRequestFolders {
         return ((Number)request.get("studentId")).longValue();
     }
 
-    private static String requestSearch(String q,List<Object> args) {
+    static String handoverStageCondition(String stage) {
+        return switch(stage){
+            case "HANDOVER"->"r.status IN ('PREPARING','READY')";
+            case "DELIVERED"->"r.status='DELIVERED'";
+            case "ALL"->"r.status IN ('PREPARING','READY','DELIVERED')";
+            default->throw invalid("stage","Giai đoạn bàn giao không hợp lệ.");
+        };
+    }
+
+    static String requestSearch(String q,List<Object> args) {
         if(q.isBlank())return "";
         args.add(searchPattern(q));
         return REQUEST_SEARCH;
@@ -156,7 +198,7 @@ public class EquipmentRequestFolders {
         return id.equals("unassigned")?null:uuid(id);
     }
 
-    private static void validatePage(String q,int page) {
+    static void validatePage(String q,int page) {
         if(q.length()>200||page<0||page>100000)throw invalid("filter","Bộ lọc không hợp lệ.");
     }
 

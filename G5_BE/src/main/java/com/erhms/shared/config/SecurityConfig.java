@@ -49,6 +49,7 @@ public class SecurityConfig {
                         .requestMatchers("/api/auth/csrf", "/api/system/branding", "/actuator/health", "/error").permitAll()
                         .requestMatchers(HttpMethod.POST, "/api/public/consultations").permitAll()
                         .requestMatchers(HttpMethod.GET,"/api/public/training-courses","/api/public/training-courses/*").permitAll()
+                        .requestMatchers(HttpMethod.GET,"/api/public/certificates/*").permitAll()
                         .requestMatchers(HttpMethod.POST, "/api/auth/password-reset/request", "/api/auth/password-reset/verify",
                                 "/api/auth/password-reset/complete").permitAll()
                         .requestMatchers("/api/admin/**").authenticated()

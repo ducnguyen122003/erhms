@@ -2,8 +2,8 @@
 .admission-dashboard-switch button{min-height:42px}
 .admission-dashboard-switch .is-active{box-shadow:0 0 0 2px #155d4714}
 .admission-enrollment-tabs{display:flex;gap:8px;border-bottom:1px solid #dce7df;margin-bottom:24px}
-.admission-enrollment-tabs button{background:transparent;color:#71857b;border-radius:6px 6px 0 0;border:0;border-bottom:3px solid transparent;padding:13px 18px;font-size:12px}
-.admission-enrollment-tabs button[aria-selected=true]{color:#155d47;border-bottom-color:#155d47;background:#edf5f0}
+.admission-enrollment-tabs button{background:transparent;color:#000;border-radius:6px 6px 0 0;border:0;border-bottom:3px solid transparent;padding:13px 18px;font-size:12px}
+.admission-enrollment-tabs button[aria-selected=true]{color:#000;border-bottom-color:#155d47;background:#edf5f0}
 .admission-enrollment-tabs button span{padding:3px 7px;background:#e7efea;border-radius:5px;font-size:11px}
 .screen-toolbar.admission-dashboard-toolbar{grid-template-columns:minmax(0,2.4fr) minmax(180px,1fr) auto}
 .screen-toolbar.admission-dashboard-toolbar.has-no-filter{grid-template-columns:minmax(0,1fr) auto}
@@ -15,7 +15,7 @@
 .admission-forward-missing{color:#ad7b2a!important}
 .admission-forward-dialog ul{margin:15px 0 0;padding:0;list-style:none;display:grid;gap:8px;max-height:35vh;overflow-y:auto}
 .admission-forward-dialog li{background:#f5f9f6;border:1px solid #e0e9e3;border-radius:6px;padding:9px 12px}
-.admission-forward-dialog li small{display:block;color:#71857b;font-size:11px;overflow-wrap:anywhere}
+.admission-forward-dialog li small{display:block;color:#000;font-size:11px;overflow-wrap:anywhere}
 .admission-dashboard-table{white-space:normal}
 .admission-dashboard-table td:first-child{width:23%}
 .admission-dashboard-table td{min-width:120px}

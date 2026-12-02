@@ -47,12 +47,22 @@ class ContractPdfRendererTest {
         assertEquals("%PDF-",new String(bytes,0,5,StandardCharsets.US_ASCII));
         try(var document=Loader.loadPDF(bytes)){
             String extracted=new PDFTextStripper().getText(document),full=normalized(extracted);
+            var lines=extracted.lines().map(ContractPdfRendererTest::normalized).toList();
+            for(String field:List.of("Điện thoại: 0912345678","Email: anhduc@example.test",
+                    "Chủ tài khoản: "+data.get("centerBankAccountHolder"),"Ngân hàng: "+data.get("centerBankName"),
+                    "Người liên hệ khi cần: Nguyễn Văn A","Quan hệ: Bố"))
+                assertTrue(lines.contains(normalized(field)),"Field should have its own line: "+field);
+            assertEquals(2,lines.stream().filter(line->line.startsWith("Email:")).count());
+            assertTrue(extracted.contains("02/01/2000"));
             assertTrue(full.contains(normalized("Nguyễn Anh Đức")));assertTrue(full.contains(normalized(EnrollmentCourses.NAMES.get(0))));
             assertTrue(extracted.contains("13.500.000"));assertTrue(extracted.contains("500.000"));
             assertTrue(extracted.contains("3419120803"));assertTrue(full.contains(normalized("BIDV - PGD Hàm Yên")));
             assertFalse(extracted.contains("999912082003"));assertFalse(extracted.contains("MB Bank"));
             assertTrue(full.contains(normalized("Ưu tiên lịch học buổi tối theo thỏa thuận.")));assertFalse(full.contains(normalized("Nội dung lịch thanh toán cũ không được xuất.")));
             assertTrue(full.contains(normalized("Mười bốn triệu đồng")));assertFalse(full.contains("PHỤLỤC03TIẾPTHEO"));
+            assertFalse(full.contains(normalized("Học vụ:")));assertFalse(full.contains(normalized("Kế toán:")));
+            assertFalse(full.contains(normalized("Bộ phận thiết bị:")));
+            assertTrue(full.contains(normalized("Email/địa chỉ tiếp nhận:")));
             assertFalse(extracted.contains("${"));assertTrue(document.getNumberOfPages()>=4);
             try(var source=new ClassPathResource("contracts/BK_VTCOMS_Hop_dong_dao_tao_nghe.docx").getInputStream()){
                 var body=(Element)xml(documentXml(source.readAllBytes())).getElementsByTagNameNS(W,"body").item(0);

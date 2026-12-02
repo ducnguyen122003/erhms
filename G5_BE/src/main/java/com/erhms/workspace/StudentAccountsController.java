@@ -50,6 +50,11 @@ public class StudentAccountsController {
         return service.list(q,page,size,stage);
     }
 
+    @GetMapping("/contract-queue")
+    public Map<String,Object> contractQueue(@RequestParam(defaultValue="") String q,@RequestParam(defaultValue="0") int page) {
+        return service.contractQueue(q,page);
+    }
+
     @PostMapping("/batch")
     public StudentAccountBatchService.Result createBatch(@RequestBody Map<String,Object> input,HttpServletRequest request) {
         request.setAttribute("workflow.action","STUDENT_ACCOUNTS_BATCH_CREATE");

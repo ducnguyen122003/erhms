@@ -780,7 +780,7 @@
     "variant": "Màn hình chính",
     "kind": "detail",
     "functionCode": "ListAdmissionApplicationDetail",
-    "description": "Chọn khóa học, cập nhật email và tiếp nhận giấy tờ của học viên.",
+    "description": "Ghi nhận tư vấn và tiếp nhận giấy tờ của học viên.",
     "tabs": [
       "Thông tin đăng ký",
       "Lịch sử xử lý",
@@ -803,7 +803,7 @@
     "variant": "Popup ghi nhận tư vấn mở từ chi tiết đăng ký",
     "kind": "form",
     "functionCode": "AdmissionConsultation",
-    "description": "Ghi nhận nội dung tư vấn, ngày hẹn nộp hồ sơ hoặc lý do không tiếp tục theo kết quả đã chọn.",
+    "description": "Cập nhật khóa học, email và lịch hẹn nộp hồ sơ trong cùng lượt tư vấn.",
     "notes": [
       "Ngày hẹn nộp hồ sơ hoặc lý do không tiếp tục là bắt buộc theo kết quả đã chọn.",
       "Lưu lịch sử từng lần tư vấn; có thể ghi lịch liên hệ lại khi cần tư vấn thêm."
@@ -1521,7 +1521,7 @@
     "proposedRoles": [],
     "public": false,
     "scope": "Kế hoạch lớp dùng chung của trung tâm; hồ sơ học viên được quản lý theo phân công riêng.",
-    "actions": "Admin lập kế hoạch lớp theo từng năm. Quản lý học viên theo dõi danh sách đã xếp và xử lý hồ sơ chưa được xếp tự động.",
+    "actions": "Học vụ tạo lớp theo kế hoạch năm, theo dõi danh sách đã xếp và xử lý hồ sơ chưa được xếp tự động.",
     "variant": "Màn hình chính",
     "kind": "list",
     "functionCode": "ListClass",
@@ -1584,12 +1584,12 @@
     "fe": "FE-09",
     "title": "Tạo lớp học",
     "roles": [
-      "ADMIN"
+      "MANAGER"
     ],
     "proposedRoles": [],
     "public": false,
     "scope": "Kế hoạch lớp của trung tâm theo từng năm.",
-    "actions": "Admin chọn khóa học, giảng viên bắt buộc, phòng và lịch cố định để tạo toàn bộ buổi học.",
+    "actions": "Học vụ chọn khóa học, giảng viên, phòng và lịch cố định để tạo các buổi học.",
     "variant": "Màn hình chính",
     "kind": "form",
     "functionCode": "AddClass",
@@ -2138,12 +2138,7 @@
     "proposedRoles": [],
     "public": false,
     "scope": "Lớp, buổi dạy và học viên thuộc phân công; yêu cầu thiết bị trong phạm vi phụ trách.",
-    "actions": [
-      [
-        "Xem lịch sử xử lý",
-        "ListEquipmentRequest"
-      ]
-    ],
+    "actions": [],
     "variant": "Biến thể theo vai trò của EquipmentRequestDetail",
     "kind": "detail",
     "functionCode": "EquipmentRequestDetail_Lecturer",
@@ -2194,11 +2189,11 @@
     "proposedRoles": [],
     "public": false,
     "scope": "Tài sản, yêu cầu từ Lecturer, bàn giao, thu hồi, bảo trì và sự cố được bộ phận IT xử lý.",
-    "actions": "IT kiểm tra tồn kho và tiếp nhận yêu cầu theo thư mục lớp, sau đó bàn giao cho từng học viên.",
+    "actions": "IT tiếp nhận yêu cầu cấp ban đầu theo lớp hoặc xử lý từng yêu cầu thiết bị khác.",
     "variant": "Biến thể của ListEquipmentRequest cho IT",
     "kind": "list",
     "functionCode": "ListEquipmentRequest_IT",
-    "description": "Tiếp nhận theo thư mục lớp và theo dõi bàn giao cho từng học viên.",
+    "description": "Tiếp nhận yêu cầu cấp ban đầu theo lớp và xử lý các yêu cầu thiết bị khác.",
     "headers": [
       "YÊU CẦU / NGƯỜI TẠO",
       "LỚP",
@@ -2212,6 +2207,26 @@
       "Tất cả trạng thái"
     ],
     "sections": []
+  },
+  {
+    "code": "ListOtherEquipmentRequests_IT",
+    "fe": "FE-13B",
+    "title": "Yêu cầu khác",
+    "roles": ["IT_SUPPORT"],
+    "public": false,
+    "kind": "list",
+    "functionCode": "ListEquipmentRequest_IT",
+    "description": "Xử lý từng yêu cầu bổ sung, cấp lại hoặc đổi thiết bị."
+  },
+  {
+    "code": "EquipmentHandoverDashboard",
+    "fe": "FE-13C",
+    "title": "Bàn giao thiết bị",
+    "roles": ["IT_SUPPORT"],
+    "public": false,
+    "kind": "list",
+    "functionCode": "ListEquipmentRequest_IT",
+    "description": "Theo dõi bàn giao theo lớp, tạo biên bản Word và tra cứu biên bản đã ký."
   },
   {
     "code": "AssetHandover",
@@ -3541,17 +3556,122 @@
     "proposedRoles": [],
     "public": false,
     "scope": "Bốn khóa đào tạo cố định và kế hoạch lịch học riêng từng năm của trung tâm.",
-    "actions": "Admin chọn khóa, năm kế hoạch, giảng viên và phòng học để lập lịch lớp cố định dùng chung cho các quản lý học viên.",
+    "actions": "Admin xem kế hoạch lớp theo khóa và điều chỉnh giảng viên, sĩ số hoặc trạng thái lớp.",
     "variant": "Màn hình chính",
     "kind": "course_schedules",
     "functionCode": "CourseSchedules",
     "description": "Chọn một trong bốn khóa đào tạo để cấu hình lịch học theo từng năm.",
-    "action": [
-      "Thêm kế hoạch lớp",
-      "AddClass"
-    ],
     "target": "ClassDetail",
     "edit": "EditClass",
+    "sections": []
+  },
+  {
+    "code": "FaceEnrollment",
+    "fe": "FE-11A",
+    "title": "Đăng ký khuôn mặt",
+    "roles": [
+      "HR"
+    ],
+    "proposedRoles": [],
+    "public": false,
+    "scope": "Tuyển sinh đăng ký khuôn mặt cho tài khoản học viên.",
+    "actions": "Tải một ảnh chân dung hoặc quét camera để đăng ký khuôn mặt một lần cho mỗi tài khoản học viên.",
+    "variant": "Màn hình chính",
+    "kind": "list",
+    "functionCode": "FaceEnrollment",
+    "description": "Đăng ký khuôn mặt cho học viên để điểm danh bằng camera.",
+    "sections": []
+  },
+  {
+    "code": "FaceAttendance",
+    "fe": "FE-11B",
+    "title": "Điểm danh khuôn mặt",
+    "roles": [
+      "LECTURER"
+    ],
+    "proposedRoles": [],
+    "public": false,
+    "scope": "Buổi học thuộc lớp được phân công và chưa chốt điểm danh.",
+    "actions": "Giảng viên mở camera; học viên nhìn vào camera để được ghi nhận Có mặt / Đi muộn kèm tiếng bíp xác nhận. Việc chốt điểm danh vẫn thực hiện ở màn Điểm danh theo buổi học.",
+    "variant": "Màn hình chính",
+    "kind": "list",
+    "functionCode": "FaceAttendance",
+    "description": "Chọn buổi học và điểm danh học viên bằng nhận diện khuôn mặt.",
+    "sections": []
+  },
+  {
+    "code": "AttendanceReport",
+    "fe": "FE-11C",
+    "title": "Thống kê chuyên cần",
+    "roles": [
+      "LECTURER",
+      "MANAGER"
+    ],
+    "proposedRoles": [],
+    "public": false,
+    "scope": "Lớp được phân công (giảng viên) hoặc học viên thuộc phạm vi quản lý (quản lý học viên).",
+    "actions": "Xem tổng hợp có mặt, đi muộn, vắng theo học viên và theo buổi; đánh dấu học viên vắng nhiều và số email nhắc đi học đã gửi và xuất Excel.",
+    "variant": "Màn hình chính",
+    "kind": "list",
+    "functionCode": "AttendanceReport",
+    "description": "Thống kê điểm danh cuối môn học theo từng lớp.",
+    "sections": []
+  },
+  {
+    "code": "StudentCheckIn",
+    "fe": "FE-11D",
+    "title": "Điểm danh bằng mã",
+    "roles": [
+      "STUDENT"
+    ],
+    "proposedRoles": [],
+    "public": false,
+    "scope": "Buổi học hôm nay của các lớp học viên đang theo học.",
+    "actions": "Học viên nhập mã 6 ký tự do giảng viên cung cấp trong buổi học, sau đó quét khuôn mặt để hệ thống xác minh đúng người và ghi nhận Có mặt / Đi muộn.",
+    "variant": "Màn hình chính",
+    "kind": "list",
+    "functionCode": "StudentCheckIn",
+    "description": "Tự điểm danh bằng mã của buổi học và khuôn mặt của chính học viên.",
+    "sections": []
+  },
+  {
+    "code": "StudentCertificates",
+    "fe": "FE-12A",
+    "title": "Chứng chỉ",
+    "roles": [
+      "STUDENT"
+    ],
+    "proposedRoles": [],
+    "public": false,
+    "scope": "Các khóa học của chính học viên.",
+    "actions": "Học viên xem, in hoặc lưu PDF chứng chỉ của các khóa đã được Quản lý xác nhận hoàn thành. Khóa đang học, không đạt hoặc đã thôi học không được cấp chứng chỉ.",
+    "variant": "Màn hình chính",
+    "kind": "list",
+    "functionCode": "StudentCertificates",
+    "description": "Chứng chỉ hoàn thành khóa học được cấp khi học viên đạt điều kiện tốt nghiệp.",
+    "sections": []
+  },
+  {
+    "code": "CertificateVerify",
+    "fe": "FE-03",
+    "title": "Xác minh chứng chỉ",
+    "roles": [
+      "ADMIN",
+      "LECTURER",
+      "STUDENT",
+      "ACCOUNTANT",
+      "IT_SUPPORT",
+      "MANAGER",
+      "HR"
+    ],
+    "proposedRoles": [],
+    "public": true,
+    "scope": "Thông tin công khai; chỉ hiển thị nội dung in trên chứng chỉ khi có đúng mã xác minh.",
+    "actions": "Bất kỳ ai có mã xác minh (quét mã QR trên chứng chỉ) đều kiểm tra được chứng chỉ do trung tâm cấp.",
+    "variant": "Trang xác minh công khai",
+    "kind": "public",
+    "functionCode": "CertificateVerify",
+    "description": "Kiểm tra tính hợp lệ của chứng chỉ hoàn thành khóa học.",
     "sections": []
   }
 ]

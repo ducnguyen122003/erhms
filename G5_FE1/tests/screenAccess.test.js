@@ -17,19 +17,38 @@ test('only managers can open and discover student account provisioning, with an 
  assert.equal(screenRoute(path).screen.code,code);
  assert.notEqual(screens[code].fe,screens.ListStudent.fe);
 });
+test('training contracts and student account provisioning lead the manager sidebar',()=>{
+ const user={role:'MANAGER',roleId:6};
+ assert.deepEqual(screenNavigation(user,grants(user.role)).slice(0,2).map(item=>item.code),['ListTrainingContract','ListStudentAccount']);
+});
 test('all enabled workspace and public screens have implementations',()=>{
- assert.equal(Object.keys(screens).length,127);
+ assert.equal(Object.keys(screens).length,135);
  let business=0,pages=0;
  for(const screen of Object.values(screens)){
   if(screen.code===screen.functionCode&&!screen.public&&screen.roles.length>0){assert.ok(fs.existsSync(new URL('../src/screens/pages/'+screen.code+'.jsx',import.meta.url)),screen.code);business++;}
   else if(screen.public&&screen.fe==='FE-03'){assert.ok(fs.existsSync(new URL('../src/screens/public/'+screen.code+'.jsx',import.meta.url)));pages++;}
   else assert.ok(screenPath(screen.code).startsWith('/'));
  }
- assert.equal(business,85);assert.equal(pages,9);
+ assert.equal(business,90);assert.equal(pages,10);
 });
 test('screen access matches the current seven role totals including public and shared screens',()=>{
- const totals=[35,30,27,41,38,47,26];
+ const totals=[35,33,30,42,41,50,28];
  roles.forEach((role,index)=>{const user={role,roleId:index+1};assert.equal(Object.keys(screens).filter(code=>canScreen(code,user,grants(role))).length,totals[index],role);});
+});
+test('IT intake pages share one menu entry and handover keeps its own entry',()=>{
+ const support={role:'IT_SUPPORT',roleId:5},permissions=['ListEquipmentRequest_IT'];
+ const screens=['ListEquipmentRequest_IT','ListOtherEquipmentRequests_IT','EquipmentHandoverDashboard'];
+ assert.deepEqual(screenNavigation(support,permissions).map(({code,label})=>[code,label]),[
+  ['ListEquipmentRequest_IT','Tiếp nhận yêu cầu thiết bị'],['EquipmentHandoverDashboard','Bàn giao thiết bị']
+ ]);
+ for(const [index,taskKey] of ['pending','otherRequests','handovers'].entries()){
+  const code=screens[index],path=screenPath(code);
+  assert.equal(dashboardLink(support,{taskKey},permissions),path);
+  assert.equal(workspaceRoute(path,support,permissions),'screen');
+  assert.equal(workspaceRoute(path,support,[]),'forbidden');
+  assert.equal(canScreen(code,{role:'MANAGER'},permissions),false);
+  assert.ok(fs.existsSync(new URL('../src/screens/pages/'+code+'.jsx',import.meta.url)));
+ }
 });
 test('initial equipment requests share the lecturer menu and require both existing permissions',()=>{
  const initial='InitialEquipmentRequests',list='ListEquipmentRequest',create='AddEquipmentRequest';
@@ -44,20 +63,30 @@ test('initial equipment requests share the lecturer menu and require both existi
  assert.equal(canScreen(list,lecturer,[list]),true);
  assert.deepEqual(screenNavigation(lecturer,[list,create]).map(item=>item.code),[list]);
 });
+test('IT recovery and incidents share a menu entry while either individual grant still works',()=>{
+ const support={role:'IT_SUPPORT',roleId:5},accountant={role:'ACCOUNTANT',roleId:4};
+ const recovery='ListAssetRecovery',incidents='ListAssetIncident',functions=[recovery,incidents];
+ assert.deepEqual(screenNavigation(support,functions).map(({code,label})=>[code,label]),[[recovery,'Thu hồi & sự cố thiết bị']]);
+ for(const [taskKey,code] of [['returns',recovery],['incidents',incidents]]){
+  assert.equal(dashboardLink(support,{taskKey},functions),screenPath(code));
+  assert.deepEqual(screenNavigation(support,[code]).map(item=>item.code),[code]);
+ }
+ assert.deepEqual(screenNavigation(accountant,functions).map(item=>item.code),[incidents,recovery]);
+});
 test('proposed rights and grants outside the declared role do not enable business screens',()=>{
  for(const role of ['ADMIN','LECTURER','HR'])assert.equal(canScreen('SendNotification',{role},['SendNotification']),false);
  assert.equal(canScreen('AssetDetail',{role:'LECTURER'},['AssetDetail']),false);
  assert.equal(canScreen('HistoryAssetAssignment',{role:'ACCOUNTANT'},['HistoryAssetAssignment']),false);
  assert.equal(canScreen('AssetIncidentDetail',{role:'MANAGER'},['AssetIncidentDetail']),false);
 });
-test('class creation requires an Admin role and its own grant independently of class viewing',()=>{
+test('class creation requires the Manager role and its own grant independently of class viewing',()=>{
  const path=screenPath('AddClass');
  assert.equal(path,'/screens/AddClass');
  assert.equal(screens.CourseSchedules.roles.includes('ADMIN'),true);
  assert.equal(screenRoute(path).screen.code,'AddClass');
  for(const [index,role] of roles.entries()){
   const user={roleId:index+1,role};
-  assert.equal(workspaceRoute(path,user,['AddClass']),role==='ADMIN'?'screen':'forbidden',role);
+  assert.equal(workspaceRoute(path,user,['AddClass']),role==='MANAGER'?'screen':'forbidden',role);
   assert.equal(workspaceRoute(path,user,['ListClass','ClassDetail']),'forbidden',role);
  }
 });
@@ -68,7 +97,7 @@ test('managers can view class plans and calendars while only Admin can edit them
  }
  assert.equal(canScreen('ListClass',{role:'ADMIN'},['ListClass']),false);
  assert.equal(canScreen('ListClass',{role:'MANAGER'},['ListClass']),true);
- for(const code of ['AddClass','EditClass','TimeTable_EditSession','TimeTable_Conflict']){
+ for(const code of ['EditClass','TimeTable_EditSession','TimeTable_Conflict']){
   assert.equal(canScreen(code,{role:'ADMIN'},[code]),true);
   assert.equal(canScreen(code,{role:'MANAGER'},[code]),false);
  }
