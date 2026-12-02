@@ -25,7 +25,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @AutoConfigureMockMvc @ActiveProfiles("test") @Transactional
 class AdmissionDashboardsIntegrationTest {
     static final String INTAKE="ListAdmissionApplication",ENROLLMENT="ListAdmissionEnrollment";
-    static final List<String> TYPES=List.of("IDENTITY_CARD","CURRICULUM_VITAE","BIRTH_CERTIFICATE","ID_PHOTO","APPLICATION_FORM");
+    static final List<String> TYPES=List.of("IDENTITY_CARD","BIRTH_CERTIFICATE","CURRICULUM_VITAE","ID_PHOTO","HEALTH_CERTIFICATE","HIGH_SCHOOL_DIPLOMA");
+    static final int COMPLETE=TYPES.size();
     @Autowired MockMvc mvc;@Autowired JdbcTemplate jdbc;@Autowired ObjectMapper json;@Autowired UserRepository users;@Autowired RoleRepository roles;
     User hr,otherHr,manager,student;String term;
     User actor(String role){var user=new User();user.email=UUID.randomUUID()+"@dashboards.test";user.fullName="Kiểm thử "+role;user.passwordHash="fixture";user.role=roles.findByCode(role).orElseThrow();return users.saveAndFlush(user);}
@@ -33,7 +34,7 @@ class AdmissionDashboardsIntegrationTest {
     UUID admission(User owner,String status,int count){
         UUID id=UUID.randomUUID();jdbc.update("INSERT INTO consultation_registrations(id,full_name,phone,email,program_name,contact_time,created_date) VALUES (?,?,'0912345678',?,'Khóa điện','any',CURRENT_TIMESTAMP)",id,term+" Học viên",id+"@gmail.com");
         jdbc.update("INSERT INTO consultation_followups(id,consultation_id,assigned_to,status,profile_submitted_at) VALUES (?,?,?,?,?)",UUID.randomUUID(),id,owner==null?null:owner.id,status,count>0?java.time.OffsetDateTime.now():null);
-        for(int index=0;index<count;index++)document(id,TYPES.get(index%5));return id;
+        for(int index=0;index<count;index++)document(id,TYPES.get(index%TYPES.size()));return id;
     }
     void document(UUID admission,String type){UUID file=UUID.randomUUID();byte[] bytes="%PDF-1.4".getBytes(StandardCharsets.US_ASCII);jdbc.update("INSERT INTO workflow_files(id,uploaded_by,filename,content_type,file_size,file_data) VALUES (?,?,'scan.pdf','application/pdf',?,?)",file,hr.id,bytes.length,bytes);jdbc.update("INSERT INTO admission_profile_documents(id,consultation_id,document_type,file_id,submitted_by) VALUES (?,?,?,?,?)",UUID.randomUUID(),admission,type,file,hr.id);}
     UUID contract(UUID admission,String status,boolean handedOver,int due,int paid){
@@ -51,20 +52,20 @@ class AdmissionDashboardsIntegrationTest {
     JsonNode row(String code,UUID id)throws Exception{for(var item:tracking("").path("items"))if(item.path("id").asText().equals(id.toString()))return item;throw new AssertionError("Missing "+id);}
 
     @Test void dashboardsPartitionByFiveDistinctDocumentTypesRespectOwnershipAndMoveAfterEdits()throws Exception{
-        UUID fresh=admission(null,"NEW",0),counseling=admission(hr,"NEEDS_COUNSELING",0),appointment=admission(hr,"DOCUMENT_APPOINTMENT",0),partial=admission(hr,"PROFILE_PENDING",2),complete=admission(hr,"PROFILE_PENDING",5),stopped=admission(hr,"NOT_PROCEEDING",0);
-        UUID foreign=admission(otherHr,"PROFILE_PENDING",5);admission(otherHr,"NEW",0);
+        UUID fresh=admission(null,"NEW",0),counseling=admission(hr,"NEEDS_COUNSELING",0),appointment=admission(hr,"DOCUMENT_APPOINTMENT",0),partial=admission(hr,"PROFILE_PENDING",2),complete=admission(hr,"PROFILE_PENDING",COMPLETE),stopped=admission(hr,"NOT_PROCEEDING",0);
+        UUID foreign=admission(otherHr,"PROFILE_PENDING",COMPLETE);admission(otherHr,"NEW",0);
         assertEquals(Set.of(fresh.toString(),counseling.toString(),appointment.toString(),partial.toString(),stopped.toString()),ids(list(INTAKE,"")));
         assertEquals(Set.of(complete.toString()),ids(list(ENROLLMENT,"")));assertFalse(ids(list(ENROLLMENT,"")).contains(foreign.toString()));
         var stats=list(INTAKE,"").path("stats");assertEquals(5,stats.get(0).path("value").asInt());assertEquals(2,stats.get(1).path("value").asInt());assertEquals(1,stats.get(2).path("value").asInt());assertEquals(1,stats.get(3).path("value").asInt());
         document(partial,"IDENTITY_CARD");assertEquals(1,list(ENROLLMENT,"").path("total").asInt());
-        for(String type:TYPES.subList(2,5))document(partial,type);
+        for(String type:TYPES.subList(2,TYPES.size()))document(partial,type);
         assertEquals(Set.of(partial.toString(),complete.toString()),ids(list(ENROLLMENT,"")));assertFalse(ids(list(INTAKE,"")).contains(partial.toString()));
         jdbc.update("DELETE FROM admission_profile_documents WHERE consultation_id=? AND document_type='ID_PHOTO'",partial);
         assertTrue(ids(list(INTAKE,"DOCUMENTS_INCOMPLETE")).contains(partial.toString()));assertEquals(Set.of(complete.toString()),ids(list(ENROLLMENT,"")));
     }
 
     @Test void enrollmentTracksContractsAccountsAndConfirmedTuitionWithoutPublishingUnhandedOverAmounts()throws Exception{
-        UUID noContract=admission(hr,"PROFILE_PENDING",5),draft=admission(hr,"CONTRACTED",5),signed=admission(hr,"PROFILE_CREATED",5),partial=admission(hr,"PROFILE_CREATED",5),paid=admission(hr,"PROFILE_CREATED",5);
+        UUID noContract=admission(hr,"PROFILE_PENDING",COMPLETE),draft=admission(hr,"CONTRACTED",COMPLETE),signed=admission(hr,"PROFILE_CREATED",COMPLETE),partial=admission(hr,"PROFILE_CREATED",COMPLETE),paid=admission(hr,"PROFILE_CREATED",COMPLETE);
         jdbc.update("UPDATE consultation_followups SET forwarded_at=CURRENT_TIMESTAMP,forwarded_by=? WHERE consultation_id=?",hr.id,noContract);
         contract(draft,"DRAFT",false,9000,0);contract(signed,"SIGNED",false,5000,0);contract(partial,"ACTIVE",true,1000,400);contract(paid,"ACTIVE",true,1000,1000);
         for(UUID id:List.of(signed,partial,paid))jdbc.update("UPDATE consultation_followups SET profile_student_id=? WHERE consultation_id=?",student.id,id);
@@ -82,18 +83,18 @@ class AdmissionDashboardsIntegrationTest {
     }
 
     @Test void multipleContractsNeverDuplicateApplicantsAndOverpaymentDoesNotCoverAnotherContract()throws Exception{
-        UUID id=admission(hr,"CONTRACTED",5);contract(id,"CANCELLED",true,9999,0);contract(id,"DRAFT",false,10000,0);contract(id,"ACTIVE",true,1000,1300);contract(id,"ACTIVE",true,1000,0);
+        UUID id=admission(hr,"CONTRACTED",COMPLETE);contract(id,"CANCELLED",true,9999,0);contract(id,"DRAFT",false,10000,0);contract(id,"ACTIVE",true,1000,1300);contract(id,"ACTIVE",true,1000,0);
         var view=tracking("");assertEquals(1,view.path("total").asInt());assertEquals(1,view.path("items").size());
         var row=view.path("items").get(0);assertEquals(3,row.path("contractCount").asInt());assertEquals(1,row.path("unsignedContractCount").asInt());assertEquals(2000,row.path("tuitionDue").asInt());assertEquals(1000,row.path("tuitionRemaining").asInt());
         assertEquals(1,view.path("stats").get(0).path("value").asInt());
-        UUID awaitingHandover=admission(hr,"CONTRACTED",5);contract(awaitingHandover,"ACTIVE",true,1000,1000);contract(awaitingHandover,"DRAFT",false,2000,0);
+        UUID awaitingHandover=admission(hr,"CONTRACTED",COMPLETE);contract(awaitingHandover,"ACTIVE",true,1000,1000);contract(awaitingHandover,"DRAFT",false,2000,0);
         assertEquals("WAIT_HANDOVER",row(ENROLLMENT,awaitingHandover).path("tuitionProgress").asText());
     }
 
     @Test void waitingSignatureIncludesContractsSentToAdmissionsAndScansAwaitingManagerReview()throws Exception{
         var waiting=new HashSet<String>();
         for(String state:List.of("DRAFT","SENT_FOR_SIGNATURE","SIGNATURE_REVIEW")){
-            UUID admission=admission(hr,"CONTRACTED",5);contract(admission,state,false,14200000,0);waiting.add(admission.toString());
+            UUID admission=admission(hr,"CONTRACTED",COMPLETE);contract(admission,state,false,14200000,0);waiting.add(admission.toString());
             var record=row(ENROLLMENT,admission);assertEquals("WAIT_SIGNATURE",record.path("contractProgress").asText());assertEquals(1,record.path("unsignedContractCount").asInt());assertTrue(record.path("tuitionDue").isNull());
         }
         assertEquals(waiting,ids(tracking("WAIT_SIGNATURE")));
@@ -101,7 +102,7 @@ class AdmissionDashboardsIntegrationTest {
     }
 
     @Test void searchPaginationFiltersAndRevokedOrSpoofedGrantsStayWithinTheChosenDashboard()throws Exception{
-        for(int index=0;index<27;index++)admission(hr,"PROFILE_PENDING",5);
+        for(int index=0;index<27;index++)admission(hr,"PROFILE_PENDING",COMPLETE);
         var first=body(request(hr,ENROLLMENT,term,"",0).andExpect(status().isOk()).andReturn());
         var second=body(request(hr,ENROLLMENT,term,"",1).andExpect(status().isOk()).andReturn());
         assertEquals(27,first.path("total").asInt());assertEquals(25,first.path("items").size());assertEquals(2,second.path("items").size());assertEquals(27,second.path("stats").get(0).path("value").asInt());

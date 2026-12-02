@@ -90,7 +90,7 @@ export default function Certificate({certificate, verifyHref}) {
     <footer className="cert-foot">
      <p className="cert-fine">
       Chứng chỉ xác nhận học viên đã hoàn thành chương trình đào tạo do {center} tổ chức, đạt điểm kiểm tra cuối kỳ
-      trên 4 và điểm tổng kết trên 5. Số hiệu: <b>{certificate.certificateNumber}</b>
+      trên 4 và điểm tổng kết từ 5 trở lên. Số hiệu: <b>{certificate.certificateNumber}</b>
       {certificate.studentCode ? <> · Mã học viên: {certificate.studentCode}</> : null}
       {certificate.dateOfBirth ? <> · Ngày sinh: {shortDate(certificate.dateOfBirth)}</> : null}.
       Chứng chỉ được cấp điện tử trên hệ thống BK-VTCMS.

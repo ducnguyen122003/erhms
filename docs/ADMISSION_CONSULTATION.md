@@ -18,7 +18,7 @@ Lịch liên hệ lại không được dùng thay cho ngày hẹn nộp hồ s�
 
 **Không tiếp tục đăng ký** kết thúc lượt hồ sơ: ẩn thao tác ghi nhận tư vấn, mở đường dẫn form chỉ được xem và API từ chối ghi thêm hoặc đổi kết quả, kể cả từ form đã mở trước đó. Học viên quay lại cần một hồ sơ mới. Tuyển sinh có thể import lại email/họ tên/số điện thoại/khóa học của hồ sơ đã dừng; hệ thống cấp mã hồ sơ mới ở trạng thái **Mới tiếp nhận**, giữ nguyên hồ sơ và lịch sử cũ. Nếu vẫn có hồ sơ khác chưa dừng trùng thông tin, trùng trong chính file hoặc email đã thuộc tài khoản, file vẫn bị từ chối.
 
-Sau khi ghi nhận **Hẹn nộp hồ sơ** cùng ngày hẹn, HR tải và gửi bản scan. Đủ cả 5 loại giấy tờ thì hiển thị **Đã hoàn thành hồ sơ**, còn thiếu loại nào thì hiển thị **Hồ sơ còn thiếu**. Cả hai trường hợp có chức năng **Bổ sung / chỉnh sửa hồ sơ** để thêm, bỏ hoặc thay PDF, tính lại tình trạng khi lưu. Manager tiếp tục **lập hợp đồng trước → cấp tài khoản và gắn hợp đồng theo email**, như [ADMISSION_PROFILES.md](ADMISSION_PROFILES.md).
+Sau khi ghi nhận **Hẹn nộp hồ sơ** cùng ngày hẹn, HR tải và gửi bản scan. Đủ cả 6 loại giấy tờ thì hiển thị **Đã hoàn thành hồ sơ**, còn thiếu loại nào thì hiển thị **Hồ sơ còn thiếu**. Cả hai trường hợp có chức năng **Bổ sung / chỉnh sửa hồ sơ** để thêm, bỏ hoặc thay PDF, tính lại tình trạng khi lưu. Manager tiếp tục **lập hợp đồng trước → cấp tài khoản và gắn hợp đồng theo email**, như [ADMISSION_PROFILES.md](ADMISSION_PROFILES.md).
 
 V19 chuyển dữ liệu cũ:
 

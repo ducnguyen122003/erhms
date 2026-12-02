@@ -54,6 +54,7 @@ export default function RoleWorkspace({user,onUserUpdate,onLogout,theme,onToggle
  const businessRoute=screenRoute(path),businessNavigation=screenNavigation(user,functions||[]);
  const menuActive=item=>{
   const current=businessRoute?.screen;
+  if(item.code==='StudentDepositRefund')return current?.code===item.code;
   if(item.code==='ListAssetRecovery'&&hasEquipmentRecoveryTabs(user,functions)&&current?.fe==='FE-18')return true;
   if(item.code==='ListEquipmentRequest_IT'&&current?.code==='ListOtherEquipmentRequests_IT')return true;
   if(['ListEquipmentRequest_IT','EquipmentHandoverDashboard'].includes(item.code)&&['EquipmentRequestDetail_IT','AssetHandover','AssetHandover_Receipt'].includes(current?.code)){

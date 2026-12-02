@@ -30,6 +30,7 @@ function item(href,user,functions){
   else if(screen.code==='FaceAttendance'&&id)label='Quét khuôn mặt';
   else if(screen.code==='AttendanceReport'&&id)label='Thống kê lớp học';
   else if(screen.code==='StudentCertificates'&&id)label='Chi tiết chứng chỉ';
+  else if(screen.code==='StudentDepositRefund'&&id)label='Chi tiết hoàn tiền cọc';
   else if(screen.code==='StudentRetake'&&!id)label='Lời mời học lại';
   else if(['ListEquipmentRequest_IT','EquipmentHandoverDashboard'].includes(screen.code)){
    const params=new URL(href,origin).searchParams,folder=equipmentRequestFolderPath(params.get('folder'),params);
@@ -69,7 +70,7 @@ function ancestor(href,user,functions){
   if(folder.includes('?')&&permitted(folder,user,functions))return folder;
   if(code==='AssetHandover_Receipt'&&permitted(screenPath('EquipmentHandoverDashboard'),user,functions))return screenPath('EquipmentHandoverDashboard');
  }
- if(code==='StudentRetake'&&id)return screenPath(code);
+ if(['StudentRetake','StudentDepositRefund'].includes(code)&&id)return screenPath(code);
  if(code==='AddTrainingContract'){
   const queue=contractPreparationReturnPath(url.searchParams)||contractQueueReturnPath(url.searchParams);
   if(queue&&permitted(queue,user,functions))return queue;

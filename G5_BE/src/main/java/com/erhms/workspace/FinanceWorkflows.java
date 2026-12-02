@@ -11,6 +11,7 @@ import static com.erhms.workspace.TrainingWorkflows.saved;
 
 @Service
 public class FinanceWorkflows {
+    static final String STUDENT_REFUND_SCREEN="StudentDepositRefund";
     final WorkflowData d;final TrainingWorkflows training;final MasterDataService masters;
     public FinanceWorkflows(WorkflowData d,TrainingWorkflows training,MasterDataService masters){this.d=d;this.training=training;this.masters=masters;}
     BigDecimal sum(UUID id,String kind){return d.jdbc.queryForObject("SELECT COALESCE(SUM(amount),0) FROM financial_transactions WHERE contract_id=? AND kind=? AND status='CONFIRMED'",BigDecimal.class,id,kind);}
@@ -92,41 +93,105 @@ public class FinanceWorkflows {
         if(d.record("loans",id,actor).get("returnedAt")==null)throw conflict("Xác nhận đã nhận lại thiết bị trước khi lập phiếu");
 
         int percent=(int)number(input,"refundPercent",0,100);
-        String reason=text(input,"reason",1000,true),recipient=text(input,"recipientName",160,true);
-        String bank=text(input,"bankName",120,true),account=text(input,"accountNumber",34,true);
-        if(!account.matches("[0-9]{4,34}"))throw invalid("accountNumber","Nhập số tài khoản ngân hàng gồm 4 đến 34 chữ số");
+        String reason=text(input,"reason",1000,true);
         BigDecimal deposit=(BigDecimal)context.get("depositAmount");
         BigDecimal refund=percent==100?deposit:deposit.multiply(BigDecimal.valueOf(percent,2)).setScale(0,RoundingMode.HALF_UP).min(deposit);
         if(approvedDepositOffsets(contractId).compareTo(deposit.subtract(refund))>0)
             throw invalid("refundPercent","Tỷ lệ hoàn phải chừa đủ khoản bồi thường đã được duyệt khấu trừ cọc");
         int updated=d.jdbc.update("""
-                UPDATE deposit_refund_requests SET refund_percent=?,reason=?,recipient_name=?,bank_name=?,account_number=?,
+                UPDATE deposit_refund_requests SET refund_percent=?,reason=?,
                     deposit_amount=?,refund_amount=?,requested_by=?,updated_at=CURRENT_TIMESTAMP WHERE contract_id=?
-                """,percent,reason,recipient,bank,account,deposit,refund,actor.id,contractId);
+                """,percent,reason,deposit,refund,actor.id,contractId);
         if(updated==0)d.jdbc.update("""
-                INSERT INTO deposit_refund_requests(id,contract_id,refund_percent,reason,recipient_name,bank_name,account_number,
-                    deposit_amount,refund_amount,requested_by) VALUES (?,?,?,?,?,?,?,?,?,?)
-                """,UUID.randomUUID(),contractId,percent,reason,recipient,bank,account,deposit,refund,actor.id);
+                INSERT INTO deposit_refund_requests(id,contract_id,refund_percent,reason,deposit_amount,refund_amount,requested_by)
+                VALUES (?,?,?,?,?,?,?)
+                """,UUID.randomUUID(),contractId,percent,reason,deposit,refund,actor.id);
         d.jdbc.update("UPDATE training_contracts SET version=version+1 WHERE id=?",contractId);
 
+        notifyRefundAccountants(contract,"Phiếu đề nghị hoàn tiền cọc",
+                "IT đã "+(updated==0?"gửi":"cập nhật")+" phiếu hoàn cọc "+percent+"% cho hợp đồng "+contract.get("code")+".",actor);
+        if(refund.signum()>0&&refundPreference(contractId).isEmpty()){
+            training.notify(((Number)contract.get("studentId")).longValue(),"Chọn hình thức nhận tiền cọc",
+                    "Vui lòng chọn chuyển khoản hoặc nhận tiền mặt cho hợp đồng "+contract.get("code")+".",
+                    STUDENT_REFUND_SCREEN,contractId.toString(),actor);
+        }
+        return Map.of("screen",screen,"id",id,"notice","Đã gửi phiếu đề nghị hoàn cọc cho kế toán.");
+    }
+
+    private void notifyRefundAccountants(Map<String,Object> contract,String title,String message,User actor){
         List<Long> recipients=contract.get("accountantId") instanceof Number assigned?List.of(assigned.longValue())
                 :d.jdbc.queryForList("""
                         SELECT u.user_id FROM m_user u JOIN role_function f ON f.role_id=u.role_id AND f.function_code='DepositRefund'
                         WHERE u.role_id=4 AND u.account_enabled=TRUE AND u.account_locked=FALSE
                         """,Long.class);
-        for(long accountant:recipients)training.notify(accountant,"Phiếu đề nghị hoàn tiền cọc",
-                "IT đã "+(updated==0?"gửi":"cập nhật")+" phiếu hoàn cọc "+percent+"% cho hợp đồng "+contract.get("code")+".",
-                "DepositRefund",contractId.toString(),actor);
-        return Map.of("screen",screen,"id",id,"notice","Đã gửi phiếu đề nghị hoàn cọc cho kế toán.");
+        for(long accountant:recipients)training.notify(accountant,title,message,"DepositRefund",contract.get("id").toString(),actor);
     }
 
-    void attachRefundReview(Map<String,Object> related,Map<String,Object> contract){
+    private Map<String,Object> refundPreference(UUID contractId){
+        var rows=d.rows("""
+                SELECT payment_method,account_holder,bank_name,account_number,submitted_at
+                FROM student_deposit_refund_preferences WHERE contract_id=?
+                """,contractId);
+        return rows.isEmpty()?Map.of():rows.get(0);
+    }
+
+    Map<String,Object> studentRefundView(String id,User student){
+        role(student,"STUDENT");
+        if(id==null)return Map.of("items",d.rows("""
+                SELECT id,code,course_name,deposit_paid,refund_paid,refund_stage
+                FROM (%s) scoped WHERE deposit_paid>0 ORDER BY created_at DESC,id
+                """.formatted(d.base("deposits",student))));
+        var contract=d.record("deposits",id,student);
+        UUID contractId=uuid(id);
+        var context=refundContext(contract);
+        var settled=d.rows("SELECT refund_amount,payment_method,created_at FROM deposit_settlements WHERE contract_id=?",contractId);
+        return Map.of("record",Map.of("id",contractId,"code",contract.get("code"),"courseName",Objects.toString(contract.get("courseName"),""),
+                        "version",contract.get("version"),"refundPaid",contract.get("refundPaid")),
+                "context",context,"preference",refundPreference(contractId),"settlement",settled.isEmpty()?Map.of():settled.get(0));
+    }
+
+    Map<String,Object> saveStudentRefundPreference(String id,Map<String,Object> input,User student){
+        role(student,"STUDENT");
+        d.record("contracts",id,student);
+        UUID contractId=uuid(id);
+        d.lock("training_contracts",contractId,input);
+        var contract=d.record("contracts",id,student);
+        var context=refundContext(contract);
+        if(!Boolean.TRUE.equals(context.get("canChoose")))throw conflict(context.get("choiceReason").toString());
+
+        String method=choice(input,"paymentMethod","TRANSFER","CASH");
+        String holder=null,bank=null,account=null;
+        if(method.equals("TRANSFER")){
+            holder=text(input,"accountHolder",160,true);
+            bank=text(input,"bankName",120,true);
+            account=text(input,"accountNumber",34,true);
+            if(!account.matches("[0-9]{4,34}"))throw invalid("accountNumber","Nhập số tài khoản ngân hàng gồm 4 đến 34 chữ số");
+        }
+        int changed=d.jdbc.update("""
+                UPDATE student_deposit_refund_preferences SET payment_method=?,account_holder=?,bank_name=?,account_number=?,
+                    submitted_at=CURRENT_TIMESTAMP WHERE contract_id=?
+                """,method,holder,bank,account,contractId);
+        if(changed==0)d.jdbc.update("""
+                INSERT INTO student_deposit_refund_preferences(contract_id,payment_method,account_holder,bank_name,account_number)
+                VALUES (?,?,?,?,?)
+                """,contractId,method,holder,bank,account);
+        d.jdbc.update("UPDATE training_contracts SET version=version+1 WHERE id=?",contractId);
+        notifyRefundAccountants(contract,changed==0?"Học viên đã gửi thông tin nhận tiền cọc":"Học viên đã cập nhật thông tin nhận tiền cọc",
+                "Hợp đồng "+contract.get("code")+". Mở hồ sơ hoàn tiền cọc để xem hình thức nhận tiền.",student);
+        return Map.of("screen",STUDENT_REFUND_SCREEN,"id",contractId,"notice","Đã gửi thông tin nhận tiền cọc cho kế toán.");
+    }
+
+    void attachStudentRefundPreference(Map<String,Object> related,UUID contractId){
+        related.put("refundPreference",refundPreference(contractId));
+    }
+
+    void attachRefundReview(Map<String,Object> related,Map<String,Object> contract,boolean includeLegacyPayee){
         UUID id=uuid(contract.get("id").toString());
         related.put("refundContext",refundContext(contract));
         related.put("refundReview",d.rows("""
-                SELECT id,refund_percent,reason,recipient_name,bank_name,account_number,deposit_amount,refund_amount,created_at,updated_at
+                SELECT id,refund_percent,reason,deposit_amount,refund_amount,created_at,updated_at%s
                 FROM deposit_refund_requests WHERE contract_id=?
-                """,id));
+                """.formatted(includeLegacyPayee?",recipient_name,bank_name,account_number":""),id));
     }
 
     private Map<String,Object> refundContext(Map<String,Object> contract){
@@ -134,36 +199,47 @@ public class FinanceWorkflows {
         BigDecimal deposit=sum(id,"DEPOSIT");
         boolean settled=d.count("SELECT COUNT(*) FROM deposit_settlements WHERE contract_id=?",id)>0||sum(id,"REFUND").signum()>0;
         boolean hasLoans=d.count("SELECT COUNT(*) FROM equipment_loans WHERE contract_id=?",id)>0;
-        var reviews=d.rows("SELECT deposit_amount,refund_amount FROM deposit_refund_requests WHERE contract_id=?",id);
+        var reviews=d.rows("SELECT deposit_amount,refund_amount,recipient_name FROM deposit_refund_requests WHERE contract_id=?",id);
+        var review=reviews.isEmpty()?Map.<String,Object>of():reviews.get(0);
+        BigDecimal offsets=approvedDepositOffsets(id);
+        BigDecimal refund=review.isEmpty()?deposit.subtract(offsets).max(BigDecimal.ZERO):(BigDecimal)review.get("refundAmount");
+        String choiceReason="";
+        if(settled)choiceReason="Hợp đồng đã quyết toán cọc.";
+        else if(deposit.signum()<=0)choiceReason="Chưa có tiền cọc được kế toán xác nhận.";
+        else if(!Set.of("SIGNED","ACTIVE","COMPLETED").contains(contract.get("status")))choiceReason="Hợp đồng chưa đủ điều kiện gửi thông tin nhận tiền cọc.";
+        else if(refund.signum()<=0)choiceReason="Hiện chưa có số tiền cọc dự kiến hoàn lại.";
         String reason="";
         if(settled)reason="Hợp đồng đã quyết toán cọc";
         else if(deposit.signum()<=0)reason="Chưa có tiền cọc được kế toán xác nhận";
+        else if(!Set.of("SIGNED","ACTIVE","COMPLETED").contains(contract.get("status")))reason="Hợp đồng chưa đủ điều kiện quyết toán cọc";
         else if(d.count("SELECT COUNT(*) FROM equipment_loans WHERE returned_at IS NULL AND (contract_id=? OR (contract_id IS NULL AND student_id=?))",id,contract.get("studentId"))>0)
             reason="Chờ IT xác nhận thu hồi tất cả thiết bị";
         else if(hasLoans&&(!"ACTIVE".equals(contract.get("status"))||d.count("""
                 SELECT COUNT(*) FROM training_enrollments WHERE contract_id=? AND closed_at IS NULL
                   AND (academic_completed_at IS NOT NULL OR academic_failed_at IS NOT NULL OR status='WITHDRAWN')
-                """,id)==0))reason="Hồ sơ chưa được xác nhận kết quả khóa học hoặc ghi nhận nghỉ giữa chừng";
+                """,id)==0))reason="Hồ sơ chưa có kết quả khóa học hoặc ghi nhận nghỉ giữa chừng";
         else if(d.count("""
                 SELECT COUNT(*) FROM equipment_incidents i JOIN equipment_loans l ON l.id=i.loan_id
                 WHERE l.contract_id=? AND
                 """+EquipmentReplacement.UNPAID_COMPENSATION,id)>0)reason="Chờ xác nhận đã nộp đủ tiền bồi thường thiết bị";
         else if(d.count("""
                 SELECT COUNT(*) FROM equipment_incidents i JOIN equipment_loans l ON l.id=i.loan_id
-                WHERE l.contract_id=? AND i.damage_percent IS NOT NULL AND i.approval_reference IS NULL
+                WHERE l.contract_id=? AND i.approval_reference IS NULL AND i.settled_at IS NULL
                   AND i.replacement_payment_required=FALSE
-                """,id)>0)reason="Chờ kế toán xác nhận khoản trừ cọc do thiệt hại thiết bị";
+                """,id)>0)reason="Chờ xử lý khoản bồi thường thiết bị";
 
         boolean canRequest=hasLoans&&reason.isEmpty();
-        if(hasLoans&&reason.isEmpty()){
-            if(reviews.isEmpty())reason="Chờ IT lập phiếu đề nghị hoàn cọc";
-            else if(deposit.compareTo(new BigDecimal(reviews.get(0).get("depositAmount").toString()))!=0)
+        if(reason.isEmpty()){
+            if(!review.isEmpty()&&deposit.compareTo((BigDecimal)review.get("depositAmount"))!=0)
                 reason="Tiền cọc đã thay đổi. Cần IT cập nhật lại phiếu hoàn cọc.";
-            else if(approvedDepositOffsets(id).compareTo(deposit.subtract(new BigDecimal(reviews.get(0).get("refundAmount").toString())))>0)
+            else if(offsets.compareTo(deposit.subtract(refund))>0)
                 reason="Khoản giữ lại thấp hơn bồi thường đã được duyệt. Cần IT cập nhật lại phiếu hoàn cọc.";
+            else if(refund.signum()>0&&refundPreference(id).isEmpty()&&review.get("recipientName")==null)
+                reason="Chờ học viên gửi hình thức nhận tiền cọc.";
         }
         return Map.of("canRequest",canRequest,"canSettle",reason.isEmpty(),"reason",reason,"depositAmount",deposit,
-                "contractVersion",contract.get("version"),"needsItReview",hasLoans,"settled",settled);
+                "contractVersion",contract.get("version"),"needsItReview",hasLoans,"settled",settled,
+                "refundAmount",refund,"canChoose",choiceReason.isEmpty(),"choiceReason",choiceReason);
     }
     private BigDecimal approvedDepositOffsets(UUID contractId){
         return d.jdbc.queryForObject("""
@@ -186,6 +262,8 @@ public class FinanceWorkflows {
             throw conflict(confirmedLoss?"Chờ IT ghi nhận nội dung xác nhận mất thiết bị.":"Chờ IT ghi nhận kết quả kỹ thuật và minh chứng");
         if(i.get("settledAt")!=null)throw conflict("Hồ sơ đã quyết toán");
         if(replacement&&i.get("approvalReference")!=null)throw conflict("Khoản khấu trừ này đã được xác nhận.");
+        // The learner is e-mailed the settled amount, so it is recorded once.
+        if(!replacement&&"RESOLVED".equals(i.get("status")))throw conflict("Hồ sơ đã ghi nhận quyết toán.");
         BigDecimal amount=money(p,"approvedAmount");
         BigDecimal proposed=new BigDecimal(i.get("compensationDue").toString());
         if(amount.compareTo(proposed)>0)throw invalid("approvedAmount","Khoản duyệt không được vượt khoản IT đề xuất");
@@ -199,6 +277,13 @@ public class FinanceWorkflows {
             if(amount.compareTo(available)>0)
                 throw invalid("approvedAmount","Khoản trừ vượt số dư tiền cọc chưa được dùng.");
         }
+        if(!replacement&&"DEPOSIT".equals(method)&&amount.signum()>0){
+            // Deposit still free for this incident: its own earlier approval (recorded before this rule) is not counted twice.
+            BigDecimal earlier=i.get("approvedAmount")==null?BigDecimal.ZERO:new BigDecimal(i.get("approvedAmount").toString());
+            BigDecimal available=availableDeposit(ct,false).add(earlier);
+            if(amount.compareTo(available)>0)throw invalid("approvedAmount","Tiền cọc còn lại ("+CourseCompletion.money(available)
+                    +") không đủ để trừ. Chọn phương án thu chuyển khoản.");
+        }
         String approval=text(p,"approvalReference",1000,true);
         // Approval evidence is supplied by the centre's existing approval process, not invented by the application.
         d.jdbc.update("UPDATE equipment_incidents SET approved_amount=?,approval_reference=?,version=version+1 WHERE id=?",amount,approval,key);
@@ -209,6 +294,8 @@ public class FinanceWorkflows {
             d.jdbc.update("INSERT INTO financial_transactions(id,contract_id,incident_id,kind,amount,status,bank_reference,evidence,confirmed_by,confirmed_at) VALUES (?,?,?,'COMPENSATION',?,'CONFIRMED',?,?,?,CURRENT_TIMESTAMP)",UUID.randomUUID(),ct,key,amount,ref,evidence,u.id);
             d.jdbc.update("UPDATE equipment_incidents SET settled_at=CURRENT_TIMESTAMP,status='RESOLVED' WHERE id=?",key);
         }
+        // Recording the settlement completes the return case. A deposit deduction is applied when the deposit is settled.
+        if(!replacement)d.jdbc.update("UPDATE equipment_incidents SET status='RESOLVED' WHERE id=?",key);
         if(replacement)training.notify(((Number)i.get("studentId")).longValue(),"Đã xác nhận khoản trừ cọc thiết bị",
                 "Kế toán đã duyệt khấu trừ "+amount.stripTrailingZeros().toPlainString()+" đ khi quyết toán tiền cọc.",
                 "TuitionDetail_Student",ct.toString(),u);
@@ -240,11 +327,25 @@ public class FinanceWorkflows {
         if(refund.signum()<0||previouslyApproved.compareTo(deduct)>0)
             throw conflict("Khoản giữ lại thấp hơn bồi thường đã được duyệt. Cần đối chiếu với IT trước khi quyết toán.");
         String ref=text(p,"bankReference",120,true),evidence=text(p,"evidence",1000,true);
-        if(d.count("SELECT COUNT(*) FROM financial_transactions WHERE bank_reference=?",ref)>0||d.count("SELECT COUNT(*) FROM deposit_settlements WHERE bank_reference=?",ref)>0)throw invalid("bankReference","Mã giao dịch đã được sử dụng");
-        if(!flag(p,"recipientVerified"))throw invalid("recipientVerified","Xác minh người nhận và tài khoản trước khi ghi nhận");
-        String recipient=review==null?text(p,"recipient",160,true):review.get("recipientName").toString();
-        String method=review==null?choice(p,"paymentMethod","TRANSFER","CASH"):"TRANSFER";
-        String account=review==null?text(p,"accountDetails",500,true):review.get("bankName")+" · "+review.get("accountNumber");
+        if(d.count("SELECT COUNT(*) FROM financial_transactions WHERE bank_reference=?",ref)>0||d.count("SELECT COUNT(*) FROM deposit_settlements WHERE bank_reference=?",ref)>0)throw invalid("bankReference","Mã chứng từ đã được sử dụng");
+        if(!flag(p,"recipientVerified"))throw invalid("recipientVerified","Đối chiếu thông tin quyết toán trước khi xác nhận");
+        String recipient=Objects.toString(contract.get("accountStudentName"),Objects.toString(contract.get("studentName"),"Học viên"));
+        String method="NONE",account="Không phát sinh khoản chi";
+        if(refund.signum()>0){
+            var preference=refundPreference(ct);
+            if(preference.isEmpty()){
+                recipient=review.get("recipientName").toString();
+                method="TRANSFER";
+                account=review.get("bankName")+" · "+review.get("accountNumber");
+            }else if("CASH".equals(preference.get("paymentMethod"))){
+                method="CASH";
+                account="Nhận tiền mặt tại trung tâm";
+            }else{
+                method="TRANSFER";
+                recipient=preference.get("accountHolder").toString();
+                account=preference.get("bankName")+" · "+preference.get("accountNumber");
+            }
+        }
         d.jdbc.update("INSERT INTO deposit_settlements(id,contract_id,deposit_amount,deduction_amount,refund_amount,recipient,payment_method,account_details,bank_reference,evidence,created_by) VALUES (?,?,?,?,?,?,?,?,?,?,?)",UUID.randomUUID(),ct,deposits,deduct,refund,recipient,method,account,ref,evidence,u.id);
         if(refund.signum()>0)d.jdbc.update("INSERT INTO financial_transactions(id,contract_id,kind,amount,status,bank_reference,evidence,confirmed_by,confirmed_at) VALUES (?,?,'REFUND',?,'CONFIRMED',?,?,?,CURRENT_TIMESTAMP)",UUID.randomUUID(),ct,refund,ref,evidence,u.id);
         for(var incident:incidents){
@@ -260,7 +361,7 @@ public class FinanceWorkflows {
                 """,UUID.randomUUID(),ct,remainder,"RETAIN-"+review.get("id"),review.get("reason"),evidence,u.id);
         if(contract.get("studentId") instanceof Number student)training.notify(student.longValue(),"Đã quyết toán tiền cọc",
                 "Kế toán đã ghi nhận quyết toán tiền cọc cho hợp đồng "+contract.get("code")+". Số tiền hoàn: "+refund.stripTrailingZeros().toPlainString()+" đ.",
-                "TuitionDetail_Student",id,u);
+                STUDENT_REFUND_SCREEN,id,u);
         d.jdbc.update("UPDATE training_contracts SET version=version+1 WHERE id=?",ct);return saved("DepositRefund",ct);
     }
 }

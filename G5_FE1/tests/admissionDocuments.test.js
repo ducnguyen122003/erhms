@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {admissionStatus,documentCompleteness,documentGroups,emptyDocumentUploads,groupedProfileDocuments,maxDocumentFileBytes,pdfSelectionError,uploadedFileCount,validateDocumentUploads} from '../src/screens/admissionDocuments.js';
+import {admissionStatus,documentCompleteness,documentGroups,documentTypes,emptyDocumentUploads,groupedProfileDocuments,isLegacyType,uploadDocumentTypes,maxDocumentFileBytes,pdfSelectionError,uploadedFileCount,validateDocumentUploads} from '../src/screens/admissionDocuments.js';
 
 test('uploaded PDFs automatically include their category without a separate selection flag',()=>{
  const uploads=emptyDocumentUploads();assert.ok(validateDocumentUploads(uploads).documents);
@@ -32,15 +32,15 @@ test('PDF selection accepts multiple PDFs and rejects images empty files oversiz
 
 test('read-only documents remain categorized and older unclassified scans remain downloadable',()=>{
  const docs=[{documentType:'BIRTH_CERTIFICATE',fileId:'birth',filename:'birth.pdf'},{documentType:'IDENTITY_CARD',fileId:'front',filename:'front.pdf'},{documentType:'IDENTITY_CARD',fileId:'back',filename:'back.pdf'}];
- const groups=groupedProfileDocuments(docs);assert.equal(groups[0].label,'CCCD');assert.equal(groups[0].files.length,2);assert.equal(groups[1].label,'Giấy khai sinh bản sao');
+ const groups=groupedProfileDocuments(docs);assert.equal(groups[0].label,'CCCD');assert.equal(groups[0].files.length,2);assert.equal(groups[1].label,'Giấy khai sinh (bản sao)');
  const old=groupedProfileDocuments([],'file:12345678-1234-1234-1234-123456789012:old.png');
  assert.equal(old[0].code,'LEGACY_SCAN');assert.equal(old[0].files[0].filename,'old.png');assert.deepEqual(groupedProfileDocuments(),[]);
 });
 
-test('completeness requires all five document types and never counts duplicate PDFs or legacy scans as missing types',()=>{
+test('completeness requires all six document types and never counts duplicate PDFs or legacy scans as missing types',()=>{
  const documents=[{documentType:'IDENTITY_CARD'},{documentType:'IDENTITY_CARD'},{documentType:'LEGACY_SCAN'}];
  assert.equal(documentCompleteness(documents).received,1);assert.equal(documentCompleteness(documents).complete,false);
- assert.deepEqual(documentCompleteness(documents).missing.map(type=>type.code),['CURRICULUM_VITAE','BIRTH_CERTIFICATE','ID_PHOTO','APPLICATION_FORM']);
+ assert.deepEqual(documentCompleteness(documents).missing.map(type=>type.code),['BIRTH_CERTIFICATE','CURRICULUM_VITAE','ID_PHOTO','HEALTH_CERTIFICATE','HIGH_SCHOOL_DIPLOMA']);
  documents.push(...documentCompleteness(documents).missing.map(type=>({documentType:type.code})));
  assert.equal(documentCompleteness(documents).complete,true);assert.deepEqual(documentCompleteness(documents).missing,[]);
  assert.equal(admissionStatus({status:'PROFILE_PENDING',documentStatus:'DOCUMENTS_COMPLETE'}),'DOCUMENTS_COMPLETE');
@@ -53,4 +53,15 @@ test('editing starts with existing categorized and legacy files and permits expl
  assert.equal(uploads.IDENTITY_CARD.files[0].filename,'cccd.pdf');assert.equal(uploadedFileCount(uploads),2);
  assert.deepEqual(validateDocumentUploads(emptyDocumentUploads(),{allowEmpty:true}),{});
  assert.ok(validateDocumentUploads(emptyDocumentUploads()).documents);
+});
+
+test('the six papers are listed in order and the former application form is only kept on older files',()=>{
+ assert.deepEqual(documentTypes.map(type=>type.label),['CCCD','Giấy khai sinh (bản sao)','Sơ yếu lý lịch','Ảnh thẻ','Giấy khám sức khỏe','Bằng cấp 3']);
+ assert.ok(!uploadDocumentTypes(emptyDocumentUploads()).some(type=>type.code==='APPLICATION_FORM'));
+ const older=emptyDocumentUploads([{documentType:'APPLICATION_FORM',fileId:'form',filename:'don-xin.pdf'}]);
+ assert.equal(uploadDocumentTypes(older).at(-1).label,'Đơn xin (hồ sơ cũ)');
+ assert.deepEqual(documentGroups(older),[{type:'APPLICATION_FORM',files:['form']}]);
+ assert.ok(isLegacyType('APPLICATION_FORM'));assert.ok(!isLegacyType('HEALTH_CERTIFICATE'));
+ assert.equal(groupedProfileDocuments([{documentType:'APPLICATION_FORM',fileId:'form',filename:'don-xin.pdf'}])[0].label,'Đơn xin (hồ sơ cũ)');
+ assert.equal(documentCompleteness([{documentType:'APPLICATION_FORM'}]).received,0);
 });

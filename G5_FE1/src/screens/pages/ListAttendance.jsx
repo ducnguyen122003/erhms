@@ -9,7 +9,7 @@ import '../attendance-schedule.css';
 
 const attendanceStates = {
  ALL: {label: 'Tất cả buổi', count: 'total'},
- PENDING: {label: 'Cần điểm danh', count: 'pending'},
+ PENDING: {label: 'Chưa chốt', count: 'pending'},
  UPCOMING: {label: 'Sắp diễn ra', count: 'upcoming'},
  FINALIZED: {label: 'Đã chốt', count: 'finalized'},
  BACKLOG: {label: 'Chưa chốt từ các tuần trước', count: 'backlog'},
@@ -66,7 +66,7 @@ export default function ListAttendance({user, functions = [], onNavigate, onLogo
  }
 
  return <AdminPage title="Danh sách buổi điểm danh"
-  description="Chọn lớp và tuần học để mở nhanh buổi cần điểm danh."
+  description="Điểm danh các buổi hôm nay theo giờ Việt Nam. Chọn lớp và tuần để xem lịch sử hoặc lịch sắp tới."
   eyebrow={dashboardRoles[user.role]?.category} code="ListAttendance">
   <section className="admin-card attendance-schedule" aria-labelledby="attendance-schedule-title">
    <div className="attendance-filters">
@@ -106,7 +106,7 @@ export default function ListAttendance({user, functions = [], onNavigate, onLogo
       <h3>{attendanceDayLabel(day)}{day === today && <span>Hôm nay</span>}</h3>
       <ul>{sessions.map(session => {
        const state = session.attendanceStatus;
-       const action = user.role === 'LECTURER' && state === 'PENDING' ? 'Điểm danh' : 'Xem buổi';
+       const action = user.role === 'LECTURER' && day === today && state !== 'FINALIZED' ? 'Điểm danh' : 'Xem buổi';
        return <li key={session.id} className={`attendance-session is-${state.toLowerCase()}`}>
         <time dateTime={session.startsAt}>{attendanceTime(session.startsAt)} – {attendanceTime(session.endsAt)}</time>
         <div className="attendance-session-title"><strong>{session.title}</strong><span>{session.classCode} · {session.className}{session.room ? ` · ${session.room}` : ''}</span></div>

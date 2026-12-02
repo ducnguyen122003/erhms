@@ -36,10 +36,13 @@ public class StudentPaymentsService {
     final FinanceWorkflows finance;
     final TrainingWorkflows training;
     final PaymentReceivingAccount receivingAccount;
+    final CourseCompletion completion;
 
     public StudentPaymentsService(WorkflowData d,CurrentUser current,ScreenPermissionsService permissions,
-                                  FinanceWorkflows finance,TrainingWorkflows training,PaymentReceivingAccount receivingAccount){
+                                  FinanceWorkflows finance,TrainingWorkflows training,PaymentReceivingAccount receivingAccount,
+                                  CourseCompletion completion){
         this.d=d;this.current=current;this.permissions=permissions;this.finance=finance;this.training=training;this.receivingAccount=receivingAccount;
+        this.completion=completion;
     }
 
     private User access(String roleCode,String screen){
@@ -296,6 +299,7 @@ public class StudentPaymentsService {
         // contract lock; it is linked to that verified submission in this transaction.
         if(depositTransaction!=null)d.jdbc.update("UPDATE financial_transactions SET status='CONFIRMED',confirmed_by=?,confirmed_at=CURRENT_TIMESTAMP,version=version+1 WHERE id=?",actor.id,depositTransaction);
         confirmSubmission(submissionId,transaction,depositTransaction,statement,actor);
+        completion.afterContractChange(contractId,actor);
         if(depositTransaction!=null)training.notify(((Number)submission.get("submittedBy")).longValue(),"Đã xác nhận tiền cọc","Tiền cọc trong lần chuyển khoản gộp của hợp đồng "+submission.get("contractCode")+" đã được kế toán đối chiếu và xác nhận.","TuitionDetail_Student",contractId.toString(),actor);
         var result=new LinkedHashMap<String,Object>();result.put("id",id);result.put("transactionId",transaction.toString());
         if(depositTransaction!=null)result.put("depositTransactionId",depositTransaction.toString());
@@ -354,7 +358,8 @@ public class StudentPaymentsService {
             training.notify(((Number)it.get("userId")).longValue(),"Học viên đã nộp đủ tiền bồi thường",message,
                     "EquipmentRequestDetail_IT",incident.get("replacementRequestId").toString(),actor);
         }
-        return Map.of("id",submissionId.toString(),"transactionId",transactionId.toString(),"notice",notice);
+        return Map.of("id",submissionId.toString(),"transactionId",transactionId.toString(),
+                "notice",completion.afterSettlement(incidentId,actor));
     }
 
     @Transactional

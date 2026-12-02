@@ -21,6 +21,7 @@ import java.io.ByteArrayInputStream;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.time.OffsetDateTime;
+import java.time.LocalDate;
 import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -116,7 +117,8 @@ class FaceAttendanceIntegrationTest {
                 .andExpect(status().isConflict());
         write(admissions, samples(second), Map.of("samples", List.of(sample(shift(face(0), 0.03), "UPLOAD"))))
                 .andExpect(status().isConflict());
-        write(admissions, samples(second), Map.of("samples", List.of(sample(face(1), "CAMERA")))).andExpect(status().isOk());
+        write(admissions, samples(second), Map.of("samples", cameraSet(face(1)))).andExpect(status().isOk())
+                .andExpect(jsonPath("$.samples.length()").value(5));
         write(admissions, samples(first) + "/delete", Map.of("all", true)).andExpect(status().is4xxClientError());
         assertEquals(sampleId, jdbc.queryForObject("SELECT CAST(id AS VARCHAR) FROM face_samples WHERE user_id=?", String.class, first.id));
         read(admissions, "/api/workspace/face/students?classId=" + classId + "&status=REGISTERED")
@@ -130,6 +132,51 @@ class FaceAttendanceIntegrationTest {
         read(teacher, "/api/workspace/face/samples/" + outsiderSample + "/photo").andExpect(status().isNotFound());
         read(admissions, "/api/workspace/face/samples/" + outsiderSample + "/photo").andExpect(status().isOk());
         read(actor("ADMIN"), "/api/workspace/face/samples/" + outsiderSample + "/photo").andExpect(status().isForbidden());
+    }
+
+    @Test
+    void cameraRegistrationNeedsFiveAnglesOfTheSamePersonAndKeepsTheirOrder() throws Exception {
+        var admissions = actor("HR");
+        var student = actor("STUDENT");
+        var other = actor("STUDENT");
+        var registered = cameraSet(face(2));
+
+        write(admissions, samples(student), Map.of("samples", registered.subList(0, 4))).andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.message").value(org.hamcrest.Matchers.containsString("đủ 5 góc")));
+        var repeated = new ArrayList<>(registered);
+        repeated.set(4, registered.get(1));
+        write(admissions, samples(student), Map.of("samples", repeated)).andExpect(status().isBadRequest());
+        var someoneElse = new ArrayList<>(registered);
+        var stranger = new HashMap<>(registered.get(3));
+        stranger.put("descriptor", list(shift(face(2), 0.06)));
+        someoneElse.set(3, stranger);
+        write(admissions, samples(student), Map.of("samples", someoneElse)).andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.message").value(org.hamcrest.Matchers.containsString("không cùng một khuôn mặt")));
+        var mixed = new ArrayList<>(registered);
+        var uploaded = new HashMap<>(registered.get(2));
+        uploaded.put("source", "UPLOAD");
+        mixed.set(2, uploaded);
+        write(admissions, samples(student), Map.of("samples", mixed)).andExpect(status().isBadRequest());
+        var unknownPose = new HashMap<>(registered.get(4));
+        unknownPose.put("pose", "BACK");
+        write(admissions, samples(student), Map.of("samples", List.of(registered.get(0), registered.get(1), registered.get(2), registered.get(3), unknownPose)))
+                .andExpect(status().isBadRequest());
+        assertEquals(0, jdbc.queryForObject("SELECT COUNT(*) FROM face_samples WHERE user_id=?", Long.class, student.id));
+
+        // Shuffled input is stored and listed in capture order, with the frontal photo as the learner's picture.
+        var shuffled = new ArrayList<>(registered);
+        java.util.Collections.reverse(shuffled);
+        var saved = body(write(admissions, samples(student), Map.of("samples", shuffled)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.notice").value("Đã đăng ký khuôn mặt 5 góc cho học viên.")));
+        assertEquals(List.of("FRONT", "LEFT", "RIGHT", "UP", "DOWN"), saved.path("samples").findValuesAsText("pose"));
+        String front = saved.path("samples").get(0).path("id").asText();
+        var listed = body(read(admissions, "/api/workspace/face/students?q=" + student.email).andExpect(status().isOk()));
+        assertEquals(front, listed.path("items").get(0).path("photoId").asText());
+        write(admissions, samples(student), Map.of("samples", cameraSet(face(2)))).andExpect(status().isConflict());
+        // Any angle that matches an already registered learner is refused.
+        write(admissions, samples(other), Map.of("samples", cameraSet(shift(face(2), 0.01)))).andExpect(status().isConflict());
+        write(admissions, samples(other), Map.of("samples", List.of(sample(face(3), "UPLOAD")))).andExpect(status().isOk())
+                .andExpect(jsonPath("$.samples[0].pose").value("FRONT"));
     }
 
     @Test
@@ -158,12 +205,12 @@ class FaceAttendanceIntegrationTest {
         insertSample(first, face(0));
         insertSample(second, face(1));
         OffsetDateTime now = OffsetDateTime.now(ZONE);
-        UUID current = session(classId, now.minusMinutes(5), false);
-        UUID earlier = session(classId, now.minusHours(2), false);
-        UUID finalized = session(classId, now.minusDays(1), true);
+        UUID current = session(classId, now, false);
+        UUID earlier = session(classId, now.toLocalDate().atStartOfDay(ZONE).toOffsetDateTime(), false);
+        UUID finalized = session(classId, now, true);
         long version = jdbc.queryForObject("SELECT version FROM training_sessions WHERE id=?", Long.class, current);
 
-        var picker = body(read(teacher, "/api/workspace/face/sessions?date=" + now.minusMinutes(5).toLocalDate()).andExpect(status().isOk()));
+        var picker = body(read(teacher, "/api/workspace/face/sessions?date=" + now.toLocalDate()).andExpect(status().isOk()));
         assertTrue(picker.path("items").toString().contains(current.toString()));
         read(teacher, "/api/workspace/face/sessions/" + current).andExpect(status().isOk())
                 .andExpect(jsonPath("$.canWrite").value(true)).andExpect(jsonPath("$.counts.registered").value(2))
@@ -188,7 +235,7 @@ class FaceAttendanceIntegrationTest {
 
         // Learners scanned after the grace period are late; a lecturer may switch lateness off.
         jdbc.update("INSERT INTO training_attendance(id,session_id,student_id,status) VALUES (?,?,?,'ABSENT')", UUID.randomUUID(), earlier, second.id);
-        write(teacher, checkIn(earlier), probe(face(1))).andExpect(jsonPath("$.outcome").value("CHECKED_IN"))
+        write(teacher, checkIn(earlier), Map.of("descriptor", face(1), "lateAfterMinutes", 0)).andExpect(jsonPath("$.outcome").value("CHECKED_IN"))
                 .andExpect(jsonPath("$.student.status").value("LATE"));
         var noLateness = new HashMap<>(probe(face(0)));
         noLateness.put("lateAfterMinutes", null);
@@ -206,6 +253,42 @@ class FaceAttendanceIntegrationTest {
                         Map.of("studentId", second.id, "status", "EXCUSED", "note", "Có giấy phép")))).andExpect(status().isOk());
         assertEquals("FACE", jdbc.queryForObject("SELECT check_in_method FROM training_attendance WHERE session_id=? AND student_id=?", String.class, earlier, first.id));
         assertEquals("MANUAL", jdbc.queryForObject("SELECT check_in_method FROM training_attendance WHERE session_id=? AND student_id=?", String.class, earlier, second.id));
+    }
+
+    @Test
+    void lecturerCanViewButCannotRecordOrCorrectAttendanceOutsideTheSessionDay() throws Exception {
+        var teacher = actor("LECTURER");
+        var learner = actor("STUDENT");
+        UUID classId = classroom(teacher, actor("MANAGER"));
+        enroll(classId, learner, "ACTIVE");
+        insertSample(learner, face(0));
+        var midnight = LocalDate.now(ZONE).atStartOfDay(ZONE).toOffsetDateTime();
+        UUID today = session(classId, midnight.plusMinutes(15), false);
+        read(teacher, "/api/workspace/screens/ClassAttendance/" + today).andExpect(jsonPath("$.canWrite").value(true));
+        read(teacher, "/api/workspace/face/sessions/" + today).andExpect(jsonPath("$.canWrite").value(true));
+        write(teacher, "/api/workspace/screens/Attendance_Correction/" + today, Map.of(
+                "version", 0, "sessionId", today, "studentId", learner.id, "status", "PRESENT", "note", "Đã đối chiếu"))
+                .andExpect(status().isOk());
+
+        for (UUID otherDay : List.of(session(classId, midnight.minusMinutes(15), false), session(classId, midnight.plusDays(1), false))) {
+            String attendance = "/api/workspace/screens/ClassAttendance/" + otherDay;
+            String correction = "/api/workspace/screens/Attendance_Correction/" + otherDay;
+            read(teacher, attendance).andExpect(status().isOk()).andExpect(jsonPath("$.canWrite").value(false))
+                    .andExpect(jsonPath("$.related.attendance.length()").value(1));
+            read(teacher, correction).andExpect(status().isOk()).andExpect(jsonPath("$.canWrite").value(false));
+            read(teacher, "/api/workspace/face/sessions/" + otherDay).andExpect(status().isOk()).andExpect(jsonPath("$.canWrite").value(false));
+
+            for (boolean finalize : List.of(false, true)) {
+                write(teacher, attendance + "/actions/save", Map.of("version", 0, "finalize", finalize,
+                        "records", List.of(Map.of("studentId", learner.id, "status", "PRESENT"))))
+                        .andExpect(status().isConflict());
+            }
+            write(teacher, correction, Map.of("version", 0, "sessionId", otherDay, "studentId", learner.id,
+                    "status", "PRESENT", "note", "Đã đối chiếu")).andExpect(status().isConflict());
+            write(teacher, checkIn(otherDay), probe(face(0))).andExpect(status().isConflict());
+            assertEquals(0, jdbc.queryForObject("SELECT COUNT(*) FROM training_attendance WHERE session_id=?", Long.class, otherDay));
+            assertEquals(0, jdbc.queryForObject("SELECT version FROM training_sessions WHERE id=?", Long.class, otherDay));
+        }
     }
 
     @Test
@@ -372,6 +455,18 @@ class FaceAttendanceIntegrationTest {
 
     private static Map<String, Object> sample(double[] descriptor, String source) {
         return Map.of("descriptor", list(descriptor), "photo", PHOTO, "source", source, "score", 0.92);
+    }
+
+    /** The five angles of a guided camera registration: nearly the same face, as the real capture produces. */
+    private static List<Map<String, Object>> cameraSet(double[] front) {
+        List<Map<String, Object>> set = new ArrayList<>();
+        String[] poses = {"FRONT", "LEFT", "RIGHT", "UP", "DOWN"};
+        for (int index = 0; index < poses.length; index++) {
+            var item = new HashMap<>(sample(shift(front, 0.004 * index), "CAMERA"));
+            item.put("pose", poses[index]);
+            set.add(item);
+        }
+        return set;
     }
 
     private static Map<String, Object> probe(double[] descriptor) {

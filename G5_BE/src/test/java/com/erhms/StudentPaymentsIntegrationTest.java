@@ -105,6 +105,29 @@ class StudentPaymentsIntegrationTest {
         assertEquals("Lớp thanh toán",paid.path("enrolledClassName").asText());
     }
 
+    @Test void confirmingTheLastTuitionBillCompletesAnOtherwiseReadyCourseImmediately()throws Exception{
+        UUID enrollment=UUID.randomUUID();
+        var today=LocalDate.now(ZoneId.of("Asia/Ho_Chi_Minh"));
+        var lastLesson=today.minusDays(2).atTime(8,0).atZone(ZoneId.of("Asia/Ho_Chi_Minh")).toOffsetDateTime();
+        jdbc.update("UPDATE training_classes SET starts_on=?,ends_on=?,status='ACTIVE' WHERE id=?",
+                today.minusMonths(4),today.minusDays(1),cl);
+        jdbc.update("UPDATE training_contracts SET status='ACTIVE',deposit_due=0 WHERE id=?",contract);
+        jdbc.update("INSERT INTO training_sessions(id,class_id,title,starts_at,ends_at,attendance_finalized) VALUES (?,?,?,?,?,TRUE)",
+                UUID.randomUUID(),cl,"Buổi cuối",lastLesson,lastLesson.plusHours(2));
+        jdbc.update("INSERT INTO training_enrollments(id,class_id,student_id,status,contract_id,academic_completed_at) VALUES (?,?,?,'ACTIVE',?,CURRENT_TIMESTAMP)",
+                enrollment,cl,student.id,contract);
+        for(String title:List.of("Điểm kiểm tra lần 1","Điểm kiểm tra lần 2","Điểm kiểm tra cuối kỳ"))
+            jdbc.update("INSERT INTO training_grades(id,enrollment_id,title,score,published_at) VALUES (?,?,?,8,CURRENT_TIMESTAMP)",
+                    UUID.randomUUID(),enrollment,title);
+
+        String bill=submit(student,contract,"TUITION",1000);
+        assertNull(jdbc.queryForObject("SELECT course_completed_at FROM training_enrollments WHERE id=?",Object.class,enrollment));
+        confirm(bill,"BANK-COURSE-COMPLETION-"+UUID.randomUUID());
+        assertNotNull(jdbc.queryForObject("SELECT course_completed_at FROM training_enrollments WHERE id=?",Object.class,enrollment));
+        assertEquals(1,jdbc.queryForObject("SELECT COUNT(*) FROM training_certificates WHERE enrollment_id=?",Integer.class,enrollment));
+        assertEquals(1,jdbc.queryForObject("SELECT COUNT(*) FROM student_mail_outbox WHERE kind='COURSE_COMPLETED' AND reference_id=?",Integer.class,enrollment));
+    }
+
     @Test void transferGuideAndQrUseTheConfiguredRecipientAndLearnerNameWithStableStudentCode()throws Exception{
         var guide=guide(student,contract);assertTrue(guide.path("bank").toString().contains("3419120803"));assertTrue(guide.path("bank").toString().contains("NGUYEN ANH DUC"));assertTrue(guide.path("bank").toString().contains("BIDV"));
         String code=String.format(Locale.ROOT,"HV%06d",student.id);

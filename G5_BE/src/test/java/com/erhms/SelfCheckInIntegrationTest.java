@@ -85,6 +85,26 @@ class SelfCheckInIntegrationTest {
     }
 
     @Test
+    void todaysCodeCannotBeUsedAfterTheSessionIsMovedToAnotherDay() throws Exception {
+        var teacher = actor("LECTURER");
+        var learner = actor("STUDENT");
+        UUID classId = classroom(teacher, actor("MANAGER"));
+        enroll(classId, learner);
+        insertSample(learner, face(0));
+        OffsetDateTime now = OffsetDateTime.now(ZONE);
+        OffsetDateTime midnight = now.toLocalDate().atStartOfDay(ZONE).toOffsetDateTime();
+        UUID lesson = session(classId, now, now.plusHours(1), false);
+        String value = body(write(teacher, code(lesson), Map.of()).andExpect(status().isOk())).path("code").asText();
+        write(learner, "/api/workspace/self-check-in/code", Map.of("code", value)).andExpect(jsonPath("$.outcome").value("OK"));
+
+        jdbc.update("UPDATE training_sessions SET starts_at=?,ends_at=? WHERE id=?", midnight.minusMinutes(30), now.plusHours(1), lesson);
+        read(teacher, code(lesson)).andExpect(jsonPath("$.available").value(false));
+        write(learner, "/api/workspace/self-check-in/code", Map.of("code", value)).andExpect(jsonPath("$.outcome").value("WRONG_CODE"));
+        write(learner, "/api/workspace/self-check-in", checkIn(value, face(0))).andExpect(jsonPath("$.outcome").value("WRONG_CODE"));
+        assertEquals(0, jdbc.queryForObject("SELECT COUNT(*) FROM training_attendance WHERE session_id=?", Long.class, lesson));
+    }
+
+    @Test
     void learnersCheckInWithTodaysCodeAndOnlyWithTheirOwnFace() throws Exception {
         OffsetDateTime now = OffsetDateTime.now(ZONE);
         assumeTrue(now.toLocalTime().isAfter(LocalTime.of(0, 10)), "the session must start on the current day");

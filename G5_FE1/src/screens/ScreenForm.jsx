@@ -88,7 +88,6 @@ function initialValues(code,fields,record,related,options){const next=code==='Ad
   if(code==='AssetMaintenance'&&record?.id)next.assetId=record.id;
   if(code==='Attendance_Correction'){next.sessionId=record?.id;next.studentId=new URLSearchParams(window.location.search).get('studentId')||'';}
   if(code==='PaymentInstruction'){next.content=related.instruction?.[0]?.content||'';next.version=related.instruction?.[0]?.version??0;}
-  if(code==='DepositRefund')next.recipient=record?.studentName||'';
   if(code==='ContractSignature'){next.decision='APPROVE';next.reviewNote='';}
   next.assessments=related.assessments||[];next.lecturers=(related.lecturers||[]).map(row=>({id:row.id}));
   const params=new URLSearchParams(window.location.search);for(const key of ['classId','consultationId'])if(params.has(key)&&!(code==='EditTrainingContract'&&key==='consultationId'))next[key]=params.get(key);

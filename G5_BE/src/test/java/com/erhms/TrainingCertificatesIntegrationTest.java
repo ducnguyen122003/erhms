@@ -14,6 +14,7 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
+import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.nio.charset.StandardCharsets;
@@ -47,13 +48,19 @@ class TrainingCertificatesIntegrationTest {
     @Autowired ObjectMapper json;
 
     @Test
-    void passingLearnersGetACertificateWhenTheManagerConfirmsCompletionAndFailingLearnersDoNot() throws Exception {
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
+    void publishingTheLastGradeAfterTheCourseEndsIssuesCertificatesOnlyForPassingLearners() throws Exception {
         var manager = actor("MANAGER", "Trần Thị Quản Lý");
         var lecturer = actor("LECTURER", "Lê Văn Giảng");
         var passing = actor("STUDENT", "Nguyễn Anh Đức");
         var failing = actor("STUDENT", "Phạm Văn Chưa Đạt");
         jdbc.update("INSERT INTO student_profiles(user_id,date_of_birth) VALUES (?,?)", passing.id, LocalDate.of(2003, 5, 17));
-        UUID classId = classroom(course(manager), lecturer, manager);
+        UUID course = course(manager);
+        for (int index = 0; index < TESTS.size(); index++) {
+            jdbc.update("INSERT INTO course_assessments(id,course_id,title,weight) VALUES (?,?,?,?)",
+                    UUID.randomUUID(), course, TESTS.get(index), index == 2 ? 40 : 30);
+        }
+        UUID classId = classroom(course, lecturer, manager);
         UUID passed = enroll(classId, passing, "ACTIVE"), failed = enroll(classId, failing, "ACTIVE");
         OffsetDateTime start = OffsetDateTime.now(ZONE).minusDays(12);
         for (int index = 0; index < 5; index++) {
@@ -61,22 +68,29 @@ class TrainingCertificatesIntegrationTest {
             attend(session, passing, index == 2 ? "LATE" : "PRESENT");
             attend(session, failing, index < 2 ? "PRESENT" : "ABSENT");
         }
-        grades(passed, 8, 7.5, 8.5);
-        grades(failed, 5, 5, 4);
+        grades(passed, 8, 7.5);
+        grades(failed, 5, 5);
 
         var before = body(read(passing, "/api/workspace/certificates").andExpect(status().isOk()));
         assertEquals(0, before.path("issued").asInt());
         assertEquals("IN_PROGRESS", before.path("items").get(0).path("state").asText());
         assertEquals(5, before.path("items").get(0).path("progress").path("attendedSessions").asInt());
-        assertTrue(before.path("items").get(0).path("progress").path("totalPass").asBoolean());
+        assertFalse(before.path("items").get(0).path("progress").path("totalPass").asBoolean());
         assertTrue(before.path("items").get(0).path("certificate").isMissingNode());
 
-        confirm(manager, passed, "academic").andExpect(status().isOk());
-        confirm(manager, failed, "academic-fail").andExpect(status().isOk());
+        String finalTest = TESTS.get(2);
+        var publication = Map.of("version", 0, "assessmentTitle", finalTest, "records", List.of(
+                Map.of("enrollmentId", passed, "title", finalTest, "score", 8.5),
+                Map.of("enrollmentId", failed, "title", finalTest, "score", 4)));
+        mvc.perform(post("/api/workspace/screens/ClassGradebook/" + classId + "/actions/publish")
+                        .with(user(lecturer.email).roles("LECTURER")).with(csrf()).contentType(MediaType.APPLICATION_JSON)
+                        .content(json.writeValueAsString(publication)))
+                .andExpect(status().isOk());
         assertEquals(1, jdbc.queryForObject("SELECT COUNT(*) FROM training_certificates WHERE enrollment_id=?", Long.class, passed));
         assertEquals(0, jdbc.queryForObject("SELECT COUNT(*) FROM training_certificates WHERE enrollment_id=?", Long.class, failed));
+        assertNotNull(jdbc.queryForObject("SELECT academic_failed_at FROM training_enrollments WHERE id=?", Object.class, failed));
         String certificate = jdbc.queryForObject("SELECT CAST(id AS VARCHAR) FROM training_certificates WHERE enrollment_id=?", String.class, passed);
-        assertEquals(1, jdbc.queryForObject("SELECT COUNT(*) FROM user_notifications WHERE recipient_id=? AND title='Bạn đã được cấp chứng chỉ' AND target_screen='StudentCertificates' AND target_id=?",
+        assertEquals(1, jdbc.queryForObject("SELECT COUNT(*) FROM user_notifications WHERE recipient_id=? AND title='Chúc mừng bạn đã hoàn thành khóa học' AND target_screen='StudentCertificates' AND target_id=?",
                 Long.class, passing.id, certificate));
         assertEquals(0, jdbc.queryForObject("SELECT COUNT(*) FROM user_notifications WHERE recipient_id=? AND target_screen='StudentCertificates'", Long.class, failing.id));
 
@@ -127,8 +141,7 @@ class TrainingCertificatesIntegrationTest {
         mvc.perform(get("/api/public/certificates/" + unknown)).andExpect(status().isNotFound());
         mvc.perform(get("/api/public/certificates/not-a-code")).andExpect(status().isNotFound());
 
-        // Confirming again cannot issue a second certificate.
-        confirm(manager, passed, "academic").andExpect(status().isConflict());
+        read(passing, "/api/workspace/certificates").andExpect(status().isOk());
         assertEquals(1, jdbc.queryForObject("SELECT COUNT(*) FROM training_certificates WHERE student_id=?", Long.class, passing.id));
     }
 
@@ -211,12 +224,6 @@ class TrainingCertificatesIntegrationTest {
             jdbc.update("INSERT INTO training_grades(id,enrollment_id,title,score,published_at) VALUES (?,?,?,?,?)",
                     UUID.randomUUID(), enrollment, TESTS.get(index), scores[index], published);
         }
-    }
-
-    private ResultActions confirm(User manager, UUID enrollment, String action) throws Exception {
-        return mvc.perform(post("/api/workspace/screens/TrainingClosureDetail/" + enrollment + "/actions/" + action)
-                .with(user(manager.email).roles(manager.getRoleCode())).with(csrf()).contentType(MediaType.APPLICATION_JSON)
-                .content(json.writeValueAsString(Map.of("version", 0, "changeNote", "Đã rà soát điểm danh và kết quả"))));
     }
 
     private ResultActions read(User actor, String path) throws Exception {

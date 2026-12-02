@@ -21,6 +21,18 @@ class SelfCheckInRulesTest {
     }
 
     @Test
+    void theCheckInWindowStopsAtVietnameseMidnightEvenWhenTheSessionCrossesIt() {
+        OffsetDateTime midnight = OffsetDateTime.parse("2026-12-01T17:00:00Z");
+        OffsetDateTime earlySession = midnight.plusMinutes(15);
+        assertEquals("NOT_YET", SelfCheckInService.window(earlySession, earlySession.plusHours(1), midnight.minusSeconds(1)));
+        assertEquals("OPEN", SelfCheckInService.window(earlySession, earlySession.plusHours(1), midnight));
+
+        OffsetDateTime eveningSession = midnight.minusMinutes(15);
+        assertEquals("OPEN", SelfCheckInService.window(eveningSession, midnight.plusHours(1), midnight.minusSeconds(1)));
+        assertEquals("ENDED", SelfCheckInService.window(eveningSession, midnight.plusHours(1), midnight));
+    }
+
+    @Test
     void codesAreRandomReadableAndTypedInputIsNormalised() {
         Set<String> seen = new HashSet<>();
         for (int i = 0; i < 500; i++) {

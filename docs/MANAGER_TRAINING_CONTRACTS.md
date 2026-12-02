@@ -24,7 +24,7 @@ HR tiếp tục tiếp nhận đăng ký, xác minh email, tư vấn và cập n
 
 1. Khách gửi đăng ký tư vấn/tuyển sinh.
 2. HR mở **Đăng ký tư vấn & tuyển sinh → Ghi nhận tư vấn**, xác minh email và ghi nhận một trong ba kết quả tư vấn. Khi học viên đồng ý tiếp tục, lưu **Hẹn nộp hồ sơ** (`DOCUMENT_APPOINTMENT`) kèm ngày hẹn nộp.
-3. HR lưu đủ 5 loại giấy tờ, sau đó bấm **Chuyển quản lý học vụ** ở dashboard **Hoàn tất thủ tục nhập học**. Manager chỉ nhận và lập hợp đồng cho hồ sơ đã được HR chuyển. Hồ sơ nhập trực tiếp từ Excel không cần qua bước scan/chuyển của HR.
+3. HR lưu đủ 6 loại giấy tờ, sau đó bấm **Chuyển quản lý học vụ** ở dashboard **Hoàn tất thủ tục nhập học**. Manager chỉ nhận và lập hợp đồng cho hồ sơ đã được HR chuyển. Hồ sơ nhập trực tiếp từ Excel không cần qua bước scan/chuyển của HR.
 4. Manager vào **Hợp đồng đào tạo → Tạo hợp đồng**, chọn **Hồ sơ đã nhận** và khóa học đang mở/hoạt động do mình quản lý. Có thể chọn **Lập hợp đồng** ngay tại hàng đợi **Cấp tài khoản học viên**.
 5. Gmail / email được lấy từ hồ sơ đã nhận. Nhập ngày bắt đầu, học phí, cọc, hạn thanh toán và điều khoản. Chưa cần có tài khoản học viên; backend lưu email, họ tên và điện thoại vào hợp đồng.
 6. Lưu hợp đồng nháp; hồ sơ chuyển sang **Đã lập hợp đồng** (`CONTRACTED`). Manager mới được tạo tài khoản tại **Cấp tài khoản học viên**. Tài khoản được cấp bằng đúng email trên hợp đồng; hệ thống tự gắn hợp đồng vào tài khoản và chuyển hồ sơ sang **Đã tạo hồ sơ** (`PROFILE_CREATED`).

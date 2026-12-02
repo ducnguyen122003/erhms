@@ -20,6 +20,7 @@ import org.springframework.test.web.servlet.MockMvc;
 
 import java.time.LocalDate;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -27,7 +28,7 @@ import static org.springframework.security.test.web.servlet.request.SecurityMock
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
-@SpringBootTest
+@SpringBootTest(properties = "spring.datasource.url=jdbc:h2:mem:recruitment_integration;MODE=PostgreSQL;DB_CLOSE_DELAY=-1")
 @AutoConfigureMockMvc
 @ActiveProfiles("test")
 class RecruitmentIntegrationTest {
@@ -49,7 +50,9 @@ class RecruitmentIntegrationTest {
     void setup() {
         events.deleteAll();
         requests.deleteAll();
-        users.deleteAll();
+        for (String email : List.of(OWNER, OTHER, MANAGER, "new-user@test.local")) {
+            users.findByEmail(email).ifPresent(users::delete);
+        }
         seedUser(OWNER, Role.HR);
         seedUser(OTHER, Role.HR);
         seedUser(MANAGER, Role.MANAGER);

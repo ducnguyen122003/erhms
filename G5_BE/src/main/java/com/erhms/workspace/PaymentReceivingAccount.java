@@ -25,7 +25,8 @@ public class PaymentReceivingAccount {
     public String memo(Map<String,Object> contract,String kind){
         if(!kind.equals("TUITION")&&!kind.equals("DEPOSIT")&&!kind.equals("COMBINED"))throw invalid("kind","Chọn học phí hoặc tiền cọc.");
         String code=Objects.toString(contract.get("studentCode"),"");
-        if(!code.matches("HV[0-9]{6,19}"))throw conflict("Học viên chưa có mã học viên hợp lệ. Hãy tải lại sau khi cập nhật hệ thống.");
+        // New codes (LT260001) and the legacy HV000123 code of accounts that have no major yet.
+        if(!StudentCodes.valid(code)&&!code.matches("HV[0-9]{6,19}"))throw conflict("Học viên chưa có mã học viên hợp lệ. Hãy tải lại sau khi cập nhật hệ thống.");
         String rawName=Objects.toString(contract.get("accountStudentName"),Objects.toString(contract.get("studentName"),""));
         String name=Normalizer.normalize(rawName,Normalizer.Form.NFD).replaceAll("\\p{M}+","")
                 .replace('đ','d').replace('Đ','D').toUpperCase(Locale.ROOT).replaceAll("[^A-Z0-9 ]"," ").strip().replaceAll(" +"," ");

@@ -9,6 +9,7 @@ import {playBeep, playError, unlockSound} from '../face/feedback';
 import {useCamera} from '../face/useCamera';
 import {CameraPicker, CameraView, EngineNotice} from '../face/FaceParts';
 import {CHECK_IN_CODE_LENGTH, attendanceLabels, clock, descriptorDistance, faceQuality, largestFace, normalizeCheckInCode, selfCheckInFeedback} from '../face/faceMath';
+import {averageDescriptor, frontalEnough, headPose, prominentFaces} from '../face/facePose';
 import '../face/face.css';
 
 const attended = attendance => ['PRESENT', 'LATE'].includes(attendance?.status);
@@ -155,17 +156,27 @@ export default function StudentCheckIn({user, onLogout}) {
    setHint(quality === 'none' ? 'Đưa khuôn mặt vào khung hình' : quality === 'far' ? 'Đưa camera lại gần khuôn mặt hơn' : 'Giữ yên và nhìn thẳng vào camera');
    return schedule(150);
   }
+  if (prominentFaces(faces, face) > 1) {
+   previousRef.current = null;
+   setHint('Chỉ một người trong khung hình');
+   return schedule(150);
+  }
+  if (!frontalEnough(headPose(face.landmarks))) {
+   previousRef.current = null;
+   setHint('Nhìn thẳng vào camera');
+   return schedule(120);
+  }
   const previous = previousRef.current;
   previousRef.current = face.descriptor;
   if (!previous || descriptorDistance(previous, face.descriptor) > 0.35) {
-   setHint(faces.length > 1 ? 'Chỉ một người trong khung hình' : 'Giữ yên khuôn mặt…');
+   setHint('Giữ yên khuôn mặt…');
    return schedule(80);
   }
   previousRef.current = null;
   setHint('Đang xác minh khuôn mặt…');
   try {
    const response = await api('/api/workspace/self-check-in', {method: 'POST',
-    body: JSON.stringify({code: verifiedRef.current.code, descriptor: face.descriptor})});
+    body: JSON.stringify({code: verifiedRef.current.code, descriptor: averageDescriptor([previous, face.descriptor])})});
    const feedback = show(response);
    if (feedback.reset) {
     stopScan();

@@ -22,6 +22,7 @@ export function loadFaceEngine() {
    faceapi.nets.faceLandmark68Net.loadFromUri(MODEL_URL),
    faceapi.nets.faceRecognitionNet.loadFromUri(MODEL_URL)
   ]);
+  if (activeBackend === 'webgl') await warmUp(faceapi).catch(() => {});
   return faceapi;
  })().catch(cause => {
   loading = null;
@@ -30,14 +31,60 @@ export function loadFaceEngine() {
  return loading;
 }
 
-/** Detects every face with landmarks and descriptor. Boxes are in the input's pixel coordinates. */
+/**
+ * Runs every network once on a blank image. WebGL compiles its shaders on first use, which can take seconds:
+ * doing it while the "loading" message is shown keeps the first real scan or capture from stalling.
+ */
+async function warmUp(faceapi) {
+ const blank = document.createElement('canvas');
+ blank.width = blank.height = 160;
+ blank.getContext('2d').fillRect(0, 0, blank.width, blank.height);
+ for (const inputSize of [320, 416]) await faceapi.nets.tinyFaceDetector.locateFaces(blank, new faceapi.TinyFaceDetectorOptions({inputSize}));
+ await faceapi.nets.faceLandmark68Net.detectLandmarks(blank);
+ await faceapi.nets.faceRecognitionNet.computeFaceDescriptor(blank);
+}
+
+const points = landmarks => landmarks.positions.map(point => ({x: point.x, y: point.y}));
+
+/** Detects every face with its 68 landmarks and descriptor. Boxes and points are in the input's pixel coordinates. */
 export async function analyzeFaces(faceapi, input, {inputSize = 416, scoreThreshold = 0.5} = {}) {
  const options = new faceapi.TinyFaceDetectorOptions({inputSize, scoreThreshold});
  const results = await faceapi.detectAllFaces(input, options).withFaceLandmarks().withFaceDescriptors();
  return results.map(result => {
   const {x, y, width, height} = result.detection.box;
-  return {box: {x, y, width, height}, score: result.detection.score, descriptor: Array.from(result.descriptor)};
+  return {box: {x, y, width, height}, score: result.detection.score, landmarks: points(result.landmarks), descriptor: Array.from(result.descriptor)};
  });
+}
+
+/** Faces with landmarks only (no descriptor): cheap enough to run on every frame while guiding the user. */
+export async function trackFaces(faceapi, input, {inputSize = 320, scoreThreshold = 0.45} = {}) {
+ const options = new faceapi.TinyFaceDetectorOptions({inputSize, scoreThreshold});
+ const results = await faceapi.detectAllFaces(input, options).withFaceLandmarks();
+ return results.map(result => {
+  const {x, y, width, height} = result.detection.box;
+  return {box: {x, y, width, height}, score: result.detection.score, landmarks: points(result.landmarks)};
+ });
+}
+
+/** A still copy of the current video frame, so analysis and the stored photo use exactly the same pixels. */
+export function snapshot(video) {
+ const canvas = document.createElement('canvas');
+ canvas.width = video.videoWidth;
+ canvas.height = video.videoHeight;
+ canvas.getContext('2d', {willReadFrequently: true}).drawImage(video, 0, 0);
+ return canvas;
+}
+
+/** Average luminance (0–255) of the face box, sampled on a small grid. */
+export function faceBrightness(canvas, box) {
+ const size = 24, sample = document.createElement('canvas');
+ sample.width = sample.height = size;
+ const context = sample.getContext('2d', {willReadFrequently: true});
+ context.drawImage(canvas, Math.max(0, box.x), Math.max(0, box.y), Math.max(1, box.width), Math.max(1, box.height), 0, 0, size, size);
+ const data = context.getImageData(0, 0, size, size).data;
+ let sum = 0;
+ for (let index = 0; index < data.length; index += 4) sum += 0.2126 * data[index] + 0.7152 * data[index + 1] + 0.0722 * data[index + 2];
+ return sum / (size * size);
 }
 
 /**
@@ -93,7 +140,10 @@ export async function imageFileToCanvas(file, maxSide = 1280) {
  }
 }
 
-/** Draws scanner-style corner brackets for each face on the overlay canvas (same size as the video). */
+/**
+ * Draws scanner-style corner brackets for each face on the overlay canvas (same size as the video), with an
+ * optional name label. The canvas is mirrored by CSS like the video, so labels are drawn flipped back.
+ */
 export function drawFaceFrames(canvas, video, frames) {
  if (!canvas || !video?.videoWidth) return;
  if (canvas.width !== video.videoWidth || canvas.height !== video.videoHeight) {
@@ -102,7 +152,7 @@ export function drawFaceFrames(canvas, video, frames) {
  }
  const context = canvas.getContext('2d');
  context.clearRect(0, 0, canvas.width, canvas.height);
- for (const {box, color} of frames) {
+ for (const {box, color, label} of frames) {
   const corner = Math.max(14, Math.min(box.width, box.height) * 0.22);
   context.strokeStyle = color;
   context.lineWidth = Math.max(3, canvas.width / 160);
@@ -114,5 +164,24 @@ export function drawFaceFrames(canvas, video, frames) {
    context.lineTo(x, y + dy * corner);
   }
   context.stroke();
+  if (label) {
+   const fontSize = Math.max(14, Math.round(canvas.width / 34));
+   context.save();
+   context.scale(-1, 1);
+   context.font = `600 ${fontSize}px "Segoe UI", Inter, Arial, sans-serif`;
+   const text = label.length > 32 ? label.slice(0, 31) + '…' : label;
+   const width = context.measureText(text).width + fontSize, height = fontSize * 1.7;
+   // Mirrored x: the label sits above the face as the viewer sees it.
+   const left = -(box.x + box.width / 2) - width / 2, top = Math.max(4, box.y - height - 8);
+   context.fillStyle = color;
+   context.beginPath();
+   context.roundRect?.(left, top, width, height, height / 2);
+   if (!context.roundRect) context.rect(left, top, width, height);
+   context.fill();
+   context.fillStyle = '#ffffff';
+   context.textBaseline = 'middle';
+   context.fillText(text, left + fontSize / 2, top + height / 2);
+   context.restore();
+  }
  }
 }

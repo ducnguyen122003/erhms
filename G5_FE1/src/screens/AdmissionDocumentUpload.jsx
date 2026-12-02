@@ -4,7 +4,7 @@ import {api} from '../api';
 import {AdminDialog,AdminMessage} from '../admin/AdminUI';
 import {useUnsavedChanges} from './ScreenForm';
 import {ProfileDocumentStatus} from './ProfileDocuments';
-import {uploadDocumentTypes,documentGroups,emptyDocumentUploads,uploadedFileCount,validateDocumentUploads,pdfSelectionError} from './admissionDocuments';
+import {isLegacyType,uploadDocumentTypes,documentGroups,emptyDocumentUploads,uploadedFileCount,validateDocumentUploads,pdfSelectionError} from './admissionDocuments';
 import './admission-documents.css';
 
 export default function AdmissionDocumentUpload({record,busy,error,errors={},onSave,onLogout,initialDocuments=[],editing=false,onCancel}){
@@ -65,10 +65,10 @@ export default function AdmissionDocumentUpload({record,busy,error,errors={},onS
    </form>
   </section>
   {activeItem&&<AdminDialog title={'Tải PDF · '+activeItem.label} busy={locked} onClose={()=>setActiveCode(null)}><div className="admin-dialog-body admission-document-item-dialog" aria-busy={locked}>
-   <p className="admin-muted">{activeCode==='LEGACY_SCAN'?'Bản scan cũ được giữ nguyên. Tải giấy tờ mới vào các mục tương ứng trong danh sách hồ sơ.':`Tải một hoặc nhiều file PDF cho ${activeItem.label}. Mỗi tệp tối đa 2 MB.`}</p>
+   <p className="admin-muted">{isLegacyType(activeCode)?'Giấy tờ cũ được giữ nguyên. Tải giấy tờ mới vào các mục tương ứng trong danh sách hồ sơ.':`Tải một hoặc nhiều file PDF cho ${activeItem.label}. Mỗi tệp tối đa 2 MB.`}</p>
    <AdminMessage error={uploadError||itemIssue(activeCode)}/>
    <fieldset disabled={locked} className="admission-document-files">
-    {activeCode!=='LEGACY_SCAN'&&<label className="admission-document-upload-button"><Upload size={15}/>Chọn file PDF<input type="file" multiple accept=".pdf,application/pdf" aria-label={'Tải file PDF cho '+activeItem.label} onChange={event=>upload(event,activeCode)} data-initial-focus/></label>}
+    {!isLegacyType(activeCode)&&<label className="admission-document-upload-button"><Upload size={15}/>Chọn file PDF<input type="file" multiple accept=".pdf,application/pdf" aria-label={'Tải file PDF cho '+activeItem.label} onChange={event=>upload(event,activeCode)} data-initial-focus/></label>}
     {!activeFiles.length&&<p className="admin-muted">Chưa có tệp. Chọn ít nhất một PDF cho mục này.</p>}
     <ul>{activeFiles.map(file=><li key={file.id}><a href={'/api/workspace/files/'+file.id} download><FileText size={14}/>{file.filename}</a><button type="button" className="icon-btn" onClick={()=>remove(activeCode,file.id)} aria-label={'Bỏ tệp '+file.filename}><X size={15}/></button></li>)}</ul>
    </fieldset>

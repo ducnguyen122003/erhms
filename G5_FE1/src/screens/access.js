@@ -89,7 +89,7 @@ const menu={
  HR:['ListAdmissionApplication','ListAdmissionEnrollment','AdmissionContractSigning','FaceEnrollment','Reports_Admissions'],
  MANAGER:['ListTrainingContract','ListStudentAccount','ListStudent','ListClass','AutoAssignmentReview','TimeTable_Manager','ListAttendance','AttendanceReport','PaymentStatus_Admissions','ListAssetRecovery','ListTrainingClosure','Reports_Student_Manager'],
  LECTURER:['ListClass_Lecturer','TimeTable_Lecturer','ListAttendance','FaceAttendance','AttendanceReport','ClassGradebook','ListEquipmentRequest','Reports_Lecturer'],
- STUDENT:['StudentProfileDetail_Student','TimeTable_Student','StudentCheckIn','StudentResults','StudentCertificates','TuitionDetail_Student','StudentAssets'],
+ STUDENT:['StudentProfileDetail_Student','TimeTable_Student','StudentCheckIn','StudentResults','StudentCertificates','TuitionDetail_Student','StudentDepositRefund','StudentAssets'],
  ACCOUNTANT:['ListPayment','ListTuitionManagement','DepositList','ListTrainingContract','ListAssetIncident','ListAssetRecovery','ListTrainingClosure','Reports_Accountant'],
  IT_SUPPORT:['ListAsset','ListEquipmentRequest_IT','EquipmentHandoverDashboard','ListAssetRecovery','ListAssetIncident','ListTrainingClosure','Reports_IT_Support']
 };

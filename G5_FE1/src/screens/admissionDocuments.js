@@ -1,18 +1,21 @@
 export const documentTypes=[
  {code:'IDENTITY_CARD',label:'CCCD'},
+ {code:'BIRTH_CERTIFICATE',label:'Giấy khai sinh (bản sao)'},
  {code:'CURRICULUM_VITAE',label:'Sơ yếu lý lịch'},
- {code:'BIRTH_CERTIFICATE',label:'Giấy khai sinh bản sao'},
  {code:'ID_PHOTO',label:'Ảnh thẻ'},
- {code:'APPLICATION_FORM',label:'Đơn xin'}
+ {code:'HEALTH_CERTIFICATE',label:'Giấy khám sức khỏe'},
+ {code:'HIGH_SCHOOL_DIPLOMA',label:'Bằng cấp 3'}
 ];
 export const maxDocumentFiles=50;
 export const maxDocumentFileBytes=2*1024*1024;
-const legacyType={code:'LEGACY_SCAN',label:'Bản scan hồ sơ cũ'};
-export const uploadDocumentTypes=uploads=>uploads.LEGACY_SCAN?[...documentTypes,legacyType]:documentTypes;
+// Older files keep these papers; they stay visible but are no longer requested or counted.
+export const legacyTypes=[{code:'APPLICATION_FORM',label:'Đơn xin (hồ sơ cũ)'},{code:'LEGACY_SCAN',label:'Bản scan hồ sơ cũ'}];
+export const isLegacyType=code=>legacyTypes.some(item=>item.code===code);
+export const uploadDocumentTypes=uploads=>[...documentTypes,...legacyTypes.filter(item=>uploads[item.code])];
 export function emptyDocumentUploads(documents=[]){
  const uploads=Object.fromEntries(documentTypes.map(item=>[item.code,{files:[]}]));
  for(const document of documents){
-  if(document.documentType==='LEGACY_SCAN')uploads.LEGACY_SCAN??={files:[]};
+  if(isLegacyType(document.documentType))uploads[document.documentType]??={files:[]};
   if(uploads[document.documentType])uploads[document.documentType].files.push({id:document.fileId,filename:document.filename});
  }
  return uploads;
@@ -43,6 +46,6 @@ export function pdfSelectionError(files,currentCount){
 export function groupedProfileDocuments(documents=[],legacyEvidence=''){
  let rows=documents;
  if(!rows.length){const match=/^file:([0-9a-f-]{36}):(.+)$/i.exec(legacyEvidence||'');if(match)rows=[{documentType:'LEGACY_SCAN',fileId:match[1],filename:match[2]}];}
- const types=[...documentTypes,{code:'LEGACY_SCAN',label:'Bản scan hồ sơ cũ'}];
+ const types=[...documentTypes,...legacyTypes];
  return types.map(type=>({...type,files:rows.filter(row=>row.documentType===type.code)})).filter(type=>type.files.length);
 }

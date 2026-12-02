@@ -30,9 +30,13 @@ import static com.erhms.workspace.WorkflowData.*;
  */
 @Service
 public class FaceRecognitionService {
-    static final ZoneId ZONE = ZoneId.of("Asia/Ho_Chi_Minh");
+    static final ZoneId ZONE = AttendanceDay.ZONE;
     static final int PAGE_SIZE = 25;
     static final int DEFAULT_LATE_AFTER_MINUTES = 15;
+    /** The five angles of a camera registration, in capture order. */
+    static final List<String> POSES = List.of("FRONT", "LEFT", "RIGHT", "UP", "DOWN");
+    /** Every angle of one registration must be this close to its frontal photo (same person). */
+    static final double SAME_PERSON = 0.6;
 
     final WorkflowData d;
     final double matchThreshold;
@@ -52,8 +56,10 @@ public class FaceRecognitionService {
         return "(SELECT COUNT(*) FROM face_samples fs WHERE fs.user_id=" + studentId + ")";
     }
 
+    /** The learner's picture: the frontal photo when there is one, otherwise the newest sample. */
     static String latestSample(String studentId) {
-        return "(SELECT fs.id FROM face_samples fs WHERE fs.user_id=" + studentId + " ORDER BY fs.created_at DESC,fs.id FETCH FIRST 1 ROW ONLY)";
+        return "(SELECT fs.id FROM face_samples fs WHERE fs.user_id=" + studentId
+                + " ORDER BY CASE WHEN fs.pose='FRONT' THEN 0 ELSE 1 END,fs.created_at DESC,fs.id FETCH FIRST 1 ROW ONLY)";
     }
 
     private static String like(String q) {
@@ -122,53 +128,87 @@ public class FaceRecognitionService {
         long student = numericId(id);
         var record = d.one("SELECT u.user_id AS id," + StudentCode.sql("u.user_id") + " AS student_code,u.full_name,u.email,u.phone,"
                 + "u.account_enabled,u.account_locked FROM m_user u WHERE u.user_id=? AND u.role_id=3", student);
-        var samples = d.rows("SELECT f.id,f.source,f.detection_score,f.created_at,c.full_name AS created_by_name "
-                + "FROM face_samples f LEFT JOIN m_user c ON c.user_id=f.created_by WHERE f.user_id=? ORDER BY f.created_at DESC,f.id", student);
+        var samples = d.rows("SELECT f.id,f.source,f.pose,f.detection_score,f.created_at,c.full_name AS created_by_name "
+                + "FROM face_samples f LEFT JOIN m_user c ON c.user_id=f.created_by WHERE f.user_id=? "
+                + "ORDER BY CASE f.pose WHEN 'FRONT' THEN 0 WHEN 'LEFT' THEN 1 WHEN 'RIGHT' THEN 2 WHEN 'UP' THEN 3 WHEN 'DOWN' THEN 4 ELSE 5 END,"
+                + "f.created_at DESC,f.id", student);
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("record", record);
         result.put("samples", samples);
         result.put("classes", d.rows("SELECT cl.id,cl.code,cl.name,e.status FROM training_enrollments e "
                 + "JOIN training_classes cl ON cl.id=e.class_id WHERE e.student_id=? ORDER BY e.created_at DESC,cl.code", student));
-        result.put("maxSamples", 1);
-        result.put("maxPerRequest", 1);
+        result.put("poses", POSES);
+        result.put("maxSamples", POSES.size());
         result.put("canWrite", samples.isEmpty());
         return result;
     }
 
+    /**
+     * Saves the one registration of a learner: either the five camera angles of the guided capture or a single
+     * uploaded portrait. All angles must show the same person, and none may match another learner's face.
+     */
     @Transactional
     public Map<String, Object> addSamples(String id, Map<String, Object> p, User u) {
         role(u, "HR");
         long student = numericId(id);
-        var items = items(p, "samples", 1);
-        if (items.isEmpty()) throw invalid("samples", "Chưa có mẫu khuôn mặt nào để lưu.");
+        var items = items(p, "samples", POSES.size());
+        if (items.isEmpty()) throw invalid("samples", "Chưa có ảnh khuôn mặt nào để lưu.");
         // Serialize duplicate checks even when concurrent registrations target different student accounts.
         d.one("SELECT version FROM permission_revision WHERE id=1 FOR UPDATE");
         d.one("SELECT user_id FROM m_user WHERE user_id=? AND role_id=3 FOR UPDATE", student);
         if (d.count("SELECT COUNT(*) FROM face_samples WHERE user_id=?", student) > 0) {
             throw conflict("Tài khoản học viên đã đăng ký khuôn mặt. Mỗi tài khoản chỉ được đăng ký một lần.");
         }
-        var item = items.get(0);
-        float[] descriptor = FaceDescriptors.parse(item.get("descriptor"), "samples");
-        byte[] photo = FaceDescriptors.photo(item.get("photo"), "samples");
-        String source = choice(item, "source", "UPLOAD", "CAMERA");
-        BigDecimal score = null;
-        if (item.get("score") != null) {
-            if (!(item.get("score") instanceof Number number) || !Double.isFinite(number.doubleValue())
-                    || number.doubleValue() < 0 || number.doubleValue() > 1) {
-                throw invalid("samples", "Mẫu khuôn mặt có điểm nhận diện không hợp lệ.");
+        String source = choice(items.get(0), "source", "UPLOAD", "CAMERA");
+        List<String> poses = new ArrayList<>();
+        List<float[]> descriptors = new ArrayList<>();
+        List<byte[]> photos = new ArrayList<>();
+        List<BigDecimal> scores = new ArrayList<>();
+        for (var item : items) {
+            if (!source.equals(choice(item, "source", "UPLOAD", "CAMERA"))) throw invalid("samples", "Một lần đăng ký chỉ dùng một nguồn ảnh.");
+            String pose = item.get("pose") == null && source.equals("UPLOAD") ? "FRONT" : choice(item, "pose", POSES.toArray(String[]::new));
+            if (poses.contains(pose)) throw invalid("samples", "Mỗi góc khuôn mặt chỉ được chụp một lần.");
+            poses.add(pose);
+            descriptors.add(FaceDescriptors.parse(item.get("descriptor"), "samples"));
+            photos.add(FaceDescriptors.photo(item.get("photo"), "samples"));
+            scores.add(score(item.get("score")));
+        }
+        if (source.equals("UPLOAD") && !poses.equals(List.of("FRONT"))) {
+            throw invalid("samples", "Tải lên đúng một ảnh chân dung nhìn thẳng.");
+        }
+        if (source.equals("CAMERA") && !poses.containsAll(POSES)) {
+            throw invalid("samples", "Cần chụp đủ 5 góc: nhìn thẳng, quay trái, quay phải, ngẩng lên và cúi xuống.");
+        }
+        float[] front = descriptors.get(poses.indexOf("FRONT"));
+        for (float[] descriptor : descriptors) {
+            if (FaceDescriptors.distance(front, descriptor) > SAME_PERSON) {
+                throw invalid("samples", "Các góc chụp không cùng một khuôn mặt. Hãy chụp lại, chỉ để học viên cần đăng ký trước camera.");
             }
-            score = BigDecimal.valueOf(number.doubleValue()).setScale(4, RoundingMode.HALF_UP);
         }
         for (var other : samplesByStudent("SELECT user_id,descriptor FROM face_samples").values()) {
-            if (FaceDescriptors.nearest(descriptor, other) <= matchThreshold) {
-                throw conflict("Khuôn mặt đã được đăng ký cho một tài khoản học viên khác.");
+            for (float[] descriptor : descriptors) {
+                if (FaceDescriptors.nearest(descriptor, other) <= matchThreshold) {
+                    throw conflict("Khuôn mặt đã được đăng ký cho một tài khoản học viên khác.");
+                }
             }
         }
-        d.jdbc.update("INSERT INTO face_samples(id,user_id,descriptor,photo,source,detection_score,created_by,created_at) VALUES (?,?,?,?,?,?,?,?)",
-                UUID.randomUUID(), student, FaceDescriptors.encode(descriptor), photo, source, score, u.id, OffsetDateTime.now(ZONE));
+        OffsetDateTime now = OffsetDateTime.now(ZONE);
+        for (int index = 0; index < poses.size(); index++) {
+            d.jdbc.update("INSERT INTO face_samples(id,user_id,descriptor,photo,source,pose,detection_score,created_by,created_at) VALUES (?,?,?,?,?,?,?,?,?)",
+                    UUID.randomUUID(), student, FaceDescriptors.encode(descriptors.get(index)), photos.get(index), source, poses.get(index),
+                    scores.get(index), u.id, now);
+        }
         var result = student(id, u);
-        result.put("notice", "Đã đăng ký khuôn mặt cho học viên.");
+        result.put("notice", source.equals("CAMERA") ? "Đã đăng ký khuôn mặt 5 góc cho học viên." : "Đã đăng ký khuôn mặt cho học viên.");
         return result;
+    }
+
+    private static BigDecimal score(Object raw) {
+        if (raw == null) return null;
+        if (!(raw instanceof Number number) || !Double.isFinite(number.doubleValue()) || number.doubleValue() < 0 || number.doubleValue() > 1) {
+            throw invalid("samples", "Ảnh khuôn mặt có điểm nhận diện không hợp lệ.");
+        }
+        return BigDecimal.valueOf(number.doubleValue()).setScale(4, RoundingMode.HALF_UP);
     }
 
     @Transactional(readOnly = true)
@@ -208,7 +248,8 @@ public class FaceRecognitionService {
         var session = d.record("sessions", id, u);
         UUID key = uuid(id), classId = uuid(session.get("classId").toString());
         String classStatus = Objects.toString(d.one("SELECT status FROM training_classes WHERE id=?", classId).get("status"), "");
-        boolean finalized = Boolean.TRUE.equals(session.get("attendanceFinalized"));
+        String restriction = "CANCELLED".equals(classStatus) ? "Lớp học đã hủy, không thể điểm danh."
+                : AttendanceDay.restriction(session);
         var roster = roster(key, classId, u);
         Map<String, Object> summary = new LinkedHashMap<>();
         for (String field : List.of("id", "title", "classId", "classCode", "className", "startsAt", "endsAt", "room", "lecturerName", "attendanceFinalized")) {
@@ -218,7 +259,8 @@ public class FaceRecognitionService {
         result.put("session", summary);
         result.put("students", roster);
         result.put("counts", counts(roster));
-        result.put("canWrite", u.hasRole("LECTURER") && !finalized && !"CANCELLED".equals(classStatus));
+        result.put("canWrite", u.hasRole("LECTURER") && restriction == null);
+        result.put("attendanceRestriction", restriction);
         result.put("lateAfterMinutes", DEFAULT_LATE_AFTER_MINUTES);
         result.put("serverTime", Instant.now().toString());
         return result;
@@ -259,10 +301,9 @@ public class FaceRecognitionService {
         d.one("SELECT id FROM training_sessions WHERE id=? FOR UPDATE", key);
         var current = d.one("SELECT s.attendance_finalized,s.starts_at,s.class_id,cl.status AS class_status "
                 + "FROM training_sessions s JOIN training_classes cl ON cl.id=s.class_id WHERE s.id=?", key);
-        if (Boolean.TRUE.equals(current.get("attendanceFinalized"))) {
-            throw conflict("Buổi học đã chốt điểm danh, không thể điểm danh thêm bằng khuôn mặt.");
-        }
         if ("CANCELLED".equals(current.get("classStatus"))) throw conflict("Lớp học đã hủy, không thể điểm danh.");
+        String restriction = AttendanceDay.restriction(current);
+        if (restriction != null) throw conflict(restriction);
         float[] probe = FaceDescriptors.parse(p.get("descriptor"), "descriptor");
         Integer lateAfter = lateAfterMinutes(p);
         UUID classId = uuid(current.get("classId").toString());
@@ -304,10 +345,12 @@ public class FaceRecognitionService {
      * absent/excused mark is replaced because the learner did arrive. Caller holds the session row lock.
      */
     String record(UUID session, long student, OffsetDateTime startsAt, Integer lateAfter, double distance, String method) {
+        OffsetDateTime now = OffsetDateTime.now(ZONE);
+        String restriction = AttendanceDay.restriction(startsAt.toInstant(), now.toLocalDate());
+        if (restriction != null) throw conflict(restriction);
         var existing = d.rows("SELECT status FROM training_attendance WHERE session_id=? AND student_id=?", session, student);
         String previous = existing.isEmpty() ? "" : Objects.toString(existing.get(0).get("status"), "");
         if (previous.equals("PRESENT") || previous.equals("LATE")) return "ALREADY";
-        OffsetDateTime now = OffsetDateTime.now(ZONE);
         String status = lateAfter != null && now.isAfter(startsAt.plusMinutes(lateAfter)) ? "LATE" : "PRESENT";
         BigDecimal rounded = BigDecimal.valueOf(distance).setScale(4, RoundingMode.HALF_UP);
         int updated = d.jdbc.update("UPDATE training_attendance SET status=?,checked_in_at=?,check_in_method=?,face_distance=?,"

@@ -13,9 +13,9 @@ import static com.erhms.workspace.WorkflowData.*;
 @Service
 public class TrainingWorkflows {
     static final BigDecimal FIXED_EQUIPMENT_DEPOSIT = BigDecimal.valueOf(5_000_000);
-    private static final String FIRST_TEST = "Điểm kiểm tra lần 1";
-    private static final String SECOND_TEST = "Điểm kiểm tra lần 2";
-    private static final String FINAL_TEST = "Điểm kiểm tra cuối kỳ";
+    static final String FIRST_TEST = "Điểm kiểm tra lần 1";
+    static final String SECOND_TEST = "Điểm kiểm tra lần 2";
+    static final String FINAL_TEST = "Điểm kiểm tra cuối kỳ";
     private static final String PAID_UNASSIGNED_CONTRACT="c.status='ACTIVE' AND COALESCE((SELECT SUM(t.amount) FROM financial_transactions t WHERE t.contract_id=c.id AND t.kind='TUITION' AND t.status='CONFIRMED'),0)>=c.tuition_due AND NOT EXISTS(SELECT 1 FROM training_enrollments linked WHERE linked.contract_id=c.id)";
     private static final String MATCH_CONTRACT_COURSE="(c.course_id=? OR (c.course_id IS NULL AND c.registered_course_name IN (?,?)))";
     private static final String MATCH_SELECTED_CLASS="(c.class_id IS NULL OR c.class_id=?)";
@@ -301,8 +301,14 @@ public class TrainingWorkflows {
         return saved("AutoAssignmentDetail",key);
     }
     public Map<String,Object> attendance(String id,Map<String,Object> p,User u,boolean correction){
-        role(u,"LECTURER");UUID sessionId=correction?uuid(p,"sessionId"):uuid(id);var session=d.record("sessions",sessionId.toString(),u);d.lock("training_sessions",sessionId,p);
-        if(Boolean.TRUE.equals(session.get("attendanceFinalized")))throw conflict("Điểm danh đã chốt. Không được chỉnh sửa ngoài thời hạn/quyền được cấp");
+        role(u,"LECTURER");
+        UUID sessionId=uuid(id);
+        if(correction&&!sessionId.equals(uuid(p,"sessionId")))throw invalid("sessionId","Buổi học cần điều chỉnh không khớp với đường dẫn.");
+        d.record("sessions",id,u);
+        d.lock("training_sessions",sessionId,p);
+        var session=d.record("sessions",id,u);
+        String restriction=AttendanceDay.restriction(session);
+        if(restriction!=null)throw conflict(restriction);
         UUID classId=uuid(session.get("classId").toString());var records=correction?List.of(p):items(p,"records");Set<Long> seen=new HashSet<>();
         for(var r:records){long student=number(r,"studentId",1,Long.MAX_VALUE);if(!seen.add(student))throw invalid("records","Học viên bị trùng");d.requireClassStudent(classId,student);
             String status=choice(r,"status","PRESENT","LATE","EXCUSED","ABSENT"),note=text(r,"note",1000,correction);
@@ -358,7 +364,7 @@ public class TrainingWorkflows {
             var key=new GradeKey(enrollment,title);
             if(!titles.contains(title)||!submitted.add(key))throw invalid("records","Đầu điểm không thuộc cấu hình hoặc bị trùng");
             if(publish&&!title.equals(assessmentTitle))throw invalid("records","Chỉ gửi điểm của thành phần đang công bố.");
-            if(!roster.contains(enrollment))throw invalid("records","Học viên không thuộc lớp đang học hoặc kết quả học tập đã được xác nhận");
+            if(!roster.contains(enrollment))throw invalid("records","Học viên không thuộc lớp đang học hoặc đã có kết quả khóa học");
             BigDecimal score=r.get("score")==null||"".equals(r.get("score"))?null:money(r,"score");
             if(score!=null&&score.compareTo(BigDecimal.TEN)>0)throw invalid("records","Điểm phải từ 0 đến 10");
             GradeEntry existing=stored.get(key);
@@ -481,22 +487,16 @@ public class TrainingWorkflows {
         details.put("finalScore",finalScore);
         details.put("totalScore",totalScore);
         details.put("finalPass",finalScore!=null&&finalScore.compareTo(BigDecimal.valueOf(4))>0);
-        details.put("totalPass",totalScore!=null&&totalScore.compareTo(BigDecimal.valueOf(5))>0);
+        details.put("totalPass",totalScore!=null&&totalScore.compareTo(BigDecimal.valueOf(5))>=0);
         return details;
     }
 
-    private boolean academicReviewReady(Map<String,Object> enrollment,Map<String,Object> details){
-        return "ACTIVE".equals(enrollment.get("status"))&&enrollment.get("closedAt")==null
-                &&enrollment.get("academicCompletedAt")==null&&enrollment.get("academicFailedAt")==null
-                &&Boolean.TRUE.equals(details.get("attendanceComplete"))&&details.get("totalScore")!=null;
-    }
-
     /** Completion depends on the scores only; attendance is followed up with reminder e-mails instead. */
-    private boolean passesAcademicRequirements(Map<String,Object> details){
+    static boolean passesAcademicRequirements(Map<String,Object> details){
         return Boolean.TRUE.equals(details.get("finalPass"))&&Boolean.TRUE.equals(details.get("totalPass"));
     }
 
-    public Map<String,Object> closureConditions(Map<String,Object> enrollment,User viewer){
+    public Map<String,Object> closureConditions(Map<String,Object> enrollment){
         long student=((Number)enrollment.get("studentId")).longValue();Object contract=enrollment.get("contractId");
         boolean academic=enrollment.get("academicCompletedAt")!=null
                 ||(enrollment.get("closedAt")!=null&&"COMPLETED".equals(enrollment.get("closureOutcome")));
@@ -510,20 +510,17 @@ public class TrainingWorkflows {
             finance=paid.compareTo(new BigDecimal(c.get("tuitionDue").toString()))>=0&&deposits.compareTo(requiredDeposit)>=0&&unresolved==0&&(deposits.signum()==0||d.count("SELECT COUNT(*) FROM deposit_settlements WHERE contract_id=?",ct)>0);
         }
         boolean withdrawal="WITHDRAWN".equals(enrollment.get("status"));
+        // A passed learner's record closes after the course is completed (CourseCompletion), not on the grades alone.
+        boolean completed=enrollment.get("courseCompletedAt")!=null
+                ||(enrollment.get("closedAt")!=null&&"COMPLETED".equals(enrollment.get("closureOutcome")));
         Map<String,Object> conditions=new LinkedHashMap<>();
         conditions.put("academic",academic);
         conditions.put("academicFailed",failed);
+        conditions.put("completed",completed);
         conditions.put("assets",assets);
         conditions.put("finance",finance);
         conditions.put("withdrawal",withdrawal);
-        conditions.put("ready",assets&&finance&&(withdrawal||academic||failed));
-        if(viewer!=null&&"MANAGER".equals(viewer.getRoleCode())){
-            var details=academicDetails(enrollment);
-            boolean reviewReady=academicReviewReady(enrollment,details),passes=passesAcademicRequirements(details);
-            conditions.put("academicDetails",details);
-            conditions.put("academicEligible",reviewReady&&passes);
-            conditions.put("academicFailureEligible",reviewReady&&!passes);
-        }
+        conditions.put("ready",assets&&finance&&(withdrawal||failed||completed));
         return conditions;
     }
     BigDecimal amount(String sql,Object...args){return d.jdbc.queryForObject(sql,BigDecimal.class,args);}
@@ -534,36 +531,11 @@ public class TrainingWorkflows {
         e=d.record("closures",id,u);
         if(e.get("closedAt")!=null)throw conflict("Hồ sơ đã đóng");
         if(action.equals("withdraw")){
-            if(e.get("academicCompletedAt")!=null||e.get("academicFailedAt")!=null)throw conflict("Kết quả khóa học đã được xác nhận");
+            if(e.get("academicCompletedAt")!=null||e.get("academicFailedAt")!=null)throw conflict("Hệ thống đã ghi nhận kết quả khóa học");
             LocalDate date=date(p,"withdrawnOn",true);d.jdbc.update("UPDATE training_enrollments SET status='WITHDRAWN',withdrawn_on=?,withdrawal_reason=?,withdrawal_evidence=?,version=version+1 WHERE id=?",date,text(p,"withdrawalReason",1000,true),text(p,"withdrawalEvidence",1000,true),key);
             d.jdbc.update("UPDATE equipment_loans SET return_status='RETURN_DUE',version=version+1 WHERE student_id=? AND class_id=? AND returned_at IS NULL",e.get("studentId"),uuid(e.get("classId").toString()));
-        }else if(Set.of("academic","academic-fail").contains(action)){
-            boolean passed=action.equals("academic");
-            if(e.get("academicCompletedAt")!=null||e.get("academicFailedAt")!=null)throw conflict("Kết quả khóa học đã được xác nhận");
-            var details=academicDetails(e);
-            if(!academicReviewReady(e,details))throw conflict("Cần chốt điểm danh toàn bộ lịch học và công bố đủ điểm trước khi xác nhận kết quả.");
-            if(passesAcademicRequirements(details)!=passed)throw conflict(passed
-                    ?"Học viên cần đạt điểm cuối kỳ trên 4 và tổng điểm trên 5."
-                    :"Học viên đã đủ điều kiện hoàn thành khóa học.");
-            text(p,"changeNote",1000,true);
-            String outcomeColumn=passed?"academic_completed_at":"academic_failed_at";
-            d.jdbc.update("UPDATE training_enrollments SET records_complete=TRUE,"+outcomeColumn+"=CURRENT_TIMESTAMP,version=version+1 WHERE id=?",key);
-            Object contract=e.get("contractId");
-            int due=d.jdbc.update("""
-                    UPDATE equipment_loans SET return_status='RETURN_DUE',version=version+1
-                    WHERE student_id=? AND returned_at IS NULL AND (contract_id=? OR (contract_id IS NULL AND class_id=?))
-                    """,e.get("studentId"),contract==null?null:uuid(contract.toString()),uuid(e.get("classId").toString()));
-            notify(((Number)e.get("studentId")).longValue(),passed?"Đã hoàn thành khóa học":"Kết quả chưa đạt điều kiện hoàn thành khóa học",
-                    (passed?"Bạn đã được xác nhận hoàn thành lớp ":"Bạn chưa đủ điều kiện hoàn thành lớp ")+e.get("className")+"."
-                            +(due>0?" Vui lòng liên hệ bộ phận thiết bị để trả thiết bị đã mượn.":""),
-                    due>0?"StudentAssets":"StudentResults",null,u);
-            // Only a passed course earns a certificate; failed learners never get one.
-            UUID certificate=passed?TrainingCertificates.issue(d,key,details):null;
-            if(certificate!=null)notify(((Number)e.get("studentId")).longValue(),"Bạn đã được cấp chứng chỉ",
-                    "Chứng chỉ hoàn thành khóa học của lớp "+e.get("className")+" đã được cấp. Bạn có thể xem, in hoặc lưu PDF trong mục Chứng chỉ.",
-                    TrainingCertificates.SCREEN,certificate.toString(),u);
         }else{
-            if(!Boolean.TRUE.equals(closureConditions(e,null).get("ready")))throw conflict("Chưa đủ xác nhận học tập, thiết bị và tài chính để đóng hồ sơ");
+            if(!Boolean.TRUE.equals(closureConditions(e).get("ready")))throw conflict("Chưa đủ điều kiện về kết quả khóa học, thu hồi thiết bị và quyết toán để đóng hồ sơ");
             boolean withdrawn="WITHDRAWN".equals(e.get("status"));
             String outcome=withdrawn?"WITHDRAWN":e.get("academicFailedAt")!=null?"FAILED":"COMPLETED";
             d.jdbc.update("UPDATE training_enrollments SET status=?,closure_outcome=?,closed_at=CURRENT_TIMESTAMP,version=version+1 WHERE id=?",withdrawn?"WITHDRAWN":"COMPLETED",outcome,key);

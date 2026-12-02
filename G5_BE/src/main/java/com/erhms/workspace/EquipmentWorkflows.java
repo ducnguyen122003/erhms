@@ -181,7 +181,7 @@ public class EquipmentWorkflows {
             d.record("classes", classId.toString(), actor);
             d.requireClassStudent(classId, student);
             if(d.count("SELECT COUNT(*) FROM training_enrollments WHERE class_id=? AND student_id=? AND academic_completed_at IS NULL AND academic_failed_at IS NULL",classId,student)==0)
-                throw conflict("Học viên đã được xác nhận kết quả khóa học");
+                throw conflict("Học viên đã có kết quả khóa học");
         }
         UUID previousLoan=null, previousType=null;
         if(EquipmentReplacement.linked(type)){

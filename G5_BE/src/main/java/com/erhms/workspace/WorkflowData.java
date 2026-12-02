@@ -152,8 +152,15 @@ public class WorkflowData {
                     (resource.equals("deposits")?"""
                             , CASE WHEN EXISTS (SELECT 1 FROM deposit_settlements s WHERE s.contract_id=c.id)
                                       OR EXISTS (SELECT 1 FROM financial_transactions t WHERE t.contract_id=c.id AND t.kind='REFUND' AND t.status='CONFIRMED') THEN 'SETTLED'
-                                   WHEN EXISTS (SELECT 1 FROM deposit_refund_requests r WHERE r.contract_id=c.id) THEN 'PENDING'
-                                   WHEN EXISTS (SELECT 1 FROM equipment_loans l WHERE l.contract_id=c.id) THEN 'WAIT_REVIEW' END AS refund_stage
+                                   WHEN EXISTS (SELECT 1 FROM student_deposit_refund_preferences p WHERE p.contract_id=c.id)
+                                      OR EXISTS (SELECT 1 FROM deposit_refund_requests r WHERE r.contract_id=c.id AND (r.recipient_name IS NOT NULL OR r.refund_amount=0)) THEN 'PENDING'
+                                   WHEN EXISTS (SELECT 1 FROM financial_transactions t WHERE t.contract_id=c.id AND t.kind='DEPOSIT' AND t.status='CONFIRMED' AND t.amount>0)
+                                   THEN CASE WHEN NOT EXISTS (SELECT 1 FROM deposit_refund_requests r WHERE r.contract_id=c.id)
+                                             AND (SELECT COALESCE(SUM(i.approved_amount),0) FROM equipment_incidents i
+                                                  JOIN equipment_loans l ON l.id=i.loan_id WHERE l.contract_id=c.id
+                                                    AND i.settled_at IS NULL AND i.replacement_payment_required=FALSE)
+                                                 = (SELECT SUM(t.amount) FROM financial_transactions t WHERE t.contract_id=c.id AND t.kind='DEPOSIT' AND t.status='CONFIRMED')
+                                             THEN 'PENDING' ELSE 'WAIT_STUDENT' END END AS refund_stage
                             """:"")+
                     "FROM training_contracts c LEFT JOIN m_user u ON u.user_id=c.student_id LEFT JOIN training_courses co ON co.id=c.course_id LEFT JOIN training_classes planned_class ON planned_class.id=c.class_id WHERE "+contractScope(u,"c");
             case "payments"->"SELECT t.id,t.contract_id,t.kind,t.amount,t.status,t.created_at,t.payer_name,t.bank_name,t.memo,t.evidence,t.confirmed_by,t.confirmed_at,t.version,t.incident_id,t.bank_id,t.bank_reference AS raw_bank_reference,"+
@@ -184,6 +191,7 @@ public class WorkflowData {
             case "notifications"->"scheduled_at DESC, id";
             case "requests"->"created_at DESC, id";
             case "recovery-loans"->"received_at DESC NULLS LAST, id";
+            case "deposits"->"CASE WHEN refund_stage='PENDING' THEN 0 ELSE 1 END, created_at DESC, id";
             default->"id";
         };
         return rows(sql+" ORDER BY "+order+" LIMIT ? OFFSET ?",args.toArray());
@@ -201,6 +209,11 @@ public class WorkflowData {
     }
     public List<Map<String,Object>> statistics(String resource,User user,String q,String status){
         if(resource.equals("assets"))return equipmentStatistics(user,q,status);
+        if(resource.equals("deposits"))return List.of(
+                Map.of("label","Tổng hợp đồng","value",total(resource,user,q,status)),
+                Map.of("label","Chờ học viên gửi thông tin","value",depositStageCount(user,q,status,"WAIT_STUDENT")),
+                Map.of("label","Chờ quyết toán","value",depositStageCount(user,q,status,"PENDING")),
+                Map.of("label","Đã quyết toán","value",depositStageCount(user,q,status,"SETTLED")));
         String state=switch(resource){case "closures","assignments"->"state";case "loans","recovery-loans"->"return_status";case "grades"->"CASE WHEN published_at IS NULL THEN 'PENDING' ELSE 'CONFIRMED' END";case "sessions"->"CASE WHEN attendance_finalized=TRUE THEN 'COMPLETED' ELSE 'PLANNED' END";default->"status";};
         var groups=rows("SELECT "+state+" AS metric_state,COUNT(*) AS count FROM ("+filtered(resource,user,q,status)+") metrics GROUP BY "+state,filters(q,status).toArray());
         long total=0,pending=0,active=0,closed=0;
@@ -209,6 +222,9 @@ public class WorkflowData {
             else if(Set.of("COMPLETED","FAILED","WITHDRAWN","RETURNED","RESOLVED","RETIRED","CLOSED","REJECTED","CANCELLED").contains(code))closed+=n;else active+=n;
         }
         return List.of(Map.of("label","Tổng bản ghi","value",total),Map.of("label","Chờ xử lý","value",pending),Map.of("label","Đang hoạt động / đã xác nhận","value",active),Map.of("label","Đã kết thúc","value",closed));
+    }
+    private long depositStageCount(User user,String q,String filter,String stage){
+        return filter.isEmpty()||filter.equals(stage)?total("deposits",user,q,stage):0;
     }
     private List<Map<String,Object>> equipmentStatistics(User user,String q,String status){
         // Holds are for quantities of a type. A filter can use matching stock up to that type's free balance.
@@ -263,6 +279,7 @@ public class WorkflowData {
         String statusKey=switch(resource){
             case "closures","assignments"->"state";
             case "recovery-loans"->"return_status";
+            case "deposits"->Set.of("PENDING","WAIT_STUDENT","SETTLED").contains(status)?"refund_stage":"status";
             case "loans"->outcomeFilter?"return_outcome":"return_status";
             case "incidents"->outcomeFilter?"return_outcome":"status";
             case "grades"->null;

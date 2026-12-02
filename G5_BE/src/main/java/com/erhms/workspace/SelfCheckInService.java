@@ -18,6 +18,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import java.util.UUID;
 
 import static com.erhms.workspace.WorkflowData.*;
@@ -29,7 +30,7 @@ import static com.erhms.workspace.WorkflowData.*;
  */
 @Service
 public class SelfCheckInService {
-    static final ZoneId ZONE = ZoneId.of("Asia/Ho_Chi_Minh");
+    static final ZoneId ZONE = AttendanceDay.ZONE;
     /** No 0/O, 1/I/L: easy to read aloud and to type on a phone. */
     static final String ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZ23456789";
     static final int CODE_LENGTH = 6;
@@ -59,17 +60,29 @@ public class SelfCheckInService {
         return Instant.parse(value.toString()).atZone(ZONE).toOffsetDateTime();
     }
 
-    /** NOT_YET before the window opens, ENDED after the session ends, otherwise OPEN. */
+    /** The scheduled start day bounds the 30-minute early window and the session end. */
     static String window(OffsetDateTime startsAt, OffsetDateTime endsAt, OffsetDateTime now) {
-        if (now.isBefore(startsAt.minusMinutes(OPENS_BEFORE_MINUTES))) return "NOT_YET";
-        return now.isAfter(endsAt) ? "ENDED" : "OPEN";
+        if (now.isBefore(opensAt(startsAt))) return "NOT_YET";
+        var nextDay = startsAt.atZoneSameInstant(ZONE).toLocalDate().plusDays(1).atStartOfDay(ZONE).toOffsetDateTime();
+        return !now.isBefore(nextDay) || now.isAfter(endsAt) ? "ENDED" : "OPEN";
+    }
+
+    private static OffsetDateTime opensAt(OffsetDateTime startsAt) {
+        var midnight = startsAt.atZoneSameInstant(ZONE).toLocalDate().atStartOfDay(ZONE).toOffsetDateTime();
+        var opens = startsAt.minusMinutes(OPENS_BEFORE_MINUTES);
+        return opens.isBefore(midnight) ? midnight : opens;
+    }
+
+    private static OffsetDateTime closesAt(OffsetDateTime startsAt, OffsetDateTime endsAt) {
+        var midnight = startsAt.atZoneSameInstant(ZONE).toLocalDate().plusDays(1).atStartOfDay(ZONE).toOffsetDateTime();
+        return endsAt.isAfter(midnight) ? midnight : endsAt;
     }
 
     private static String windowMessage(String state, OffsetDateTime startsAt, OffsetDateTime endsAt) {
         return switch (state) {
-            case "NOT_YET" -> "Chưa đến giờ điểm danh. Buổi học mở điểm danh từ " + startsAt.minusMinutes(OPENS_BEFORE_MINUTES).format(TIME) + ".";
-            case "ENDED" -> "Buổi học đã kết thúc lúc " + endsAt.format(TIME) + ", không thể tự điểm danh nữa. Hãy liên hệ giảng viên.";
-            default -> "Đang mở điểm danh đến " + endsAt.format(TIME) + ".";
+            case "NOT_YET" -> "Chưa đến giờ điểm danh. Buổi học mở điểm danh từ " + opensAt(startsAt).format(TIME) + ".";
+            case "ENDED" -> "Đã hết giờ tự điểm danh. Hãy liên hệ giảng viên.";
+            default -> "Đang mở điểm danh đến " + closesAt(startsAt, endsAt).format(TIME) + ".";
         };
     }
 
@@ -90,8 +103,8 @@ public class SelfCheckInService {
         UUID key = uuid(sessionId);
         d.one("SELECT id FROM training_sessions WHERE id=? FOR UPDATE", key);
         var session = d.record("sessions", sessionId, u);
-        if (unavailable(session) == null) {
-            LocalDate today = LocalDate.now(ZONE);
+        LocalDate today = LocalDate.now(ZONE);
+        if (unavailable(session, today) == null) {
             var existing = d.rows("SELECT valid_on FROM session_check_in_codes WHERE session_id=?", key);
             boolean current = !existing.isEmpty() && today.toString().equals(String.valueOf(existing.get(0).get("validOn")));
             if (!current || regenerate) {
@@ -120,13 +133,13 @@ public class SelfCheckInService {
     }
 
     /** Why a session cannot have a code today, or null when it can. */
-    private String unavailable(Map<String, Object> session) {
+    private String unavailable(Map<String, Object> session, LocalDate today) {
         LocalDate day = instant(session.get("startsAt")).toLocalDate();
         if (Boolean.TRUE.equals(session.get("attendanceFinalized"))) return "Buổi học đã chốt điểm danh nên không còn mã điểm danh.";
         if ("CANCELLED".equals(d.one("SELECT status FROM training_classes WHERE id=?", uuid(session.get("classId").toString())).get("status"))) {
             return "Lớp học đã hủy.";
         }
-        if (!day.equals(LocalDate.now(ZONE))) {
+        if (!day.equals(today)) {
             return "Mã điểm danh chỉ có trong ngày diễn ra buổi học (" + day.format(DAY) + ").";
         }
         return null;
@@ -135,9 +148,10 @@ public class SelfCheckInService {
     private Map<String, Object> codeView(Map<String, Object> session) {
         UUID key = uuid(session.get("id").toString());
         OffsetDateTime startsAt = instant(session.get("startsAt")), endsAt = instant(session.get("endsAt"));
-        String reason = unavailable(session);
+        OffsetDateTime now = OffsetDateTime.now(ZONE);
+        String reason = unavailable(session, now.toLocalDate());
         var stored = d.rows("SELECT code,valid_on,created_at FROM session_check_in_codes WHERE session_id=?", key);
-        boolean usable = reason == null && !stored.isEmpty() && LocalDate.now(ZONE).toString().equals(String.valueOf(stored.get(0).get("validOn")));
+        boolean usable = reason == null && !stored.isEmpty() && now.toLocalDate().toString().equals(String.valueOf(stored.get(0).get("validOn")));
         var counts = d.one("""
                 SELECT COUNT(*) AS total,
                        COUNT(CASE WHEN a.status IN ('PRESENT','LATE') THEN 1 END) AS attended,
@@ -145,7 +159,7 @@ public class SelfCheckInService {
                 FROM training_enrollments e LEFT JOIN training_attendance a ON a.student_id=e.student_id AND a.session_id=?
                 WHERE e.class_id=? AND e.status='ACTIVE'
                 """, key, uuid(session.get("classId").toString()));
-        String state = window(startsAt, endsAt, OffsetDateTime.now(ZONE));
+        String state = window(startsAt, endsAt, now);
         Map<String, Object> view = new LinkedHashMap<>();
         view.put("sessionId", key.toString());
         view.put("available", usable);
@@ -153,8 +167,8 @@ public class SelfCheckInService {
         view.put("generatedAt", usable ? stored.get(0).get("createdAt") : null);
         view.put("state", usable ? state : "UNAVAILABLE");
         view.put("message", reason != null ? reason : usable ? windowMessage(state, startsAt, endsAt) : "Chưa tạo mã điểm danh cho hôm nay.");
-        view.put("opensAt", startsAt.minusMinutes(OPENS_BEFORE_MINUTES).toInstant().toString());
-        view.put("closesAt", endsAt.toInstant().toString());
+        view.put("opensAt", opensAt(startsAt).toInstant().toString());
+        view.put("closesAt", closesAt(startsAt, endsAt).toInstant().toString());
         view.put("lateAfter", startsAt.plusMinutes(FaceRecognitionService.DEFAULT_LATE_AFTER_MINUTES).toInstant().toString());
         view.put("counts", counts);
         view.put("sessionVersion", d.one("SELECT version FROM training_sessions WHERE id=?", key).get("version"));
@@ -166,7 +180,8 @@ public class SelfCheckInService {
     @Transactional(readOnly = true)
     public Map<String, Object> overview(User u) {
         role(u, "STUDENT");
-        LocalDate today = LocalDate.now(ZONE);
+        OffsetDateTime now = OffsetDateTime.now(ZONE);
+        LocalDate today = now.toLocalDate();
         var sessions = d.rows("SELECT s.id,s.title,s.starts_at,s.ends_at,s.attendance_finalized,COALESCE(room.name,s.room) AS room,"
                         + "cl.code AS class_code,cl.name AS class_name,lect.full_name AS lecturer_name,a.status,a.checked_in_at,a.check_in_method "
                         + "FROM training_sessions s JOIN training_classes cl ON cl.id=s.class_id "
@@ -175,7 +190,6 @@ public class SelfCheckInService {
                         + "LEFT JOIN training_attendance a ON a.session_id=s.id AND a.student_id=? "
                         + "WHERE cl.status<>'CANCELLED' AND s.starts_at>=? AND s.starts_at<? ORDER BY s.starts_at,s.id",
                 u.id, u.id, today.atStartOfDay(ZONE).toOffsetDateTime(), today.plusDays(1).atStartOfDay(ZONE).toOffsetDateTime());
-        OffsetDateTime now = OffsetDateTime.now(ZONE);
         for (var session : sessions) session.put("window", window(instant(session.get("startsAt")), instant(session.get("endsAt")), now));
         long samples = d.count("SELECT COUNT(*) FROM face_samples WHERE user_id=?", u.id);
         Map<String, Object> result = new LinkedHashMap<>();
@@ -214,7 +228,9 @@ public class SelfCheckInService {
         if (session == null) return wrongCode(u.id);
         UUID key = uuid(session.get("id").toString());
         d.one("SELECT id FROM training_sessions WHERE id=? FOR UPDATE", key);
-        if (findSession(code, u.id) == null) return wrongCode(u.id);
+        var current = findSession(code, u.id);
+        if (current == null || !Objects.equals(session.get("id"), current.get("id"))) return wrongCode(u.id);
+        session = current;
         Map<String, Object> view = learnerView(session, u.id);
         if (!"OPEN".equals(view.get("state"))) {
             view.put("outcome", view.get("state"));
@@ -255,13 +271,15 @@ public class SelfCheckInService {
     }
 
     private Map<String, Object> findSession(String code, long student) {
+        LocalDate today = LocalDate.now(ZONE);
         var found = d.rows("SELECT s.id,s.title,s.starts_at,s.ends_at,s.class_id,cl.code AS class_code,cl.name AS class_name,"
                 + "COALESCE(room.name,s.room) AS room,lect.full_name AS lecturer_name "
                 + "FROM session_check_in_codes c JOIN training_sessions s ON s.id=c.session_id JOIN training_classes cl ON cl.id=s.class_id "
                 + "JOIN training_enrollments e ON e.class_id=cl.id AND e.student_id=? AND e.status='ACTIVE' "
                 + "LEFT JOIN m_classroom room ON room.id=s.classroom_id LEFT JOIN m_user lect ON lect.user_id=cl.lecturer_id "
-                + "WHERE c.code=? AND c.valid_on=? AND s.attendance_finalized=FALSE AND cl.status<>'CANCELLED'",
-                student, code, LocalDate.now(ZONE));
+                + "WHERE c.code=? AND c.valid_on=? AND s.starts_at>=? AND s.starts_at<? "
+                + "AND s.attendance_finalized=FALSE AND cl.status<>'CANCELLED'",
+                student, code, today, today.atStartOfDay(ZONE).toOffsetDateTime(), today.plusDays(1).atStartOfDay(ZONE).toOffsetDateTime());
         return found.isEmpty() ? null : found.get(0);
     }
 

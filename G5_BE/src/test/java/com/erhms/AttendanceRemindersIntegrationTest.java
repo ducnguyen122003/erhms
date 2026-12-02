@@ -4,6 +4,7 @@ import com.erhms.role.repository.RoleRepository;
 import com.erhms.user.entity.User;
 import com.erhms.user.repository.UserRepository;
 import com.erhms.workspace.AttendanceReminders;
+import com.erhms.workspace.CourseCompletion;
 import com.erhms.workspace.WorkflowData;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Test;
@@ -50,6 +51,7 @@ class AttendanceRemindersIntegrationTest {
     @Autowired RoleRepository roles;
     @Autowired ObjectMapper json;
     @Autowired WorkflowData workflowData;
+    @Autowired CourseCompletion completion;
     @Autowired PlatformTransactionManager transactionManager;
 
     @Test
@@ -63,9 +65,9 @@ class AttendanceRemindersIntegrationTest {
         UUID frequentEnrollment = enroll(classId, frequent);
         enroll(classId, excused);
         enroll(classId, regular);
-        OffsetDateTime start = OffsetDateTime.now(ZONE).minusDays(20);
+        OffsetDateTime start = OffsetDateTime.now(ZONE).toLocalDate().atStartOfDay(ZONE).toOffsetDateTime();
         List<UUID> sessions = new ArrayList<>();
-        for (int index = 0; index < 7; index++) sessions.add(session(classId, start.plusDays(index), "Buổi " + (index + 1)));
+        for (int index = 0; index < 7; index++) sessions.add(session(classId, start, "Buổi " + (index + 1)));
         var sender = mock(JavaMailSender.class);
         var mailer = new AttendanceReminders(workflowData, transactionManager, sender, "smtp@example.test", new int[]{5, 3, 4});
 
@@ -102,11 +104,12 @@ class AttendanceRemindersIntegrationTest {
 
         // Six absences out of seven no longer stop the learner from completing the course.
         jdbc.update("DELETE FROM training_sessions WHERE id=?", upcoming);
+        for (int index = 0; index < sessions.size(); index++) {
+            OffsetDateTime historicalStart = start.minusDays(sessions.size() - index);
+            jdbc.update("UPDATE training_sessions SET starts_at=?,ends_at=? WHERE id=?", historicalStart, historicalStart.plusHours(2), sessions.get(index));
+        }
         grades(frequentEnrollment, 7, 7, 7);
-        mvc.perform(post("/api/workspace/screens/TrainingClosureDetail/" + frequentEnrollment + "/actions/academic")
-                        .with(user(manager.email).roles("MANAGER")).with(csrf()).contentType(MediaType.APPLICATION_JSON)
-                        .content(json.writeValueAsString(Map.of("version", 0, "changeNote", "Đã rà soát kết quả"))))
-                .andExpect(status().isOk());
+        assertEquals(1, completion.sweep());
         assertNotNull(jdbc.queryForObject("SELECT academic_completed_at FROM training_enrollments WHERE id=?", Object.class, frequentEnrollment));
     }
 

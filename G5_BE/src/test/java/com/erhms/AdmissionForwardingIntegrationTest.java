@@ -26,7 +26,9 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 class AdmissionForwardingIntegrationTest {
     static final List<String> COURSES=List.of("Sửa chữa máy tính Laptop chuyên nghiệp","Sửa chữa máy tính PC & máy in","Sửa chữa Điện tử","Sửa chữa Điện lạnh & Inverter");
     static final String PATH="/api/workspace/screens/ListAdmissionEnrollment/new/actions/forward-profiles";
-    static final List<String> TYPES=List.of("IDENTITY_CARD","CURRICULUM_VITAE","BIRTH_CERTIFICATE","ID_PHOTO","APPLICATION_FORM");
+    static final List<String> TYPES=List.of("IDENTITY_CARD","BIRTH_CERTIFICATE","CURRICULUM_VITAE","ID_PHOTO","HEALTH_CERTIFICATE","HIGH_SCHOOL_DIPLOMA");
+    /** Number of PDFs that makes a complete admission file: one per required paper. */
+    static final int COMPLETE=TYPES.size();
     @Autowired MockMvc mvc;@Autowired JdbcTemplate jdbc;@Autowired ObjectMapper json;@Autowired UserRepository users;@Autowired RoleRepository roles;
     User hr,otherHr,manager;String term;
     User actor(String role){var value=new User();value.email=UUID.randomUUID()+"@forward.test";value.fullName="Kiểm thử "+role;value.passwordHash="fixture";value.role=roles.findByCode(role).orElseThrow();return users.saveAndFlush(value);}
@@ -59,7 +61,7 @@ class AdmissionForwardingIntegrationTest {
     }
 
     @Test void completeProfilesWaitForHrBeforeAcademicQueueDocumentsContractsAndAccountsBecomeAvailable()throws Exception{
-        UUID id=admission(hr,5);String file=detail(id).path("related").path("documents").get(0).path("fileId").asText();
+        UUID id=admission(hr,COMPLETE);String file=detail(id).path("related").path("documents").get(0).path("fileId").asText();
         assertEquals(1,page("waiting").path("total").asInt());assertEquals(0,page("forwarded").path("total").asInt());assertEquals(0,queue().path("total").asInt());
         mvc.perform(get("/api/workspace/files/"+file).with(user(manager.email).roles("MANAGER"))).andExpect(status().isNotFound());
         var contract=contract(id);
@@ -79,7 +81,7 @@ class AdmissionForwardingIntegrationTest {
     }
 
     @Test void batchForwardingIsAtomicAndRejectsIncompleteStaleDuplicateForeignAndRepeatedRecords()throws Exception{
-        UUID first=admission(hr,5),second=admission(hr,5),partial=admission(hr,4),foreign=admission(otherHr,5);
+        UUID first=admission(hr,COMPLETE),second=admission(hr,COMPLETE),partial=admission(hr,4),foreign=admission(otherHr,COMPLETE);
         forward(hr,input(item(first,0),item(second,1))).andExpect(status().isConflict());
         forward(hr,input(item(first,0),item(partial,0))).andExpect(status().isConflict());
         forward(hr,input(item(first,0),item(foreign,0))).andExpect(status().isNotFound());
@@ -92,7 +94,7 @@ class AdmissionForwardingIntegrationTest {
     }
 
     @Test void forwardingRequiresBothHrPermissionsCsrfAndTheAssignedScope()throws Exception{
-        UUID id=admission(hr,5);var input=input(item(id,0));
+        UUID id=admission(hr,COMPLETE);var input=input(item(id,0));
         forward(otherHr,input).andExpect(status().isNotFound());forward(manager,input).andExpect(status().isForbidden());
         mvc.perform(post(PATH).with(user(hr.email).roles("HR")).contentType("application/json").content(json.writeValueAsString(input))).andExpect(status().isForbidden());
         jdbc.update("DELETE FROM role_function WHERE role_id=7 AND function_code='AdmissionConsultation'");forward(hr,input).andExpect(status().isForbidden());assertFalse(page("waiting").path("canForward").asBoolean());
@@ -102,7 +104,7 @@ class AdmissionForwardingIntegrationTest {
     }
 
     @Test void forwardedCasesKeepTheirTrackingPageAndAuditWhenPdfsAreLaterEdited()throws Exception{
-        UUID id=admission(hr,5);forward(hr,input(item(id,0))).andExpect(status().isOk());String date=detail(id).path("record").path("forwardedAt").asText();
+        UUID id=admission(hr,COMPLETE);forward(hr,input(item(id,0))).andExpect(status().isOk());String date=detail(id).path("record").path("forwardedAt").asText();
         var documents=new ArrayList<Map<String,Object>>();
         for(var document:detail(id).path("related").path("documents"))if(!document.path("documentType").asText().equals("ID_PHOTO"))documents.add(Map.of("type",document.path("documentType").asText(),"files",List.of(document.path("fileId").asText())));
         mvc.perform(post("/api/workspace/screens/ListAdmissionApplicationDetail/"+id+"/actions/update-profile").with(user(hr.email).roles("HR")).with(csrf()).contentType("application/json").content(json.writeValueAsString(Map.of("version",1,"documents",documents)))).andExpect(status().isOk());
@@ -112,7 +114,7 @@ class AdmissionForwardingIntegrationTest {
     }
 
     @Test void allFourCoursesCanBeChangedOnASubmittedProfileWithoutChangingItsOriginalInterestOrDocuments()throws Exception{
-        UUID id=admission(hr,5);jdbc.update("UPDATE consultation_registrations SET enrollment_course=NULL WHERE id=?",id);
+        UUID id=admission(hr,COMPLETE);jdbc.update("UPDATE consultation_registrations SET enrollment_course=NULL WHERE id=?",id);
         var initial=detail(id);assertTrue(initial.path("canEditCourse").asBoolean());
         assertEquals(json.valueToTree(COURSES),initial.path("options").path("enrollmentCourses"));
         for(int index=0;index<COURSES.size();index++){
@@ -156,7 +158,7 @@ class AdmissionForwardingIntegrationTest {
     }
 
     @Test void missingCoursePreventsTheWholeBatchFromBeingForwardedAndKeepsTheProfileVisibleForCorrection()throws Exception{
-        UUID ready=admission(hr,5),missing=admission(hr,5);
+        UUID ready=admission(hr,COMPLETE),missing=admission(hr,COMPLETE);
         jdbc.update("UPDATE consultation_registrations SET enrollment_course=NULL WHERE id=?",missing);
         var page=page("waiting");assertEquals(2,page.path("total").asInt());
         for(var row:page.path("items"))assertEquals(row.path("id").asText().equals(ready.toString()),row.path("canForward").asBoolean());
@@ -180,7 +182,7 @@ class AdmissionForwardingIntegrationTest {
         var catalog=options.path("enrollmentCourseCatalog");assertEquals(4,catalog.size());
         for(int index=0;index<COURSES.size();index++){
             assertEquals(COURSES.get(index),catalog.get(index).path("name").asText());assertEquals(prices[index],catalog.get(index).path("tuitionFee").asLong());assertEquals(months[index],catalog.get(index).path("durationMonths").asInt());
-            UUID admission=admission(hr,5);jdbc.update("UPDATE consultation_registrations SET enrollment_course=? WHERE id=?",COURSES.get(index),admission);
+            UUID admission=admission(hr,COMPLETE);jdbc.update("UPDATE consultation_registrations SET enrollment_course=? WHERE id=?",COURSES.get(index),admission);
             forward(hr,input(item(admission,0))).andExpect(status().isOk());
             var values=new LinkedHashMap<>(contract(admission));String course=values.get("courseId").toString();
             jdbc.update("UPDATE training_courses SET name=? WHERE id=?",COURSES.get(index),UUID.fromString(course));
@@ -193,7 +195,7 @@ class AdmissionForwardingIntegrationTest {
     }
 
     @Test void negotiatedTuitionIsPreservedWhenTheDraftIsOpenedAndEdited()throws Exception{
-        UUID admission=admission(hr,5);forward(hr,input(item(admission,0))).andExpect(status().isOk());
+        UUID admission=admission(hr,COMPLETE);forward(hr,input(item(admission,0))).andExpect(status().isOk());
         var values=new LinkedHashMap<>(contract(admission));values.put("tuitionDue",13500000);
         String id=body(saveContract("AddTrainingContract",null,values).andExpect(status().isOk()).andReturn()).path("id").asText();
         // Historical drafts keep their agreed price and course even if the catalog name later changes.
@@ -206,7 +208,7 @@ class AdmissionForwardingIntegrationTest {
     }
 
     @Test void mismatchedCoursesAndCoursesOutsideTheManagerScopeCannotBeUsedForTheRegisteredProgram()throws Exception{
-        UUID admission=admission(hr,5);forward(hr,input(item(admission,0))).andExpect(status().isOk());
+        UUID admission=admission(hr,COMPLETE);forward(hr,input(item(admission,0))).andExpect(status().isOk());
         var values=new LinkedHashMap<>(contract(admission));UUID course=UUID.fromString(values.get("courseId").toString());
         jdbc.update("UPDATE training_courses SET name=? WHERE id=?",COURSES.get(1),course);
         saveContract("AddTrainingContract",null,values).andExpect(status().isBadRequest()).andExpect(jsonPath("$.fields.courseId").exists());
@@ -218,7 +220,7 @@ class AdmissionForwardingIntegrationTest {
     }
 
     @Test void selectingAPlannedClassResolvesDuplicateCourseNamesAndDuplicateContractsAreStillRejected()throws Exception{
-        UUID admission=admission(hr,5);forward(hr,input(item(admission,0))).andExpect(status().isOk());
+        UUID admission=admission(hr,COMPLETE);forward(hr,input(item(admission,0))).andExpect(status().isOk());
         var values=new LinkedHashMap<>(contract(admission));contract(admission);
         values.remove("courseId");values.put("tuitionDue",0);
         String id=body(saveContract("AddTrainingContract",null,values).andExpect(status().isOk()).andReturn()).path("id").asText();
@@ -232,7 +234,7 @@ class AdmissionForwardingIntegrationTest {
         long[] prices={14200000,13000000,11000000,21900000};int[] months={4,4,4,7};
         assertEquals(0,jdbc.queryForObject("SELECT COUNT(*) FROM training_courses WHERE manager_id=?",Integer.class,manager.id));
         for(int index=0;index<COURSES.size();index++){
-            UUID admission=admission(hr,5);jdbc.update("UPDATE consultation_registrations SET enrollment_course=? WHERE id=?",COURSES.get(index),admission);
+            UUID admission=admission(hr,COMPLETE);jdbc.update("UPDATE consultation_registrations SET enrollment_course=? WHERE id=?",COURSES.get(index),admission);
             forward(hr,input(item(admission,0))).andExpect(status().isOk());
             var values=new LinkedHashMap<String,Object>(Map.of("consultationId",admission.toString(),"startsOn","2026-12-20","paymentDueOn","2026-12-19","depositDue",0,"terms","Điều khoản"));
             values.put("registeredCourseName","Client must not choose the snapshot");values.put("registeredDurationMonths",99);

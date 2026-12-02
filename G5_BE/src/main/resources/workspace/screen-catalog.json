@@ -2559,7 +2559,7 @@
     "variant": "Thao tác hoàn cọc / khấu trừ được duyệt trong FE-15",
     "kind": "refund",
     "functionCode": "DepositRefund",
-    "description": "Kiểm tra kết quả thu hồi và khoản bồi thường được phê duyệt.",
+    "description": "Đối chiếu số tiền và thông tin nhận cọc, sau đó xác nhận đã hoàn tiền cho học viên.",
     "back": "DepositList",
     "sections": []
   },
@@ -3650,6 +3650,20 @@
     "kind": "list",
     "functionCode": "StudentCheckIn",
     "description": "Tự điểm danh bằng mã của buổi học và khuôn mặt của chính học viên.",
+    "sections": []
+  },
+  {
+    "code": "StudentDepositRefund",
+    "fe": "FE-15",
+    "title": "Hoàn tiền cọc",
+    "roles": ["STUDENT"],
+    "proposedRoles": [],
+    "public": false,
+    "scope": "Tiền cọc của các hợp đồng thuộc tài khoản học viên.",
+    "actions": "Chọn chuyển khoản hoặc nhận tiền mặt, gửi thông tin cho kế toán và xem kết quả hoàn cọc.",
+    "kind": "detail",
+    "functionCode": "StudentDepositRefund",
+    "description": "Chọn hình thức nhận lại tiền cọc thiết bị.",
     "sections": []
   },
   {

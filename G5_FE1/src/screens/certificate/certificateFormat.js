@@ -1,10 +1,11 @@
 // Formatting shared by the learner's certificate screens, the printable certificate and the public verification page.
 
-export const CERTIFICATE_REQUIREMENTS = 'Điểm kiểm tra cuối kỳ trên 4 và điểm tổng kết trên 5.';
+export const CERTIFICATE_REQUIREMENTS = 'Khóa học đã kết thúc, điểm đã công bố đạt yêu cầu, thiết bị đã trả đủ, học phí và bồi thường đã tất toán.';
 
 export const certificateStates = {
  ISSUED: {label: 'Đã cấp chứng chỉ', tone: 'success'},
  PENDING_ISSUE: {label: 'Đang cấp chứng chỉ', tone: 'info'},
+ AWAITING: {label: 'Đã đạt · chờ hoàn tất thủ tục', tone: 'info'},
  IN_PROGRESS: {label: 'Đang học', tone: 'info'},
  FAILED: {label: 'Không đạt · Không cấp chứng chỉ', tone: 'danger'},
  WITHDRAWN: {label: 'Đã thôi học · Không cấp chứng chỉ', tone: 'muted'}
@@ -49,18 +50,33 @@ export function certificateFileName(number) {
  return 'Chung-chi-' + String(number || 'BK-VTCMS').replace(/[^A-Za-z0-9-]/g, '');
 }
 
+const money = value => Number(value || 0).toLocaleString('vi-VN') + ' đ';
+
 /**
- * The two graduation conditions (scores), plus attendance for reference only: it no longer decides completion,
- * learners who miss many classes get reminder e-mails instead.
+ * The completion conditions shown to the learner: the course has ended, the scores pass, every borrowed device is
+ * back and the money is settled (tuition, equipment compensation). Attendance is shown for reference only: it no
+ * longer decides completion, learners who miss many classes get reminder e-mails instead.
+ * Without `completion` (e.g. a failed course) only the scores are listed.
  */
-export function requirementChecks(progress) {
+export function requirementChecks(progress, completion) {
  if (!progress) return [];
  const total = Number(progress.totalSessions || 0), attended = Number(progress.attendedSessions || 0), absent = Number(progress.absentSessions || 0);
- return [
-  {key: 'attendance', label: 'Chuyên cần (tham khảo)', value: total ? `${attended}/${total} buổi` + (absent ? ` · vắng ${absent}` : '') : 'Chưa có lịch học', met: false, info: true},
-  {key: 'final', label: 'Điểm cuối kỳ > 4', value: score(progress.finalScore), met: Boolean(progress.finalPass)},
-  {key: 'total', label: 'Điểm tổng kết > 5', value: score(progress.totalScore), met: Boolean(progress.totalPass)}
- ];
+ const checks = [];
+ if (completion) checks.push({key: 'ended', label: 'Khóa học đã kết thúc',
+  value: completion.endsOn ? (completion.courseEnded ? 'Ngày ' : 'Đến ngày ') + shortDate(completion.endsOn) : completion.courseEnded ? 'Đã kết thúc' : 'Chưa kết thúc',
+  met: Boolean(completion.courseEnded)});
+ checks.push({key: 'final', label: 'Điểm cuối kỳ > 4', value: score(progress.finalScore), met: Boolean(progress.finalPass)},
+  {key: 'total', label: 'Điểm tổng kết từ 5 trở lên', value: score(progress.totalScore), met: Boolean(progress.totalPass)});
+ if (completion) {
+  checks.push({key: 'equipment', label: 'Đã trả đủ thiết bị',
+   value: completion.equipmentReturned ? 'Đã trả đủ' : `Còn ${completion.outstandingEquipment} thiết bị`, met: Boolean(completion.equipmentReturned)});
+  const owed = [];
+  if (!completion.tuitionSettled) owed.push('Học phí còn ' + money(completion.tuitionOutstanding));
+  if (!completion.compensationSettled) owed.push('Bồi thường chờ quyết toán');
+  checks.push({key: 'settled', label: 'Đã tất toán học phí & bồi thường', value: completion.settled ? 'Đã tất toán' : owed.join(' · '), met: Boolean(completion.settled)});
+ }
+ checks.push({key: 'attendance', label: 'Chuyên cần (tham khảo)', value: total ? `${attended}/${total} buổi` + (absent ? ` · vắng ${absent}` : '') : 'Chưa có lịch học', met: false, info: true});
+ return checks;
 }
 
 /** Last word of a Vietnamese full name (the given name), used for the handwritten-style signature. */

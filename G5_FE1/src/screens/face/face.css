@@ -164,6 +164,54 @@
 .face-dropzone strong {color: var(--sys-text); font-size: 13px}
 .face-capture {display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(220px, 1fr); gap: 18px; align-items: start}
 
+/* Guided Face ID registration: five angles captured automatically inside an oval guide */
+.face-guided {display: grid; grid-template-columns: minmax(0, 1.55fr) minmax(250px, 1fr); gap: 22px; align-items: start}
+.face-guide {position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none}
+.face-guide-mask {fill: rgba(6, 14, 11, .6)}
+.face-guide-oval {fill: none; stroke: rgba(255, 255, 255, .78); stroke-width: 3.5; stroke-dasharray: 10 8; transition: stroke .2s}
+.face-guide.is-progress .face-guide-oval {stroke: #ffffff; stroke-dasharray: none}
+.face-guide.is-ok .face-guide-oval {stroke: #2bd38b; stroke-dasharray: none; stroke-width: 4.5}
+.face-guide.is-warning .face-guide-oval {stroke: #f0b03f; stroke-dasharray: none}
+.face-guide-hold {fill: none; stroke: #2bd38b; stroke-width: 9; stroke-linecap: round; transition: stroke-dasharray .08s linear}
+.face-guide-instruction {position: absolute; top: 12px; left: 50%; transform: translateX(-50%); max-width: calc(100% - 24px); padding: 9px 18px;
+ border-radius: 999px; background: rgba(10, 20, 16, .82); color: #fff; font-size: clamp(13px, 1.6vw, 17px); font-weight: 650;
+ white-space: nowrap; overflow: hidden; text-overflow: ellipsis; box-shadow: 0 6px 18px rgba(0, 0, 0, .25)}
+.face-guide-arrow {position: absolute; display: grid; place-items: center; width: 56px; height: 56px; border-radius: 50%;
+ background: rgba(43, 211, 139, .92); color: #06261a; box-shadow: 0 0 0 8px rgba(43, 211, 139, .25); pointer-events: none}
+.face-guide-arrow.is-up, .face-guide-arrow.is-down {transform: translateX(-50%)}
+.face-guide-arrow.is-left {animation: face-nudge-left 1.1s ease-in-out infinite}
+.face-guide-arrow.is-right {animation: face-nudge-right 1.1s ease-in-out infinite}
+.face-guide-arrow.is-up {animation: face-nudge-up 1.1s ease-in-out infinite}
+.face-guide-arrow.is-down {animation: face-nudge-down 1.1s ease-in-out infinite}
+@keyframes face-nudge-left {50% {translate: -10px 0}}
+@keyframes face-nudge-right {50% {translate: 10px 0}}
+@keyframes face-nudge-up {50% {translate: 0 -10px}}
+@keyframes face-nudge-down {50% {translate: 0 10px}}
+.face-review-cover {background: #0d1714; z-index: 1}
+.face-review-cover svg {color: #2bd38b}
+.face-guided-side {display: grid; gap: 14px; min-width: 0}
+.face-guided-head {display: grid; gap: 8px}
+.face-guided-head b {font-size: 15px}
+.face-steps {list-style: none; margin: 0; padding: 0; display: grid; gap: 8px}
+.face-steps li {display: grid; grid-template-columns: 48px minmax(0, 1fr) auto; gap: 12px; align-items: center; padding: 8px 10px;
+ border: 1px solid var(--face-line); border-radius: 12px; background: var(--face-surface); transition: border-color .2s, background .2s}
+.face-steps li.is-active {border-color: var(--face-accent); background: var(--face-accent-bg); box-shadow: 0 0 0 3px var(--face-accent-track)}
+.face-steps li.is-done {border-color: var(--face-accent-track)}
+.face-steps b {display: block; font-size: 13px}
+.face-steps small {font-size: 11px; color: var(--sys-text)}
+.face-step-thumb {width: 48px; height: 48px; border-radius: 50%; overflow: hidden; display: grid; place-items: center;
+ background: var(--face-soft); border: 2px solid var(--face-line); color: var(--sys-text); font-weight: 700; font-size: 14px}
+.face-steps li.is-done .face-step-thumb {border-color: var(--face-accent)}
+.face-steps li.is-active .face-step-thumb {border-color: var(--face-accent); color: var(--face-accent-ink); animation: face-pulse 1.4s ease-in-out infinite}
+.face-step-thumb img {width: 100%; height: 100%; object-fit: cover}
+.face-step-check {color: var(--face-accent)}
+.face-steps .admin-text-button {display: inline-flex; align-items: center; gap: 4px; font-size: 12px; white-space: nowrap}
+.face-guided-tips {margin: 0; padding-left: 18px; display: grid; gap: 6px; font-size: 12px; line-height: 1.5; color: var(--sys-text)}
+.face-guided-review {display: grid; gap: 10px}
+.face-guided-note {line-height: 1.5}
+.face-sample-pose {position: absolute; top: 6px; left: 6px; padding: 2px 8px; border-radius: 999px; font-size: 10px; font-weight: 650;
+ background: rgba(10, 20, 16, .72); color: #fff}
+
 /* Statistics */
 .face-banner {display: flex; gap: 10px; align-items: flex-start; padding: 12px 16px; border-radius: 10px; font-size: 12px; line-height: 1.6;
  background: var(--face-warn-bg); color: var(--face-warn-ink)}
@@ -227,7 +275,7 @@
 .face-today small {font-size: 11px; color: var(--sys-text)}
 
 @media (max-width: 980px) {
- .face-kiosk, .face-capture, .face-checkin {grid-template-columns: 1fr}
+ .face-kiosk, .face-capture, .face-checkin, .face-guided {grid-template-columns: 1fr}
  .face-toolbar {grid-template-columns: 1fr 1fr}
  .face-toolbar > :first-child {grid-column: 1 / -1}
 }
@@ -245,5 +293,5 @@
 }
 @media (prefers-reduced-motion: reduce) {
  .face-scan-line {animation: none; top: 50%}
- .face-camera-badge i, .face-result.is-fresh {animation: none}
+ .face-camera-badge i, .face-result.is-fresh, .face-guide-arrow, .face-steps li.is-active .face-step-thumb {animation: none}
 }

@@ -115,4 +115,3 @@ export function selfCheckInFeedback(result) {
  }
 }
 
-/** Prompts for the camera capture sequence: a little head movement gives more robust samples. */

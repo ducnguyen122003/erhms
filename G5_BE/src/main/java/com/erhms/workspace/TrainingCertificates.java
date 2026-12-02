@@ -22,8 +22,9 @@ import java.util.UUID;
 import static com.erhms.workspace.WorkflowData.*;
 
 /**
- * Course completion certificates. A learner receives one per enrollment once the Manager confirms they completed
- * the course; failed or withdrawn enrollments never get one. The printed details are copied at issue time, and a
+ * Course completion certificates. A learner receives one per enrollment when the course is completed (see
+ * {@link CourseCompletion}: course time over, passing result confirmed, devices returned, money settled); failed or
+ * withdrawn enrollments never get one. The printed details are copied at issue time, and a
  * random verification code lets anyone holding the certificate check it on the public verification page.
  */
 @Service
@@ -33,8 +34,8 @@ public class TrainingCertificates {
     static final int CODE_LENGTH = 12;
     static final String SIGNER_TITLE = "Quản lý đào tạo";
     static final String DEFAULT_CENTER = "Trung tâm đào tạo BK-VTCMS";
-    /** Enrollments closed as COMPLETED before the separate academic confirmation existed also count as completed. */
-    static final String COMPLETED_SQL = "(e.academic_completed_at IS NOT NULL OR (e.closed_at IS NOT NULL AND e.closure_outcome='COMPLETED'))";
+    /** Enrollments closed as COMPLETED before the completion time was recorded also count as completed. */
+    static final String COMPLETED_SQL = "(e.course_completed_at IS NOT NULL OR (e.closed_at IS NOT NULL AND e.closure_outcome='COMPLETED'))";
     private static final ZoneId ZONE = ZoneId.of("Asia/Ho_Chi_Minh");
     private static final SecureRandom RANDOM = new SecureRandom();
     private static final String DETAIL = """
@@ -45,10 +46,12 @@ public class TrainingCertificates {
 
     final WorkflowData d;
     final TrainingWorkflows training;
+    final CourseCompletion completion;
 
-    public TrainingCertificates(WorkflowData d, TrainingWorkflows training) {
+    public TrainingCertificates(WorkflowData d, TrainingWorkflows training, CourseCompletion completion) {
         this.d = d;
         this.training = training;
+        this.completion = completion;
     }
 
     // ------------------------------------------------------------------ issuing
@@ -62,7 +65,7 @@ public class TrainingCertificates {
         var existing = d.rows("SELECT id FROM training_certificates WHERE enrollment_id=?", enrollmentId);
         if (!existing.isEmpty()) return UUID.fromString(existing.get(0).get("id").toString());
         var found = d.rows("""
-                SELECT e.student_id,e.academic_completed_at,e.closed_at,u.full_name,p.date_of_birth,%s AS student_code,
+                SELECT e.student_id,e.course_completed_at,e.closed_at,u.full_name,p.date_of_birth,%s AS student_code,
                        COALESCE(co.name,cl.name) AS course_name,co.duration_months,cl.code AS class_code,cl.name AS class_name,
                        lecturer.full_name AS lecturer_name,manager.full_name AS manager_name
                 FROM training_enrollments e
@@ -76,7 +79,7 @@ public class TrainingCertificates {
                 """.formatted(StudentCode.sql("e.student_id"), COMPLETED_SQL), enrollmentId);
         if (found.isEmpty()) return null;
         var e = found.get(0);
-        Object completedAt = e.get("academicCompletedAt") != null ? e.get("academicCompletedAt") : e.get("closedAt");
+        Object completedAt = e.get("courseCompletedAt") != null ? e.get("courseCompletedAt") : e.get("closedAt");
         LocalDate completedOn = completedAt == null ? LocalDate.now(ZONE) : Instant.parse(completedAt.toString()).atZone(ZONE).toLocalDate();
         BigDecimal total = decimal(details.get("totalScore"));
         UUID id = UUID.randomUUID();
@@ -93,7 +96,7 @@ public class TrainingCertificates {
         return id;
     }
 
-    /** Vocational ranking of the weighted total score (a pass already requires more than 5). */
+    /** Vocational ranking of the weighted total score for learners who passed. */
     static String classification(BigDecimal total) {
         if (total == null) return null;
         if (total.compareTo(BigDecimal.valueOf(9)) >= 0) return "Xuất sắc";
@@ -122,7 +125,7 @@ public class TrainingCertificates {
         return number;
     }
 
-    private static String centerName(WorkflowData d) {
+    static String centerName(WorkflowData d) {
         var settings = d.rows("SELECT center_name FROM system_settings WHERE id=1");
         String name = settings.isEmpty() ? "" : Objects.toString(settings.get(0).get("centerName"), "").strip();
         return name.isEmpty() ? DEFAULT_CENTER : name;
@@ -158,7 +161,8 @@ public class TrainingCertificates {
     public Map<String, Object> courses(User u) {
         role(u, "STUDENT");
         var rows = d.rows("""
-                SELECT e.id,e.class_id,e.student_id,e.status,e.academic_completed_at,e.academic_failed_at,e.closed_at,e.closure_outcome,
+                SELECT e.id,e.class_id,e.student_id,e.contract_id,e.status,e.academic_completed_at,e.academic_failed_at,e.course_completed_at,
+                       e.closed_at,e.closure_outcome,
                        COALESCE(co.name,cl.name) AS course_name,co.duration_months,cl.code AS class_code,cl.name AS class_name,
                        (SELECT MIN(se.starts_at) FROM training_sessions se WHERE se.class_id=cl.id) AS starts_at,
                        (SELECT MAX(se.ends_at) FROM training_sessions se WHERE se.class_id=cl.id) AS ends_at,
@@ -192,8 +196,14 @@ public class TrainingCertificates {
                 certificate.put("totalScore", rounded(row.get("totalScore")));
                 certificate.put("completedOn", row.get("completedOn"));
                 item.put("certificate", certificate);
-            } else if ("IN_PROGRESS".equals(state) || "FAILED".equals(state)) {
-                item.put("progress", progress(training.academicDetails(row)));
+            } else if (List.of("IN_PROGRESS", "AWAITING", "FAILED").contains(state)) {
+                var details = training.academicDetails(row);
+                item.put("progress", progress(details));
+                if (!"FAILED".equals(state)) {
+                    var conditions = completion.conditions(row, details);
+                    item.put("completion", conditions);
+                    if ("IN_PROGRESS".equals(state) && Boolean.TRUE.equals(conditions.get("academicPassed"))) item.put("state", "AWAITING");
+                }
             }
             items.add(item);
         }
@@ -208,7 +218,9 @@ public class TrainingCertificates {
         if (row.get("certificateId") != null) return "ISSUED";
         if (row.get("academicFailedAt") != null || "FAILED".equals(row.get("closureOutcome"))) return "FAILED";
         if ("WITHDRAWN".equals(row.get("status")) || "WITHDRAWN".equals(row.get("closureOutcome"))) return "WITHDRAWN";
-        if (row.get("academicCompletedAt") != null || "COMPLETED".equals(row.get("closureOutcome"))) return "PENDING_ISSUE";
+        if (row.get("courseCompletedAt") != null || "COMPLETED".equals(row.get("closureOutcome"))) return "PENDING_ISSUE";
+        // Passed, still returning equipment, settling money or waiting for the course end date.
+        if (row.get("academicCompletedAt") != null) return "AWAITING";
         return "IN_PROGRESS";
     }
 

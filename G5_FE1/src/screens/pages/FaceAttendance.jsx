@@ -11,7 +11,11 @@ import {useCamera} from '../face/useCamera';
 import {CameraPicker, CameraView, EngineNotice, FaceAvatar} from '../face/FaceParts';
 import CheckInCodeCard from '../face/CheckInCodeCard';
 import {attendanceLabels, checkInFeedback, clock, descriptorDistance, faceQuality, largestFace, lateAfterValue, lateOptions, recallRecent, recentDuration, rememberRecent} from '../face/faceMath';
+import {averageDescriptor, frontalEnough, headPose, prominentFaces} from '../face/facePose';
 import '../face/face.css';
+
+/** Colour of the face box on the camera for a check-in outcome. */
+const outcomeColor = outcome => ['CHECKED_IN', 'ALREADY'].includes(outcome) ? '#2bb673' : outcome === 'AMBIGUOUS' ? '#e2a23a' : '#d9534f';
 
 const dayPattern = /^\d{4}-\d{2}-\d{2}$/;
 
@@ -50,7 +54,7 @@ function SessionPicker({user, functions = [], onNavigate, onLogout}) {
  return <Page user={user}>
   <section className="admin-card">
    <div className="face-card-head">
-    <div><h2>{attendanceDayLabel(shown)}{data && shown === data.today ? ' · Hôm nay' : ''}</h2><p className="face-muted">Chọn buổi học thuộc lớp bạn phụ trách để bật camera điểm danh.</p></div>
+    <div><h2>{attendanceDayLabel(shown)}{data && shown === data.today ? ' · Hôm nay' : ''}</h2><p className="face-muted">Chọn buổi học hôm nay của lớp bạn phụ trách để điểm danh.</p></div>
     <div className="face-actions">
      <button type="button" className="admin-secondary" aria-label="Ngày trước" onClick={() => choose(shiftAttendanceDay(shown, -1))}><ChevronLeft size={16}/></button>
      <label className="admin-sr-only" htmlFor="face-session-day">Ngày học</label>
@@ -67,9 +71,9 @@ function SessionPicker({user, functions = [], onNavigate, onLogout}) {
      <div><strong>{session.title}</strong><span>{session.classCode} · {session.className}{session.room ? ' · ' + session.room : ''}</span></div>
      {session.attendanceFinalized ? <span className="face-chip is-success"><CheckCircle2 size={13}/>Đã chốt</span>
       : <span className="face-chip">{session.attendedCount}/{session.studentCount} đã điểm danh</span>}
-     {session.attendanceFinalized
-      ? canReview && <button type="button" className="admin-secondary" onClick={() => onNavigate(screenPath('ClassAttendance', session.id))}>Xem buổi</button>
-      : <button type="button" onClick={() => onNavigate(screenPath('FaceAttendance', session.id))}><ScanFace size={15}/>Điểm danh</button>}
+     {shown === data.today && !session.attendanceFinalized
+      ? <button type="button" onClick={() => onNavigate(screenPath('FaceAttendance', session.id))}><ScanFace size={15}/>Điểm danh</button>
+      : <button type="button" className="admin-secondary" onClick={() => onNavigate(screenPath(canReview ? 'ClassAttendance' : 'FaceAttendance', session.id))}>Xem buổi</button>}
     </li>)}</ul>}
   </section>
  </Page>;
@@ -177,8 +181,10 @@ function FaceCheckIn({user, functions = [], sessionId, onNavigate, onLogout}) {
  function show(response, descriptor, now) {
   const feedback = checkInFeedback(response);
   const recognised = response.outcome === 'CHECKED_IN' || response.outcome === 'ALREADY';
-  recentRef.current = rememberRecent(recentRef.current, {descriptor, outcome: response.outcome, until: now + recentDuration(response.outcome),
-   hint: recognised ? `${response.student?.studentName || 'Học viên'} đã điểm danh` : feedback.title}, now);
+  const entry = {descriptor, outcome: response.outcome, until: now + recentDuration(response.outcome),
+   hint: recognised ? `${response.student?.studentName || 'Học viên'} đã điểm danh` : feedback.title,
+   label: recognised ? `${response.student?.studentName || 'Học viên'} · ${attendanceLabels[response.student?.status] || ''}` : feedback.title};
+  recentRef.current = rememberRecent(recentRef.current, entry, now);
   if (settingsRef.current.sound) {
    if (feedback.sound === 'beep') playBeep();
    else if (feedback.sound === 'error') playError();
@@ -190,6 +196,7 @@ function FaceCheckIn({user, functions = [], sessionId, onNavigate, onLogout}) {
   if (Array.isArray(response.students)) setData(current => current && {...current, students: response.students, counts: response.counts});
   if (response.outcome === 'CHECKED_IN') setLatest(response.student?.studentId ?? null);
   setHint('');
+  return entry;
  }
 
  tickRef.current = async () => {
@@ -207,8 +214,9 @@ function FaceCheckIn({user, functions = [], sessionId, onNavigate, onLogout}) {
   if (!runningRef.current) return;
   const now = Date.now(), face = largestFace(faces);
   const recent = face ? recallRecent(recentRef.current, face.descriptor, now) : null;
-  const color = !recent ? '#ffffff' : ['CHECKED_IN', 'ALREADY'].includes(recent.outcome) ? '#2bb673' : recent.outcome === 'AMBIGUOUS' ? '#e2a23a' : '#d9534f';
-  drawFaceFrames(canvasRef.current, video, faces.map(item => ({box: item.box, color: item === face ? color : 'rgba(255,255,255,.45)'})));
+  const color = recent ? outcomeColor(recent.outcome) : '#ffffff';
+  drawFaceFrames(canvasRef.current, video, faces.map(item => ({box: item.box, color: item === face ? color : 'rgba(255,255,255,.45)',
+   label: item === face && recent ? recent.label : ''})));
   const quality = faceQuality(face, video.videoWidth);
   if (quality !== 'ok') {
    if (quality !== 'unclear') previousRef.current = null;
@@ -216,19 +224,29 @@ function FaceCheckIn({user, functions = [], sessionId, onNavigate, onLogout}) {
    return schedule(150);
   }
   if (recent) {setHint(recent.hint); return schedule(250);}
-  // Two consecutive, consistent frames: avoids sending blurred frames while someone is still moving.
+  // Side views match less reliably than the frontal photo: ask the learner to face the camera.
+  if (!frontalEnough(headPose(face.landmarks))) {
+   previousRef.current = null;
+   setHint('Nhìn thẳng vào camera');
+   return schedule(120);
+  }
+  // Two consecutive, consistent frames: avoids blurred frames while someone is still moving, and their average
+  // is steadier than either frame alone.
   const previous = previousRef.current;
   previousRef.current = face.descriptor;
   if (!previous || descriptorDistance(previous, face.descriptor) > 0.35) {
-   setHint(faces.length > 1 ? 'Mỗi lần chỉ một người đứng trước camera' : 'Giữ yên khuôn mặt…');
+   setHint(prominentFaces(faces, face) > 1 ? 'Mỗi lần chỉ một người đứng trước camera' : 'Giữ yên khuôn mặt…');
    return schedule(80);
   }
   previousRef.current = null;
+  const descriptor = averageDescriptor([previous, face.descriptor]);
   setHint('Đang nhận diện…');
   try {
    const response = await api(`/api/workspace/face/sessions/${sessionId}/check-in`, {method: 'POST',
-    body: JSON.stringify({descriptor: face.descriptor, lateAfterMinutes: lateAfterValue(settingsRef.current.lateOption)})});
-   show(response, face.descriptor, now);
+    body: JSON.stringify({descriptor, lateAfterMinutes: lateAfterValue(settingsRef.current.lateOption)})});
+   const entry = show(response, descriptor, now);
+   // Mark the face with the result straight away instead of on the next scan.
+   if (runningRef.current) drawFaceFrames(canvasRef.current, video, [{box: face.box, color: outcomeColor(entry.outcome), label: entry.label}]);
    if (runningRef.current) schedule(response.outcome === 'CHECKED_IN' ? 1200 : 500);
   } catch (cause) {
    if (cause.status === 401) {stop(); onLogout(); return;}
@@ -262,7 +280,7 @@ function FaceCheckIn({user, functions = [], sessionId, onNavigate, onLogout}) {
 
  return <Page user={user}>
   <AdminMessage error={notice}/>
-  {!data.canWrite && <div className="face-banner is-success" role="status"><CheckCircle2 size={16}/>Buổi học đã chốt điểm danh hoặc không còn cho phép ghi nhận. Bạn vẫn có thể xem danh sách bên dưới.</div>}
+  {!data.canWrite && <div className="face-banner" role="status"><CalendarDays size={16}/>{data.attendanceRestriction || 'Buổi học chỉ xem được kết quả điểm danh.'}</div>}
   <div className="face-kiosk" ref={kioskRef}>
    <section className="admin-card" aria-label="Camera điểm danh">
     <CameraView videoRef={videoRef} canvasRef={canvasRef} camera={camera} scanning={scanning} flash={flash}
@@ -314,7 +332,7 @@ function FaceCheckIn({user, functions = [], sessionId, onNavigate, onLogout}) {
       <StatusChip row={row}/>
      </li>)}</ul>}
     <div className="face-actions" style={{marginTop: 16}}>
-     {canScreen('ClassAttendance', user, functions) && <button type="button" onClick={review}><ListChecks size={15}/>Xem & chốt điểm danh<ArrowRight size={14}/></button>}
+     {canScreen('ClassAttendance', user, functions) && <button type="button" onClick={review}><ListChecks size={15}/>{data.canWrite ? 'Xem & chốt điểm danh' : 'Xem điểm danh'}<ArrowRight size={14}/></button>}
      <button type="button" className="admin-secondary" onClick={() => onNavigate(screenPath('FaceAttendance') + '?date=' + attendanceLocalDay(session.startsAt))}><ArrowLeft size={14}/>Chọn buổi khác</button>
     </div>
    </aside>

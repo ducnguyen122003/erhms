@@ -16,7 +16,7 @@ export default function StudentCertificates(props) {
 
 function Page({user, children, description}) {
  return <AdminPage title="Chứng chỉ" eyebrow={dashboardRoles[user.role]?.category} code="StudentCertificates"
-  description={description || 'Chứng chỉ hoàn thành khóa học được cấp khi bạn đạt điều kiện tốt nghiệp: ' + CERTIFICATE_REQUIREMENTS.charAt(0).toLowerCase() + CERTIFICATE_REQUIREMENTS.slice(1)}>
+  description={description || CERTIFICATE_REQUIREMENTS}>
   <div className="face-ui">{children}</div>
  </AdminPage>;
 }
@@ -35,12 +35,12 @@ function useLoad(path, onLogout) {
  return {data, error, retry: () => setRevision(value => value + 1)};
 }
 
-const stateIcons = {ISSUED: Award, PENDING_ISSUE: Hourglass, IN_PROGRESS: Hourglass, FAILED: CircleX, WITHDRAWN: UserRoundX};
+const stateIcons = {ISSUED: Award, PENDING_ISSUE: Hourglass, AWAITING: Hourglass, IN_PROGRESS: Hourglass, FAILED: CircleX, WITHDRAWN: UserRoundX};
 const period = item => item.startsAt ? `${localDate(item.startsAt)} – ${localDate(item.endsAt)}` : 'Chưa có lịch học';
 
 function CourseCard({item, onOpen}) {
  const state = certificateStates[item.state] || certificateStates.IN_PROGRESS, Icon = stateIcons[item.state] || Hourglass;
- const checks = requirementChecks(item.progress);
+ const checks = requirementChecks(item.progress, item.completion);
  const issued = item.state === 'ISSUED';
  return <article className={'certs-card is-' + state.tone}>
   <span className="certs-card-icon" aria-hidden="true"><Icon size={24}/></span>
@@ -58,7 +58,8 @@ function CourseCard({item, onOpen}) {
     <p className="certs-note">{item.state === 'FAILED' ? 'Kết quả khóa học chưa đạt điều kiện hoàn thành nên không được cấp chứng chỉ.'
      : item.state === 'WITHDRAWN' ? 'Bạn đã thôi học khóa này nên không được cấp chứng chỉ.'
       : item.state === 'PENDING_ISSUE' ? 'Bạn đã hoàn thành khóa học. Chứng chỉ đang được cấp, vui lòng tải lại trang.'
-       : 'Chứng chỉ sẽ được cấp sau khi Quản lý đào tạo xác nhận bạn hoàn thành khóa học.'}</p>
+       : item.state === 'AWAITING' ? 'Bạn đã đạt yêu cầu về điểm. Chứng chỉ sẽ được cấp khi bạn hoàn tất các điều kiện còn lại.'
+        : 'Chứng chỉ được cấp tự động khi bạn đủ tất cả điều kiện dưới đây.'}</p>
     {checks.length > 0 && <ul className="certs-checks" aria-label="Điều kiện hoàn thành khóa học">
      {checks.map(check => <li key={check.key} className={check.info ? 'is-info' : check.met ? 'is-met' : item.state === 'FAILED' ? 'is-missed' : ''}>
       {check.info ? <Info size={15} aria-hidden="true"/> : check.met ? <CheckCircle2 size={15} aria-hidden="true"/> : <span className="certs-dot" aria-hidden="true"/>}

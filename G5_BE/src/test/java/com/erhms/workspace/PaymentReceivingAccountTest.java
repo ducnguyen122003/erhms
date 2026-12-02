@@ -35,6 +35,14 @@ class PaymentReceivingAccountTest {
         assertTrue(longCode.matches("[A-Z0-9 ]+"));
     }
 
+    @Test void newMajorAndYearCodesAreAcceptedAndOnlyMalformedCodesAreRefused(){
+        var account=new PaymentReceivingAccount();
+        assertEquals("NGUYEN CHI VIET LT265519",account.memo(Map.of("studentCode","LT265519","studentName","Nguyễn Chí Việt"),"TUITION"));
+        assertEquals("LE TUAN DAT DL260141",account.memo(Map.of("studentCode","DL260141","studentName","Lê Tuấn Đạt"),"DEPOSIT"));
+        for(String code:new String[]{"","XX260001","LT260000","LT2601","HV12"})
+            assertThrows(WorkflowException.class,()->account.memo(Map.of("studentCode",code,"studentName","Nguyễn Văn A"),"TUITION"),code);
+    }
+
     @Test void invalidOrFractionalAmountsCannotProduceAMisleadingQr(){
         var account=new PaymentReceivingAccount();
         for(String value:new String[]{"0","-1","0.50","10000000000000"})assertThrows(WorkflowException.class,()->account.qrPayload(new BigDecimal(value),"NGUYEN ANH DUC HV000001"));

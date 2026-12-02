@@ -119,6 +119,20 @@
     "description": "Theo dõi bàn giao theo lớp, tạo biên bản Word và tra cứu biên bản đã ký."
   },
   {
+    "code": "StudentDepositRefund",
+    "fe": "FE-15",
+    "title": "Hoàn tiền cọc",
+    "roles": ["STUDENT"],
+    "proposedRoles": [],
+    "public": false,
+    "scope": "Tiền cọc của các hợp đồng thuộc tài khoản học viên.",
+    "actions": "Chọn chuyển khoản hoặc nhận tiền mặt, gửi thông tin cho kế toán và xem kết quả hoàn cọc.",
+    "kind": "detail",
+    "functionCode": "StudentDepositRefund",
+    "description": "Chọn hình thức nhận lại tiền cọc thiết bị.",
+    "sections": []
+  },
+  {
     "code": "StudentCertificates",
     "fe": "FE-12A",
     "title": "Chứng chỉ",

@@ -8,11 +8,14 @@ import static com.erhms.workspace.WorkflowData.*;
 @Service
 public class AdmissionProfiles {
     public static final List<String> ENROLLMENT_COURSES=EnrollmentCourses.NAMES;
-    private static final Set<String> TYPES=Set.of("IDENTITY_CARD","CURRICULUM_VITAE","BIRTH_CERTIFICATE","ID_PHOTO","APPLICATION_FORM");
+    /** The six papers of a complete admission file. */
+    private static final Set<String> TYPES=Set.of("IDENTITY_CARD","BIRTH_CERTIFICATE","CURRICULUM_VITAE","ID_PHOTO","HEALTH_CERTIFICATE","HIGH_SCHOOL_DIPLOMA");
+    /** Kept on files submitted earlier (old scans, the former application form) but never accepted as new uploads. */
+    private static final Set<String> LEGACY_TYPES=Set.of("LEGACY_SCAN","APPLICATION_FORM");
     private static final Set<String> INITIAL_SUBMISSION_STATES=Set.of("NEW","CONTACTED","NEEDS_COUNSELING","DOCUMENT_APPOINTMENT");
     private static final int MAX_FILES=50;
     // Completeness is derived from the current categorized files, independently of contract/account progress.
-    public static final String DOCUMENT_STATUS_SQL="CASE WHEN f.profile_submitted_at IS NOT NULL OR f.status IN ('PROFILE_PENDING','CONTRACTED','PROFILE_CREATED') THEN CASE WHEN (SELECT COUNT(DISTINCT doc.document_type) FROM admission_profile_documents doc WHERE doc.consultation_id=r.id AND doc.document_type IN ('IDENTITY_CARD','CURRICULUM_VITAE','BIRTH_CERTIFICATE','ID_PHOTO','APPLICATION_FORM'))=5 THEN 'DOCUMENTS_COMPLETE' ELSE 'DOCUMENTS_INCOMPLETE' END END";
+    public static final String DOCUMENT_STATUS_SQL="CASE WHEN f.profile_submitted_at IS NOT NULL OR f.status IN ('PROFILE_PENDING','CONTRACTED','PROFILE_CREATED') THEN CASE WHEN (SELECT COUNT(DISTINCT doc.document_type) FROM admission_profile_documents doc WHERE doc.consultation_id=r.id AND doc.document_type IN ('IDENTITY_CARD','BIRTH_CERTIFICATE','CURRICULUM_VITAE','ID_PHOTO','HEALTH_CERTIFICATE','HIGH_SCHOOL_DIPLOMA'))=6 THEN 'DOCUMENTS_COMPLETE' ELSE 'DOCUMENTS_INCOMPLETE' END END";
     private final WorkflowData data;
 
     public AdmissionProfiles(WorkflowData data) { this.data = data; }
@@ -88,13 +91,13 @@ public class AdmissionProfiles {
         for(var document:existing)existingTypes.put(UUID.fromString(document.get("fileId").toString()),document.get("documentType").toString());
         if(!(input.get("documents") instanceof List<?>))throw invalid("documents","Cung cấp danh sách giấy tờ cần lưu.");
         var groups=items(input,"documents");
-        if((!editing&&groups.isEmpty())||groups.size()>TYPES.size()+1)throw invalid("documents","Tải ít nhất một file PDF cho hồ sơ; mỗi loại giấy tờ chỉ xuất hiện một lần.");
+        if((!editing&&groups.isEmpty())||groups.size()>TYPES.size()+LEGACY_TYPES.size())throw invalid("documents","Tải ít nhất một file PDF cho hồ sơ; mỗi loại giấy tờ chỉ xuất hiện một lần.");
         Set<String> seenTypes=new HashSet<>();Set<UUID> seenFiles=new HashSet<>();
         List<Map.Entry<String,UUID>> attachments=new ArrayList<>();
         for(int index=0;index<groups.size();index++) {
             var group=groups.get(index);String field="documents."+index+".files";
             String type=text(group,"type",40,true);
-            if((!TYPES.contains(type)&&!(editing&&type.equals("LEGACY_SCAN")))||!seenTypes.add(type))throw invalid("documents."+index+".type","Loại giấy tờ không hợp lệ hoặc bị chọn lặp.");
+            if((!TYPES.contains(type)&&!(editing&&LEGACY_TYPES.contains(type)))||!seenTypes.add(type))throw invalid("documents."+index+".type","Loại giấy tờ không hợp lệ hoặc bị chọn lặp.");
             if(!(group.get("files") instanceof List<?> files)||files.isEmpty()||files.size()>MAX_FILES)
                 throw invalid(field,"Mỗi mục đã chọn cần ít nhất một file PDF; toàn bộ hồ sơ tối đa 50 tệp.");
             for(Object raw:files) {
@@ -103,7 +106,7 @@ public class AdmissionProfiles {
                 catch(IllegalArgumentException failure) { throw invalid(field,"Chọn tệp PDF đã tải lên cho giấy tờ này."); }
                 if(!seenFiles.add(file)||attachments.size()>=MAX_FILES)throw invalid(field,"Tệp bị chọn lặp hoặc hồ sơ vượt quá 50 tệp.");
                 boolean retained=editing&&type.equals(existingTypes.get(file));
-                if(type.equals("LEGACY_SCAN")&&!retained)throw invalid(field,"Chỉ giữ lại bản scan cũ đã có trong bộ hồ sơ này.");
+                if(LEGACY_TYPES.contains(type)&&!retained)throw invalid(field,"Loại giấy tờ cũ chỉ được giữ lại các tệp đã có trong bộ hồ sơ này.");
                 var stored=data.rows("SELECT content_type,uploaded_by FROM workflow_files WHERE id=?",file);
                 if(stored.size()!=1||(!retained&&((Number)stored.get(0).get("uploadedBy")).longValue()!=actor.id))throw invalid(field,"Tệp không tồn tại hoặc không phải tệp bạn đã tải lên.");
                 if(!"application/pdf".equals(stored.get(0).get("contentType"))&&!(retained&&type.equals("LEGACY_SCAN")))throw invalid(field,"Giấy tờ hồ sơ chỉ nhận file PDF.");

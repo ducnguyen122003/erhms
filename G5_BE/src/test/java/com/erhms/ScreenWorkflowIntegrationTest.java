@@ -3,6 +3,7 @@ package com.erhms;
 import com.erhms.user.entity.User;
 import com.erhms.user.repository.UserRepository;
 import com.erhms.role.repository.RoleRepository;
+import com.erhms.workspace.CourseCompletion;
 import com.erhms.workspace.EquipmentCompensationMail;
 import com.erhms.workspace.WorkflowData;
 import com.fasterxml.jackson.databind.*;
@@ -37,6 +38,7 @@ class ScreenWorkflowIntegrationTest {
  static final int FIXED_DEPOSIT=5_000_000;
  @Autowired MockMvc mvc;@Autowired UserRepository users;@Autowired RoleRepository roles;@Autowired JdbcTemplate jdbc;@Autowired ObjectMapper json;
  @Autowired WorkflowData workflowData;@Autowired PlatformTransactionManager transactionManager;
+ @Autowired CourseCompletion courseCompletion;
  Map<String,User> actors;User admin,manager,lecturer,student,hr,it,accountant,otherStudent,otherManager,otherHr;
  static final String GROUP="10000000-0000-0000-0000-000000000001",LOCATION="20000000-0000-0000-0000-000000000001",PROFESSION="30000000-0000-0000-0000-000000000001",ROOM="40000000-0000-0000-0000-000000000001",BANK="55000000-0000-0000-0000-000000000001";
  @BeforeEach void setup(){
@@ -76,7 +78,7 @@ class ScreenWorkflowIntegrationTest {
     var request=read(actors.get(role),code,null);
     if(permitted.contains(role))request.andExpect(status().isOk());else request.andExpect(status().isForbidden());
    }checked++;
-  }assertEquals(90,checked);
+  }assertEquals(91,checked);
   assertEquals(0,jdbc.queryForObject("SELECT COUNT(*) FROM role_function WHERE function_code='SendNotification' AND role_id IN(1,2,7)",Integer.class));
  }
  @Test void studentProfileDetailsRoundTripAndRespectExistingScope()throws Exception{
@@ -180,9 +182,10 @@ class ScreenWorkflowIntegrationTest {
   String enrollment=view(manager,"AutoAssignmentReview",null).path("items").get(0).path("id").asText();
   UUID classId=UUID.fromString(cl);
   String session=jdbc.queryForObject("SELECT CAST(id AS VARCHAR) FROM training_sessions WHERE class_id=?",String.class,classId);
-  OffsetDateTime firstStart=OffsetDateTime.now().minusDays(10);
+  OffsetDateTime today=OffsetDateTime.now(ZoneId.of("Asia/Ho_Chi_Minh"));
+  OffsetDateTime firstStart=today.minusDays(10);
   jdbc.update("UPDATE training_classes SET total_sessions=5 WHERE id=?",classId);
-  jdbc.update("UPDATE training_sessions SET starts_at=?,ends_at=? WHERE id=?",firstStart,firstStart.plusHours(2),UUID.fromString(session));
+  jdbc.update("UPDATE training_sessions SET starts_at=?,ends_at=? WHERE id=?",today,today.plusHours(2),UUID.fromString(session));
   var additionalSessions=new ArrayList<UUID>();
   for(int index=1;index<=4;index++){
    UUID additional=UUID.randomUUID();
@@ -200,10 +203,12 @@ class ScreenWorkflowIntegrationTest {
   act(manager,"ClassAttendance",session,"save",values("version",0,"records",List.of(),"finalize",true)).andExpect(status().isForbidden());
   action(lecturer,"ClassAttendance",session,"save",values("version",0,"records",List.of(values("studentId",student.id,"status","PRESENT","note","")),"finalize",true));
   saveAttendanceAfterFinalization(session);
-  List<String> attendanceStatuses=List.of("PRESENT","LATE","EXCUSED","PRESENT");
-  for(int index=0;index<additionalSessions.size();index++){
-   action(lecturer,"ClassAttendance",additionalSessions.get(index).toString(),"save",
-     values("version",0,"records",List.of(values("studentId",student.id,"status",attendanceStatuses.get(index),"note","")),"finalize",true));
+  jdbc.update("UPDATE training_sessions SET starts_at=?,ends_at=? WHERE id=?",firstStart,firstStart.plusHours(2),UUID.fromString(session));
+  List<String> attendanceStatuses=List.of("PRESENT","LATE","EXCUSED");
+  for(int index=0;index<attendanceStatuses.size();index++){
+   UUID historical=additionalSessions.get(index);
+   jdbc.update("UPDATE training_sessions SET attendance_finalized=TRUE WHERE id=?",historical);
+   jdbc.update("INSERT INTO training_attendance(id,session_id,student_id,status) VALUES (?,?,?,?)",UUID.randomUUID(),historical,student.id,attendanceStatuses.get(index));
   }
   var records=List.of(values("enrollmentId",enrollment,"title",tests.get(0),"score",5),
     values("enrollmentId",enrollment,"title",tests.get(1),"score",5),values("enrollmentId",enrollment,"title",tests.get(2),"score",5.01));
@@ -214,13 +219,11 @@ class ScreenWorkflowIntegrationTest {
   for(String title:tests.subList(0,2))publishSavedAssessment(cl,title);
   assertEquals(2,view(student,"StudentResults",null).path("total").asInt());
   assertTrue(closureConditions(enrollment).path("academicDetails").path("finalScore").isNull());
-  assertFalse(closureConditions(enrollment).path("academicEligible").asBoolean());
-  assertFalse(closureConditions(enrollment).path("academicFailureEligible").asBoolean());
+  assertFalse(closureConditions(enrollment).path("academic").asBoolean());
   publishSavedAssessment(cl,tests.get(2));
   assertEquals(3,view(student,"StudentResults",null).path("total").asInt());
   assertEquals(0,view(otherStudent,"StudentResults",null).path("total").asInt());
 
-  var confirmation=values("version",0,"changeNote","Đã rà soát hồ sơ và kết quả được công bố");
   var conditions=closureConditions(enrollment);
   var details=conditions.path("academicDetails");
   assertEquals(3,details.path("attendedSessions").asInt());
@@ -228,73 +231,97 @@ class ScreenWorkflowIntegrationTest {
   assertFalse(details.path("attendanceComplete").asBoolean());
   assertTrue(details.path("finalPass").asBoolean());
   assertTrue(details.path("totalPass").asBoolean());
-  assertFalse(conditions.path("academicFailureEligible").asBoolean());
-  act(manager,"TrainingClosureDetail",enrollment,"academic-fail",confirmation).andExpect(status().isConflict());
-  act(manager,"TrainingClosureDetail",enrollment,"academic",confirmation).andExpect(status().isConflict());
+  assertEquals(0,courseCompletion.sweep());
+  assertFalse(closureConditions(enrollment).path("academic").asBoolean());
 
   OffsetDateTime lastStart=firstStart.plusDays(4);
-  jdbc.update("UPDATE training_sessions SET starts_at=?,ends_at=? WHERE id=?",lastStart,lastStart.plusHours(2),additionalSessions.get(3));
+  jdbc.update("UPDATE training_sessions SET starts_at=?,ends_at=?,attendance_finalized=TRUE WHERE id=?",lastStart,lastStart.plusHours(2),additionalSessions.get(3));
+  jdbc.update("INSERT INTO training_attendance(id,session_id,student_id,status) VALUES (?,?,?,'PRESENT')",UUID.randomUUID(),additionalSessions.get(3),student.id);
   conditions=closureConditions(enrollment);
   details=conditions.path("academicDetails");
   assertTrue(details.path("attendanceComplete").asBoolean());
   assertEquals(0,details.path("absentSessions").asInt(),"an excused absence is not counted");
   assertEquals(80.0,details.path("attendancePercent").asDouble());
   assertEquals(5.004,details.path("totalScore").asDouble());
-  assertTrue(conditions.path("academicEligible").asBoolean());
-  assertFalse(conditions.path("academicFailureEligible").asBoolean());
-  act(manager,"TrainingClosureDetail",enrollment,"academic-fail",confirmation).andExpect(status().isConflict());
   assertFalse(conditions.path("ready").asBoolean());
   assertFalse(view(it,"TrainingClosureDetail",enrollment).path("related").path("conditions").has("academicDetails"));
 
   UUID asset=UUID.randomUUID(),loan=UUID.randomUUID();
   jdbc.update("INSERT INTO equipment_assets(id,code,name,status) VALUES (?,?,?,'ASSIGNED')",asset,"TS-"+asset,"Thiết bị thực hành");
   jdbc.update("INSERT INTO equipment_loans(id,asset_id,student_id,class_id,contract_id) VALUES (?,?,?,?,?)",loan,asset,student.id,classId,UUID.fromString(ct));
-  action(manager,"TrainingClosureDetail",enrollment,"academic",confirmation);
+  jdbc.update("UPDATE training_classes SET ends_on=? WHERE id=?",LocalDate.now(ZoneId.of("Asia/Ho_Chi_Minh")).minusDays(1),classId);
+  assertEquals(0,courseCompletion.sweep());
   var confirmed=view(manager,"TrainingClosureDetail",enrollment);
   assertTrue(confirmed.path("related").path("conditions").path("academic").asBoolean());
   assertFalse(confirmed.path("related").path("conditions").path("ready").asBoolean());
   assertFalse(confirmed.path("record").path("academicCompletedAt").asText().isBlank());
   assertEquals("ACTIVE",confirmed.path("record").path("status").asText());
   assertEquals("RETURN_DUE",view(it,"ListAssetDetail",loan.toString()).path("record").path("returnStatus").asText());
-  assertTrue(view(student,"ListNotification",null).path("items").toString().contains("Đã hoàn thành khóa học"));
+  // The result is recorded and the loan moves to collection. Completion still waits for the return.
+  assertTrue(view(student,"ListNotification",null).path("items").toString().contains("Bạn đã đạt kết quả học tập"));
+  assertFalse(confirmed.path("related").path("completion").path("completed").asBoolean());
+  assertFalse(confirmed.path("related").path("completion").path("equipmentReturned").asBoolean());
+  assertEquals(0,jdbc.queryForObject("SELECT COUNT(*) FROM training_certificates WHERE enrollment_id=?",Integer.class,UUID.fromString(enrollment)));
   grades.put("version",version(lecturer,"ClassGradebook",cl));
   act(lecturer,"ClassGradebook",cl,"save",grades).andExpect(status().isBadRequest());
   act(manager,"TrainingClosureDetail_Ready",enrollment,"close",values("version",1)).andExpect(status().isConflict());
   action(it,"ListAssetDetail",loan.toString(),"confirm",values("version",1,"identityChecked",true,"receivedChecked",true,
     "returnedAt",OffsetDateTime.now().toString(),"returnCondition","Hoạt động tốt","returnEvidence","Biên bản thu hồi","hasIncident",false));
+  // Returning the last device completes the course: the certificate is issued and the learner is e-mailed.
+  var completion=view(manager,"TrainingClosureDetail",enrollment).path("related").path("completion");
+  assertTrue(completion.path("completed").asBoolean());
+  assertEquals(1,jdbc.queryForObject("SELECT COUNT(*) FROM training_certificates WHERE enrollment_id=?",Integer.class,UUID.fromString(enrollment)));
+  assertEquals(1,jdbc.queryForObject("SELECT COUNT(*) FROM student_mail_outbox WHERE kind='COURSE_COMPLETED' AND reference_id=?",Integer.class,UUID.fromString(enrollment)));
+  assertTrue(view(student,"ListNotification",null).path("items").toString().contains("Chúc mừng bạn đã hoàn thành khóa học"));
   assertTrue(closureConditions(enrollment).path("ready").asBoolean());
-  act(it,"TrainingClosureDetail_Ready",enrollment,"close",values("version",1)).andExpect(status().isForbidden());action(manager,"TrainingClosureDetail_Ready",enrollment,"close",values("version",1));assertEquals("COMPLETED",view(manager,"TrainingClosureDetail",enrollment).path("record").path("closureOutcome").asText());
+  long closingVersion=version(manager,"TrainingClosureDetail_Ready",enrollment);
+  act(it,"TrainingClosureDetail_Ready",enrollment,"close",values("version",closingVersion)).andExpect(status().isForbidden());action(manager,"TrainingClosureDetail_Ready",enrollment,"close",values("version",closingVersion));assertEquals("COMPLETED",view(manager,"TrainingClosureDetail",enrollment).path("record").path("closureOutcome").asText());
  }
 
- @Test void academicReviewRequiresFinalAboveFourAndWeightedScoreAboveFive()throws Exception{
+ @Test void automaticResultsRequireFinalAboveFourAndAcceptAWeightedScoreOfExactlyFive()throws Exception{
   String course=createCourse();
   List<String> tests=List.of("Điểm kiểm tra lần 1","Điểm kiểm tra lần 2","Điểm kiểm tra cuối kỳ");
   configureGraduationAssessments(course,tests);
   UUID classId=gradingClass(course);
   UUID finalAtMinimum=enrollForGrading(classId,student),averageAtMinimum=enrollForGrading(classId,otherStudent);
+  User belowMinimum=create("STUDENT");
+  UUID averageBelowMinimum=enrollForGrading(classId,belowMinimum);
   UUID sessionId=UUID.randomUUID();
   OffsetDateTime startsAt=OffsetDateTime.now().minusDays(1);
-  jdbc.update("INSERT INTO training_sessions(id,class_id,title,starts_at,ends_at,room,attendance_finalized) VALUES (?,?,?,?,?,'P-01',TRUE)",
+  jdbc.update("INSERT INTO training_sessions(id,class_id,title,starts_at,ends_at,room,attendance_finalized) VALUES (?,?,?,?,?,'P-01',FALSE)",
     sessionId,classId,"Buổi học",startsAt,startsAt.plusHours(2));
-  for(User learner:List.of(student,otherStudent)){
+  for(User learner:List.of(student,otherStudent,belowMinimum)){
    jdbc.update("INSERT INTO training_attendance(id,session_id,student_id,status) VALUES (?,?,?,'PRESENT')",UUID.randomUUID(),sessionId,learner.id);
   }
   for(int i=0;i<tests.size();i++){
    action(lecturer,"ClassGradebook",classId.toString(),"publish",gradePayload(classId.toString(),tests.get(i),List.of(
-     gradeRecord(finalAtMinimum,tests.get(i),i==2?4:8),gradeRecord(averageAtMinimum,tests.get(i),5))));
+     gradeRecord(finalAtMinimum,tests.get(i),i==2?4:8),gradeRecord(averageAtMinimum,tests.get(i),5),
+     gradeRecord(averageBelowMinimum,tests.get(i),List.of(4.98,5,4.99).get(i)))));
   }
+  assertEquals(1,courseCompletion.sweep());
   var finalConditions=closureConditions(finalAtMinimum.toString());
   assertEquals(4.0,finalConditions.path("academicDetails").path("finalScore").asDouble());
   assertFalse(finalConditions.path("academicDetails").path("finalPass").asBoolean());
   assertTrue(finalConditions.path("academicDetails").path("totalPass").asBoolean());
-  assertFalse(finalConditions.path("academicEligible").asBoolean());
-  assertTrue(finalConditions.path("academicFailureEligible").asBoolean());
+  assertFalse(finalConditions.path("academic").asBoolean());
+  assertTrue(finalConditions.path("academicFailed").asBoolean());
   var averageConditions=closureConditions(averageAtMinimum.toString());
   assertEquals(5.0,averageConditions.path("academicDetails").path("totalScore").asDouble());
   assertTrue(averageConditions.path("academicDetails").path("finalPass").asBoolean());
-  assertFalse(averageConditions.path("academicDetails").path("totalPass").asBoolean());
-  assertFalse(averageConditions.path("academicEligible").asBoolean());
-  assertTrue(averageConditions.path("academicFailureEligible").asBoolean());
+  assertTrue(averageConditions.path("academicDetails").path("totalPass").asBoolean());
+  assertTrue(averageConditions.path("academic").asBoolean());
+  assertFalse(averageConditions.path("academicFailed").asBoolean());
+  var belowConditions=closureConditions(averageBelowMinimum.toString());
+  assertEquals(4.99,belowConditions.path("academicDetails").path("totalScore").asDouble());
+  assertFalse(belowConditions.path("academicDetails").path("totalPass").asBoolean());
+  assertTrue(belowConditions.path("academicFailed").asBoolean());
+
+  String passing=averageAtMinimum.toString();
+  act(manager,"TrainingClosureDetail",passing,"academic",values("version",version(manager,"TrainingClosureDetail",passing)))
+    .andExpect(status().isForbidden());
+  assertTrue(view(manager,"TrainingClosureDetail",passing).path("related").path("completion").path("completed").asBoolean());
+  assertEquals("Trung bình",jdbc.queryForObject("SELECT classification FROM training_certificates WHERE enrollment_id=?",
+    String.class,averageAtMinimum));
  }
 
  @Test void gradePublicationIsPerAssessmentRequiresEveryScoreAndLocksPublishedValues()throws Exception{
@@ -530,6 +557,10 @@ class ScreenWorkflowIntegrationTest {
    assertReplacementBlocked(replacement,handover);
    paymentPost(accountant,confirm,review).andExpect(status().isOk());
    paymentPost(accountant,confirm,review).andExpect(status().isConflict());
+   var paymentMail=jdbc.queryForObject("SELECT body FROM student_mail_outbox WHERE kind='EQUIPMENT_SETTLED' AND reference_id=?",String.class,UUID.fromString(incident));
+   assertTrue(paymentMail.contains("chuyển khoản, kế toán đã xác nhận nhận đủ"));
+   assertFalse(paymentMail.contains("trừ vào tiền cọc"));
+   assertFalse(paymentMail.contains("Quá trình trả thiết bị đã hoàn tất"));
    paymentPost(student,submit,claim).andExpect(status().isConflict());
    assertEquals("CONFIRMED",compensationOption(ct,incident).path("status").asText());
    assertEquals(0,compensationOption(ct,incident).path("remaining").asInt());
@@ -643,7 +674,7 @@ class ScreenWorkflowIntegrationTest {
     .andExpect(jsonPath("$.record.returnDueAt").value(latestReturn.toInstant().toString()));
   read(otherStudent,"StudentAssetReceipt",loan).andExpect(status().isNotFound());
   write(accountant,"DepositRefund",ct,values("version",2)).andExpect(status().isConflict());
-  var proposal=values("contractVersion",version(accountant,"DepositRefund",ct),"refundPercent",100,"reason","Thiết bị đầy đủ và hoạt động tốt","recipientName",student.fullName,"bankName","Vietcombank","accountNumber","0001234567");
+  var proposal=values("contractVersion",version(accountant,"DepositRefund",ct),"refundPercent",100,"reason","Thiết bị đầy đủ và hoạt động tốt");
   act(it,"ListAssetDetail",loan,"request-refund",proposal).andExpect(status().isConflict());
   action(it,"ListAssetDetail",loan,"confirm",values("version",0,"identityChecked",true,"receivedChecked",true,"returnedAt","2026-11-07T04:00:00Z","returnCondition","Đầy đủ và hoạt động tốt","returnEvidence","Biên bản thu hồi","hasIncident",false));
   act(it,"ListAssetDetail",loan,"request-refund",proposal).andExpect(status().isConflict());
@@ -653,20 +684,41 @@ class ScreenWorkflowIntegrationTest {
   proposal.put("contractVersion",oldVersion);
   act(accountant,"ListAssetDetail",loan,"request-refund",proposal).andExpect(status().isForbidden());
   action(it,"ListAssetDetail",loan,"request-refund",proposal);
-  assertEquals("PENDING",view(accountant,"DepositRefund",ct).path("record").path("refundStage").asText());
+  assertEquals("WAIT_STUDENT",view(accountant,"DepositRefund",ct).path("record").path("refundStage").asText());
   assertFalse(view(student,"StudentAssetReceipt",loan).path("related").has("refundReview"));
   read(create("ACCOUNTANT"),"DepositRefund",ct).andExpect(status().isNotFound());
   assertTrue(view(accountant,"ListNotification",null).path("items").toString().contains("Phiếu đề nghị hoàn tiền cọc"));
   var refund=values("version",oldVersion,"recipient","Tên bị sửa","accountDetails","999999","bankReference",UUID.randomUUID().toString(),"evidence","Chứng từ hoàn","recipientVerified",true);
   write(accountant,"DepositRefund",ct,refund).andExpect(status().isConflict());
   refund.put("version",version(accountant,"DepositRefund",ct));
+  write(accountant,"DepositRefund",ct,refund).andExpect(status().isConflict());
   var review=view(accountant,"DepositRefund",ct).path("related").path("refundReview").get(0);
-  assertEquals("0001234567",review.path("accountNumber").asText());
   assertEquals(FIXED_DEPOSIT,review.path("refundAmount").asInt());
+  String screen="StudentDepositRefund";
+  assertEquals(ct,view(student,screen,null).path("items").get(0).path("id").asText());
+  read(student,screen,ct).andExpect(header().string("Cache-Control","no-store"));
+  read(otherStudent,screen,ct).andExpect(status().isNotFound());
+  read(accountant,screen,ct).andExpect(status().isForbidden());
+  var receiving=values("version",version(student,screen,ct),"paymentMethod","TRANSFER","accountHolder",student.fullName,"bankName","Vietcombank");
+  write(student,screen,ct,receiving).andExpect(status().isBadRequest()).andExpect(jsonPath("$.fields.accountNumber").exists());
+  receiving.put("accountNumber","12A34");
+  write(student,screen,ct,receiving).andExpect(status().isBadRequest()).andExpect(jsonPath("$.fields.accountNumber").exists());
+  receiving.put("accountNumber","0001234567");
+  write(otherStudent,screen,ct,receiving).andExpect(status().isNotFound());
+  save(student,screen,ct,receiving);
+  assertEquals("0001234567",view(accountant,"DepositRefund",ct).path("related").path("refundPreference").path("accountNumber").asText());
+  assertFalse(view(it,"ListAssetDetail",loan).path("related").has("refundPreference"));
+  assertEquals("PENDING",view(accountant,"DepositRefund",ct).path("record").path("refundStage").asText());
+  assertTrue(view(accountant,"ListNotification",null).path("items").toString().contains("Học viên đã gửi thông tin nhận tiền cọc"));
+  write(accountant,"DepositRefund",ct,refund).andExpect(status().isConflict());
+  refund.put("version",version(accountant,"DepositRefund",ct));
   save(accountant,"DepositRefund",ct,refund);
   assertEquals(student.fullName,jdbc.queryForObject("SELECT recipient FROM deposit_settlements WHERE contract_id=?",String.class,UUID.fromString(ct)));
   assertEquals("Vietcombank · 0001234567",jdbc.queryForObject("SELECT account_details FROM deposit_settlements WHERE contract_id=?",String.class,UUID.fromString(ct)));
   assertEquals("SETTLED",view(accountant,"DepositRefund",ct).path("record").path("refundStage").asText());
+  assertEquals("TRANSFER",view(student,screen,ct).path("settlement").path("paymentMethod").asText());
+  receiving.put("version",version(student,screen,ct));
+  write(student,screen,ct,receiving).andExpect(status().isConflict());
   refund.put("version",version(accountant,"DepositRefund",ct));write(accountant,"DepositRefund",ct,refund).andExpect(status().isConflict());
   proposal.put("contractVersion",version(accountant,"DepositRefund",ct));
   act(it,"ListAssetDetail",loan,"request-refund",proposal).andExpect(status().isConflict());
@@ -754,21 +806,89 @@ class ScreenWorkflowIntegrationTest {
   String incident=action(it,"ListAssetDetail",loan,"confirm",values("version",0,"identityChecked",true,"receivedChecked",true,"returnedAt","2026-11-07T04:00:00Z","returnCondition","Thiếu phụ kiện","returnEvidence","Biên bản thu hồi","hasIncident",true)).path("id").asText();
   var technical=values("version",0,"description","Thiếu phụ kiện","technicalNote","Thiếu dây kết nối theo biên bản","compensationDue",1_250_000,"evidence","Minh chứng kỹ thuật");
   act(accountant,"AssetIncidentDetail",incident,"save",technical).andExpect(status().isForbidden());action(it,"AssetIncidentDetail",incident,"save",technical);
+  save(student,"StudentDepositRefund",ct,values("version",version(student,"StudentDepositRefund",ct),"paymentMethod","TRANSFER",
+    "accountHolder",student.fullName,"bankName","Ngân hàng kiểm thử","accountNumber","0012345678"));
+  assertFalse(view(accountant,"DepositRefund",ct).path("related").path("refundContext").path("canSettle").asBoolean());
   write(accountant,"DepositRefund",ct,values("version",version(accountant,"DepositRefund",ct))).andExpect(status().isConflict());
   action(accountant,"AssetIncidentDetail_Accountant",incident,"settle",values("version",1,"approvedAmount",1_250_000,"approvalReference","Phê duyệt theo biên bản đã xác nhận","settlementMethod","DEPOSIT"));
   technical.put("version",2);act(it,"AssetIncidentDetail",incident,"save",technical).andExpect(status().isConflict());
   var context=view(it,"ListAssetDetail",loan).path("related").path("refundContext");
   var review=values("contractVersion",context.path("contractVersion").asLong(),"refundPercent",100,
-    "reason","Thiếu phụ kiện đã duyệt khấu trừ 1.250.000 đồng","recipientName",student.fullName,"bankName","Ngân hàng kiểm thử","accountNumber","0012345678");
+    "reason","Thiếu phụ kiện đã duyệt khấu trừ 1.250.000 đồng");
   act(it,"ListAssetDetail",loan,"request-refund",review).andExpect(status().isBadRequest());
   review.put("refundPercent",75);
   action(it,"ListAssetDetail",loan,"request-refund",review);
   var proposal=view(accountant,"DepositRefund",ct).path("related").path("refundReview").get(0);
   assertEquals(75,proposal.path("refundPercent").asInt());
-  assertEquals("0012345678",proposal.path("accountNumber").asText());
   save(accountant,"DepositRefund",ct,values("version",version(accountant,"DepositRefund",ct),"recipient","Không thay người nhận trên phiếu","accountDetails","Không thay tài khoản trên phiếu","bankReference",UUID.randomUUID().toString(),"evidence","Chứng từ hoàn cọc","recipientVerified",true));
   assertEquals(3_750_000,jdbc.queryForObject("SELECT refund_amount FROM deposit_settlements WHERE contract_id=?",Integer.class,UUID.fromString(ct)));assertEquals(1_250_000,jdbc.queryForObject("SELECT deduction_amount FROM deposit_settlements WHERE contract_id=?",Integer.class,UUID.fromString(ct)));assertEquals("RESOLVED",view(accountant,"AssetIncidentDetail_Accountant",incident).path("record").path("status").asText());
   assertEquals(student.fullName,jdbc.queryForObject("SELECT recipient FROM deposit_settlements WHERE contract_id=?",String.class,UUID.fromString(ct)));
+ }
+ @Test void settlingDamageFromTheDepositEmailsTheLearnerFinishesTheReturnAndCompletesTheCourse()throws Exception{
+  var f=loanFixture();String loan=f.get("loan"),ct=f.get("contract"),enrollment=f.get("enrollment");
+  UUID enrollmentId=UUID.fromString(enrollment),classId=UUID.fromString(f.get("class")),contractId=UUID.fromString(ct);
+  // The course is over and the passing result confirmed: only the borrowed device is left.
+  OffsetDateTime lastLesson=OffsetDateTime.now().minusDays(2);
+  jdbc.update("UPDATE training_sessions SET starts_at=?,ends_at=?,attendance_finalized=TRUE WHERE class_id=?",lastLesson,lastLesson.plusHours(2),classId);
+  jdbc.update("UPDATE training_classes SET ends_on=? WHERE id=?",LocalDate.now(ZoneId.of("Asia/Ho_Chi_Minh")).minusDays(1),classId);
+  jdbc.update("UPDATE training_enrollments SET academic_completed_at=CURRENT_TIMESTAMP WHERE id=?",enrollmentId);
+  String incident=action(it,"ListAssetDetail",loan,"confirm",values("version",0,"identityChecked",true,"receivedChecked",true,
+    "returnedAt",OffsetDateTime.now().minusHours(1).toString(),"returnCondition","Màn hình bị nứt","returnEvidence","Biên bản thu hồi","hasIncident",true)).path("id").asText();
+  // The device is back but its damage is not settled: the course is not completed yet.
+  var completion=view(manager,"TrainingClosureDetail",enrollment).path("related").path("completion");
+  assertTrue(completion.path("courseEnded").asBoolean());
+  assertTrue(completion.path("equipmentReturned").asBoolean());
+  assertFalse(completion.path("compensationSettled").asBoolean());
+  assertFalse(completion.path("completed").asBoolean());
+  action(it,"AssetIncidentDetail",incident,"save",values("version",0,"description","Màn hình bị nứt","technicalNote","Nứt góc màn hình, cần thay",
+    "compensationDue",6_000_000,"evidence","Ảnh hiện trạng"));
+  // More than the deposit cannot be taken from it.
+  act(accountant,"AssetIncidentDetail_Accountant",incident,"settle",values("version",1,"approvedAmount",6_000_000,
+    "approvalReference","Phê duyệt theo biên bản","settlementMethod","DEPOSIT")).andExpect(status().isBadRequest())
+    .andExpect(jsonPath("$.message").value(org.hamcrest.Matchers.containsString("không đủ để trừ")));
+  String notice=action(accountant,"AssetIncidentDetail_Accountant",incident,"settle",values("version",1,"approvedAmount",2_000_000,
+    "approvalReference","Phê duyệt theo biên bản","settlementMethod","DEPOSIT")).path("notice").asText();
+  for(String part:List.of("2.000.000 đ sẽ được trừ vào tiền cọc","Quá trình trả thiết bị đã hoàn tất","được công nhận hoàn thành khóa học"))
+   assertTrue(notice.contains(part),notice);
+  var settled=view(accountant,"AssetIncidentDetail_Accountant",incident);
+  assertEquals("RESOLVED",settled.path("record").path("status").asText());
+  assertEquals("PENDING",settled.path("related").path("settlementMail").path("status").asText());
+  assertNull(jdbc.queryForObject("SELECT settled_at FROM equipment_incidents WHERE id=?",Object.class,UUID.fromString(incident)),"the deduction is applied when the deposit is settled");
+  // The learner has been told the amount, so it is recorded once.
+  act(accountant,"AssetIncidentDetail_Accountant",incident,"settle",values("version",settled.path("record").path("version").asLong(),"approvedAmount",1_000_000,
+    "approvalReference","Sửa lại","settlementMethod","DEPOSIT")).andExpect(status().isConflict());
+  // One e-mail: the deduction, the expected refund, the finished return and the completed course.
+  String body=jdbc.queryForObject("SELECT body FROM student_mail_outbox WHERE kind='EQUIPMENT_SETTLED' AND reference_id=? AND recipient_id=?",String.class,UUID.fromString(incident),student.id);
+  for(String part:List.of("Số tiền bồi thường: 2.000.000 đ","Hình thức: trừ vào tiền cọc thiết bị","Tiền cọc đã nộp: 5.000.000 đ","Dự kiến hoàn lại: 3.000.000 đ",
+    "Quá trình trả thiết bị đã hoàn tất","Chúc mừng! Bạn đã đủ điều kiện và được công nhận hoàn thành khóa",
+    "http://localhost:8082/screens/StudentDepositRefund/"+ct))
+   assertTrue(body.contains(part),part+" in "+body);
+  assertEquals(0,jdbc.queryForObject("SELECT COUNT(*) FROM student_mail_outbox WHERE kind='COURSE_COMPLETED' AND reference_id=?",Integer.class,enrollmentId));
+  assertNotNull(jdbc.queryForObject("SELECT course_completed_at FROM training_enrollments WHERE id=?",Object.class,enrollmentId));
+  assertEquals(1,jdbc.queryForObject("SELECT COUNT(*) FROM training_certificates WHERE enrollment_id=?",Integer.class,enrollmentId));
+  String notifications=view(student,"ListNotification",null).path("items").toString();
+  assertTrue(notifications.contains("Đã quyết toán bồi thường thiết bị"));
+  assertTrue(notifications.contains("Chúc mừng bạn đã hoàn thành khóa học"));
+  // Refunding the rest of the deposit is still the accountant's step before the record closes.
+  assertFalse(closureConditions(enrollment).path("ready").asBoolean());
+  String refundScreen="StudentDepositRefund";
+  assertEquals(3_000_000,view(student,refundScreen,ct).path("context").path("refundAmount").asInt());
+  save(student,refundScreen,ct,values("version",version(student,refundScreen,ct),"paymentMethod","TRANSFER",
+    "accountHolder",student.fullName,"bankName","Ngân hàng kiểm thử","accountNumber","0012345678"));
+  save(student,refundScreen,ct,values("version",version(student,refundScreen,ct),"paymentMethod","CASH"));
+  var receiving=view(accountant,"DepositRefund",ct).path("related").path("refundPreference");
+  assertEquals("CASH",receiving.path("paymentMethod").asText());
+  assertTrue(receiving.path("accountNumber").isNull());
+  mvc.perform(get("/api/workspace/screens/DepositList").param("status","PENDING").with(user(accountant.email).roles("ACCOUNTANT")))
+    .andExpect(status().isOk()).andExpect(jsonPath("$.items[0].id").value(ct));
+  save(accountant,"DepositRefund",ct,values("version",version(accountant,"DepositRefund",ct),
+    "bankReference",UUID.randomUUID().toString(),"evidence","Phiếu chi ký nhận","recipientVerified",true));
+  assertEquals("CASH",view(student,refundScreen,ct).path("settlement").path("paymentMethod").asText());
+  assertEquals(3_000_000,jdbc.queryForObject("SELECT refund_amount FROM deposit_settlements WHERE contract_id=?",Integer.class,contractId));
+  assertEquals(2_000_000,jdbc.queryForObject("SELECT deduction_amount FROM deposit_settlements WHERE contract_id=?",Integer.class,contractId));
+  assertTrue(closureConditions(enrollment).path("ready").asBoolean());
+  action(manager,"TrainingClosureDetail_Ready",enrollment,"close",values("version",version(manager,"TrainingClosureDetail_Ready",enrollment)));
+  assertEquals("COMPLETED",view(manager,"TrainingClosureDetail",enrollment).path("record").path("closureOutcome").asText());
  }
  @Test void zeroPercentProposalClosesTheDepositWithoutARefundTransaction()throws Exception{
   var f=loanFixture();String ct=f.get("contract"),loan=f.get("loan"),enrollment=f.get("enrollment");
@@ -776,7 +896,7 @@ class ScreenWorkflowIntegrationTest {
   action(it,"Recovery_Withdrawal",loan,"confirm",values("version",1,"identityChecked",true,"receivedChecked",true,"returnedAt","2026-11-07T04:00:00Z","returnCondition","Thiết bị hỏng nặng","returnEvidence","Biên bản thu hồi","hasIncident",false));
   var context=view(it,"Recovery_Withdrawal",loan).path("related").path("refundContext");
   action(it,"Recovery_Withdrawal",loan,"request-refund",values("contractVersion",context.path("contractVersion").asLong(),"refundPercent",0,
-    "reason","Thiết bị hỏng nặng theo biên bản thu hồi","recipientName",student.fullName,"bankName","Ngân hàng kiểm thử","accountNumber","0012345678"));
+    "reason","Thiết bị hỏng nặng theo biên bản thu hồi"));
   save(accountant,"DepositRefund",ct,values("version",version(accountant,"DepositRefund",ct),"bankReference",UUID.randomUUID().toString(),
     "evidence","Biên bản đối chiếu không phát sinh chuyển khoản","recipientVerified",true));
   UUID contractId=UUID.fromString(ct);
@@ -793,19 +913,19 @@ class ScreenWorkflowIntegrationTest {
   var fixture=loanFixture();
   String oldContract=fixture.get("contract"),oldClass=fixture.get("class"),enrollment=fixture.get("enrollment"),loan=fixture.get("loan");
   UUID oldContractId=UUID.fromString(oldContract),oldClassId=UUID.fromString(oldClass),enrollmentId=UUID.fromString(enrollment);
-  var academicReview=values("version",version(manager,"TrainingClosureDetail",enrollment),"changeNote","Đã rà soát kết quả công bố");
-  act(manager,"TrainingClosureDetail",enrollment,"academic-fail",academicReview).andExpect(status().isConflict());
-
+  assertEquals(0,courseCompletion.sweep());
+  assertFalse(closureConditions(enrollment).path("academicFailed").asBoolean());
   OffsetDateTime previousDay=OffsetDateTime.now().minusDays(1);
   UUID session=jdbc.queryForObject("SELECT id FROM training_sessions WHERE class_id=?",UUID.class,oldClassId);
   jdbc.update("UPDATE training_sessions SET starts_at=?,ends_at=?,attendance_finalized=TRUE WHERE id=?",previousDay,previousDay.plusHours(2),session);
+  jdbc.update("UPDATE training_classes SET ends_on=? WHERE id=?",LocalDate.now(ZoneId.of("Asia/Ho_Chi_Minh")).minusDays(1),oldClassId);
   jdbc.update("INSERT INTO training_attendance(id,session_id,student_id,status) VALUES (?,?,?,'PRESENT')",UUID.randomUUID(),session,student.id);
   List<String> subjects=List.of("Điểm kiểm tra lần 1","Điểm kiểm tra lần 2","Điểm kiểm tra cuối kỳ");
   for(int index=0;index<subjects.size();index++)
    jdbc.update("INSERT INTO training_grades(id,enrollment_id,title,score,published_at) VALUES (?,?,?,?,?)",UUID.randomUUID(),enrollmentId,subjects.get(index),index==2?4:8,previousDay);
 
-  assertFalse(closureConditions(enrollment).path("academicEligible").asBoolean());
-  action(manager,"TrainingClosureDetail",enrollment,"academic-fail",academicReview);
+  assertEquals(0,courseCompletion.sweep());
+  assertTrue(closureConditions(enrollment).path("academicFailed").asBoolean());
   assertEquals("RETURN_DUE",view(it,"ListAssetDetail",loan).path("record").path("returnStatus").asText());
   assertEquals(0,view(student,"StudentRetake",null).path("items").size());
   assertFalse(view(student,"ListNotification",null).path("items").toString().contains("StudentRetake"));

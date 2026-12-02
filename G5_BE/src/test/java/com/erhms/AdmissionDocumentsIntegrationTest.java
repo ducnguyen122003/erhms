@@ -71,7 +71,7 @@ class AdmissionDocumentsIntegrationTest {
         var groups=new LinkedHashMap<String,List<String>>();
         for(var document:detail().path("related").path("documents"))groups.computeIfAbsent(document.path("documentType").asText(),key->new ArrayList<>()).add(document.path("fileId").asText());
         boolean supplemented=false;
-        for(String type:List.of("IDENTITY_CARD","CURRICULUM_VITAE","BIRTH_CERTIFICATE","ID_PHOTO","APPLICATION_FORM"))if(!groups.containsKey(type)){groups.put(type,List.of(pdf(hr,type+".pdf").path("id").asText()));supplemented=true;}
+        for(String type:List.of("IDENTITY_CARD","BIRTH_CERTIFICATE","CURRICULUM_VITAE","ID_PHOTO","HEALTH_CERTIFICATE","HIGH_SCHOOL_DIPLOMA"))if(!groups.containsKey(type)){groups.put(type,List.of(pdf(hr,type+".pdf").path("id").asText()));supplemented=true;}
         if(supplemented){var documents=new ArrayList<Map<String,Object>>();for(var group:groups.entrySet())documents.add(Map.of("type",group.getKey(),"files",group.getValue()));update(hr,revision(documents)).andExpect(status().isOk());}
         jdbc.update("UPDATE consultation_registrations SET enrollment_course=? WHERE id=?","Sửa chữa máy tính Laptop chuyên nghiệp",admission);
         mvc.perform(post("/api/workspace/screens/ListAdmissionEnrollment/new/actions/forward-profiles").with(user(hr.email).roles("HR")).with(csrf()).contentType("application/json").content(json.writeValueAsString(Map.of("admissions",List.of(Map.of("id",admission.toString(),"version",detail().path("record").path("version").asLong())))))).andExpect(status().isOk());
@@ -94,9 +94,9 @@ class AdmissionDocumentsIntegrationTest {
         assertTrue(detail.path("related").path("history").get(0).path("content").asText().contains("Đã đối chiếu bản gốc"));
         completeAndForward();
         mvc.perform(get("/api/workspace/student-accounts").param("q",email).with(user(manager.email).roles("MANAGER")))
-                .andExpect(status().isOk()).andExpect(jsonPath("$.items[0].profileDocuments.length()").value(6));
+                .andExpect(status().isOk()).andExpect(jsonPath("$.items[0].profileDocuments.length()").value(7));
         mvc.perform(get("/api/workspace/screens/AddTrainingContract").with(user(manager.email).roles("MANAGER")))
-                .andExpect(status().isOk()).andExpect(jsonPath("$.options.admissions[0].profileDocuments.length()").value(6));
+                .andExpect(status().isOk()).andExpect(jsonPath("$.options.admissions[0].profileDocuments.length()").value(7));
         for(String file:List.of(front,back,birth))download(manager,file).andExpect(status().isOk()).andExpect(content().bytes(PDF));
         download(student,back).andExpect(status().isNotFound());download(otherHr,birth).andExpect(status().isNotFound());
         submit(hr,input(List.of(group("IDENTITY_CARD",front)))).andExpect(status().isConflict());
@@ -170,7 +170,7 @@ class AdmissionDocumentsIntegrationTest {
         UUID course=UUID.randomUUID();jdbc.update("INSERT INTO training_courses(id,code,name,profession,duration_months,total_sessions,tuition_fee,objectives,status,manager_id,class_capacity) VALUES (?,?,?,'Điện',3,20,1000,'Training','OPEN',?,20)",course,course.toString(),"Sửa chữa máy tính Laptop chuyên nghiệp",manager.id);
         var contractInput=ClassPlanTestFixtures.withClass(jdbc,manager.id,Map.of("consultationId",admission.toString(),"courseId",course.toString(),"startsOn","2026-12-20","paymentDueOn","2026-12-19","tuitionDue",1000,"depositDue",0,"terms","Điều khoản"));
         String contract=body(mvc.perform(post("/api/workspace/screens/AddTrainingContract").with(user(manager.email).roles("MANAGER")).with(csrf()).contentType("application/json").content(json.writeValueAsString(contractInput))).andExpect(status().isOk()).andReturn()).path("id").asText();
-        mvc.perform(get("/api/workspace/screens/TrainingContractDetail/"+contract).with(user(manager.email).roles("MANAGER"))).andExpect(status().isOk()).andExpect(jsonPath("$.related.documents.length()").value(6));
+        mvc.perform(get("/api/workspace/screens/TrainingContractDetail/"+contract).with(user(manager.email).roles("MANAGER"))).andExpect(status().isOk()).andExpect(jsonPath("$.related.documents.length()").value(7));
         download(manager,second).andExpect(status().isOk());download(actor("MANAGER"),second).andExpect(status().isNotFound());
         String supplement=pdf(hr,"bo-sung.pdf").path("id").asText();
         update(hr,revision(List.of(group("CURRICULUM_VITAE",first,second),group("BIRTH_CERTIFICATE",supplement)))).andExpect(status().isOk());
@@ -184,7 +184,7 @@ class AdmissionDocumentsIntegrationTest {
         submit(hr,input(List.of(group("IDENTITY_CARD",identity)))).andExpect(status().isOk());
         String submitted=detail().path("record").path("profileSubmittedAt").asText();
         var groups=new ArrayList<Map<String,Object>>();groups.add(group("IDENTITY_CARD",identity));
-        for(String type:List.of("CURRICULUM_VITAE","BIRTH_CERTIFICATE","ID_PHOTO","APPLICATION_FORM"))groups.add(group(type,pdf(hr,type+".pdf").path("id").asText()));
+        for(String type:List.of("BIRTH_CERTIFICATE","CURRICULUM_VITAE","ID_PHOTO","HEALTH_CERTIFICATE","HIGH_SCHOOL_DIPLOMA"))groups.add(group(type,pdf(hr,type+".pdf").path("id").asText()));
         update(hr,revision(groups)).andExpect(status().isOk());
         assertEquals("DOCUMENTS_COMPLETE",detail().path("record").path("documentStatus").asText());
         assertFalse(detail().path("canConsult").asBoolean());assertTrue(detail().path("canEditProfile").asBoolean());
@@ -192,7 +192,7 @@ class AdmissionDocumentsIntegrationTest {
         mvc.perform(get("/api/workspace/screens/ListAdmissionApplication").param("q",email).param("status","DOCUMENTS_INCOMPLETE").with(user(hr.email).roles("HR"))).andExpect(status().isOk()).andExpect(jsonPath("$.total").value(0));
         completeAndForward();
         String replacement=pdf(hr,"cccd-moi.pdf").path("id").asText();groups.set(0,group("IDENTITY_CARD",replacement));
-        update(hr,revision(groups)).andExpect(status().isOk());assertEquals(5,detail().path("related").path("documents").size());
+        update(hr,revision(groups)).andExpect(status().isOk());assertEquals(6,detail().path("related").path("documents").size());
         download(manager,replacement).andExpect(status().isOk());download(manager,identity).andExpect(status().isNotFound());
         groups.removeIf(group->group.get("type").equals("ID_PHOTO"));
         update(hr,revision(groups)).andExpect(status().isOk());assertEquals("DOCUMENTS_INCOMPLETE",detail().path("record").path("documentStatus").asText());
@@ -240,5 +240,25 @@ class AdmissionDocumentsIntegrationTest {
         var view=detail();assertEquals("PROFILE_CREATED",view.path("record").path("status").asText());
         assertEquals(student.id.longValue(),view.path("record").path("profileStudentId").asLong());assertTrue(users.findById(student.id).isPresent());
         assertEquals("DOCUMENTS_INCOMPLETE",view.path("record").path("documentStatus").asText());assertFalse(view.path("canConsult").asBoolean());
+    }
+
+    @Test void theFormerApplicationFormIsKeptOnOlderFilesButNeverAcceptedAgain()throws Exception {
+        String identity=pdf(hr,"cccd.pdf").path("id").asText(),form=pdf(hr,"don-xin.pdf").path("id").asText();
+        submit(hr,input(List.of(group("IDENTITY_CARD",identity),group("APPLICATION_FORM",form)))).andExpect(status().isBadRequest());
+        submit(hr,input(List.of(group("IDENTITY_CARD",identity)))).andExpect(status().isOk());
+        // A file submitted before the change still carries the old application form.
+        jdbc.update("INSERT INTO admission_profile_documents(id,consultation_id,document_type,file_id,submitted_by,display_order) VALUES (?,?,'APPLICATION_FORM',?,?,1)",
+                UUID.randomUUID(),admission,UUID.fromString(form),hr.id);
+        var groups=new ArrayList<Map<String,Object>>(List.of(group("IDENTITY_CARD",identity),group("APPLICATION_FORM",form)));
+        for(String type:List.of("BIRTH_CERTIFICATE","CURRICULUM_VITAE","ID_PHOTO","HEALTH_CERTIFICATE","HIGH_SCHOOL_DIPLOMA"))groups.add(group(type,pdf(hr,type+".pdf").path("id").asText()));
+        update(hr,revision(groups)).andExpect(status().isOk());
+        assertEquals("DOCUMENTS_COMPLETE",detail().path("record").path("documentStatus").asText());
+        assertEquals(7,detail().path("related").path("documents").size());
+        groups.set(1,group("APPLICATION_FORM",form,pdf(hr,"don-xin-moi.pdf").path("id").asText()));
+        update(hr,revision(groups)).andExpect(status().isBadRequest());
+        // Without the six current papers, an old application form does not make the file complete.
+        groups.set(1,group("APPLICATION_FORM",form));groups.removeIf(group->group.get("type").equals("HEALTH_CERTIFICATE"));
+        update(hr,revision(groups)).andExpect(status().isOk());
+        assertEquals("DOCUMENTS_INCOMPLETE",detail().path("record").path("documentStatus").asText());
     }
 }

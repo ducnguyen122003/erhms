@@ -22,18 +22,26 @@ test('training contracts and student account provisioning lead the manager sideb
  assert.deepEqual(screenNavigation(user,grants(user.role)).slice(0,2).map(item=>item.code),['ListTrainingContract','ListStudentAccount']);
 });
 test('all enabled workspace and public screens have implementations',()=>{
- assert.equal(Object.keys(screens).length,135);
+ assert.equal(Object.keys(screens).length,136);
  let business=0,pages=0;
  for(const screen of Object.values(screens)){
   if(screen.code===screen.functionCode&&!screen.public&&screen.roles.length>0){assert.ok(fs.existsSync(new URL('../src/screens/pages/'+screen.code+'.jsx',import.meta.url)),screen.code);business++;}
   else if(screen.public&&screen.fe==='FE-03'){assert.ok(fs.existsSync(new URL('../src/screens/public/'+screen.code+'.jsx',import.meta.url)));pages++;}
   else assert.ok(screenPath(screen.code).startsWith('/'));
  }
- assert.equal(business,90);assert.equal(pages,10);
+ assert.equal(business,91);assert.equal(pages,10);
 });
 test('screen access matches the current seven role totals including public and shared screens',()=>{
- const totals=[35,33,30,42,41,50,28];
+ const totals=[35,33,31,42,41,50,28];
  roles.forEach((role,index)=>{const user={role,roleId:index+1};assert.equal(Object.keys(screens).filter(code=>canScreen(code,user,grants(role))).length,totals[index],role);});
+});
+test('the refund link opens the student contract and the menu requires the student refund grant',()=>{
+ const code='StudentDepositRefund',id='b1204aa1-2e67-4ec9-a705-6e686890a8a2';
+ const student={role:'STUDENT',roleId:3};
+ assert.equal(workspaceRoute(screenPath(code,id),student,[code]),'screen');
+ assert.equal(workspaceRoute(screenPath(code,id),student,[]),'forbidden');
+ assert.equal(workspaceRoute(screenPath(code,id),{role:'ACCOUNTANT',roleId:4},[code]),'forbidden');
+ assert.deepEqual(screenNavigation(student,[code]).map(item=>item.code),[code]);
 });
 test('IT intake pages share one menu entry and handover keeps its own entry',()=>{
  const support={role:'IT_SUPPORT',roleId:5},permissions=['ListEquipmentRequest_IT'];
