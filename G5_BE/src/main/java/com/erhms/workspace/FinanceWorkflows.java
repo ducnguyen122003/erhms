@@ -214,10 +214,8 @@ public class FinanceWorkflows {
         else if(!Set.of("SIGNED","ACTIVE","COMPLETED").contains(contract.get("status")))reason="Hợp đồng chưa đủ điều kiện quyết toán cọc";
         else if(d.count("SELECT COUNT(*) FROM equipment_loans WHERE returned_at IS NULL AND (contract_id=? OR (contract_id IS NULL AND student_id=?))",id,contract.get("studentId"))>0)
             reason="Chờ IT xác nhận thu hồi tất cả thiết bị";
-        else if(hasLoans&&(!"ACTIVE".equals(contract.get("status"))||d.count("""
-                SELECT COUNT(*) FROM training_enrollments WHERE contract_id=? AND closed_at IS NULL
-                  AND (academic_completed_at IS NOT NULL OR academic_failed_at IS NOT NULL OR status='WITHDRAWN')
-                """,id)==0))reason="Hồ sơ chưa có kết quả khóa học hoặc ghi nhận nghỉ giữa chừng";
+        else if(hasLoans&&(!"ACTIVE".equals(contract.get("status"))||!hasRefundAcademicOutcome(id)))
+            reason="Chờ kết quả khóa học hoặc ghi nhận nghỉ giữa chừng";
         else if(d.count("""
                 SELECT COUNT(*) FROM equipment_incidents i JOIN equipment_loans l ON l.id=i.loan_id
                 WHERE l.contract_id=? AND
@@ -241,6 +239,19 @@ public class FinanceWorkflows {
                 "contractVersion",contract.get("version"),"needsItReview",hasLoans,"settled",settled,
                 "refundAmount",refund,"canChoose",choiceReason.isEmpty(),"choiceReason",choiceReason);
     }
+
+    private boolean hasRefundAcademicOutcome(UUID contractId){
+        var enrollments=d.rows("""
+                SELECT e.id,e.class_id,e.student_id,e.status,e.academic_completed_at,e.academic_failed_at,cl.status AS class_status
+                FROM training_enrollments e JOIN training_classes cl ON cl.id=e.class_id
+                WHERE e.contract_id=? AND e.closed_at IS NULL
+                """,contractId);
+        return enrollments.stream().anyMatch(e->e.get("academicCompletedAt")!=null||e.get("academicFailedAt")!=null
+                ||"WITHDRAWN".equals(e.get("status"))
+                ||("ACTIVE".equals(e.get("status"))&&!"CANCELLED".equals(e.get("classStatus"))
+                    &&TrainingWorkflows.passesAcademicRequirements(training.academicDetails(e))));
+    }
+
     private BigDecimal approvedDepositOffsets(UUID contractId){
         return d.jdbc.queryForObject("""
                 SELECT COALESCE(SUM(i.approved_amount),0) FROM equipment_incidents i
@@ -362,6 +373,7 @@ public class FinanceWorkflows {
         if(contract.get("studentId") instanceof Number student)training.notify(student.longValue(),"Đã quyết toán tiền cọc",
                 "Kế toán đã ghi nhận quyết toán tiền cọc cho hợp đồng "+contract.get("code")+". Số tiền hoàn: "+refund.stripTrailingZeros().toPlainString()+" đ.",
                 STUDENT_REFUND_SCREEN,id,u);
-        d.jdbc.update("UPDATE training_contracts SET version=version+1 WHERE id=?",ct);return saved("DepositRefund",ct);
+        d.jdbc.update("UPDATE training_contracts SET version=version+1 WHERE id=?",ct);
+        return Map.of("screen","DepositRefund","id",ct.toString(),"notice","Đã xác nhận tất toán tiền cọc.");
     }
 }

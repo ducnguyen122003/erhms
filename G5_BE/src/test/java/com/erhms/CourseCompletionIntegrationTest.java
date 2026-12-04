@@ -54,7 +54,7 @@ class CourseCompletionIntegrationTest {
     @Autowired CourseCompletion completion;
 
     @Test
-    void completionWaitsForTheEndDateTheDeviceAndTheTuitionThenIssuesTheCertificateOnceAndEmailsTheLearner() throws Exception {
+    void completionBeforeTheLastLessonIssuesTheCertificateOnceAfterDeviceReturnAndTuitionPayment() throws Exception {
         var manager = actor("MANAGER", "Quản lý đào tạo");
         var learner = actor("STUDENT", "Trần Văn Hoàn");
         UUID classId = classroom(course(manager), actor("LECTURER", "Giảng viên"), manager, LocalDate.now(ZONE).plusDays(3));
@@ -62,28 +62,25 @@ class CourseCompletionIntegrationTest {
         UUID enrollment = enroll(classId, learner, contract);
         OffsetDateTime start = OffsetDateTime.now(ZONE).minusDays(6);
         for (int index = 0; index < 3; index++) attend(session(classId, start.plusDays(index)), learner);
+        UUID futureSession = session(classId, OffsetDateTime.now(ZONE).plusDays(2));
+        jdbc.update("UPDATE training_sessions SET attendance_finalized=FALSE WHERE id=?", futureSession);
         grades(enrollment, 7, 8, 9);
         UUID asset = UUID.randomUUID(), loan = UUID.randomUUID();
         jdbc.update("INSERT INTO equipment_assets(id,code,name,status) VALUES (?,?,?,'ASSIGNED')", asset, "TS-" + asset, "Bộ thực hành");
         jdbc.update("INSERT INTO equipment_loans(id,asset_id,student_id,class_id,contract_id) VALUES (?,?,?,?,?)",
                 loan, asset, learner.id, classId, contract);
 
-        // Passed, but the class end date is ahead, the device is out and the tuition unpaid.
+        // The device and unpaid tuition hold up completion even after the grades pass.
         var awaiting = item(body(read(learner, "/api/workspace/certificates")), enrollment);
         assertEquals("AWAITING", awaiting.path("state").asText());
         var conditions = awaiting.path("completion");
-        assertFalse(conditions.path("courseEnded").asBoolean());
-        assertEquals(LocalDate.now(ZONE).plusDays(3).toString(), conditions.path("endsOn").asText());
+        assertFalse(conditions.has("courseEnded"));
         assertTrue(conditions.path("academicPassed").asBoolean());
         assertFalse(conditions.path("equipmentReturned").asBoolean());
         assertEquals(1, conditions.path("outstandingEquipment").asInt());
         assertFalse(conditions.path("tuitionSettled").asBoolean());
         assertEquals(1000, conditions.path("tuitionOutstanding").asInt());
         assertTrue(conditions.path("compensationSettled").asBoolean());
-        assertEquals(0, completion.sweep());
-        assertNull(jdbc.queryForObject("SELECT academic_completed_at FROM training_enrollments WHERE id=?", Object.class, enrollment));
-
-        jdbc.update("UPDATE training_classes SET ends_on=? WHERE id=?", LocalDate.now(ZONE).minusDays(1), classId);
         assertEquals(0, completion.sweep(), "the result is recorded, but the loan and tuition remain outstanding");
         assertNotNull(jdbc.queryForObject("SELECT academic_completed_at FROM training_enrollments WHERE id=?", Object.class, enrollment));
         assertEquals("RETURN_DUE", jdbc.queryForObject("SELECT return_status FROM equipment_loans WHERE id=?", String.class, loan));
@@ -102,7 +99,8 @@ class CourseCompletionIntegrationTest {
                 Integer.class, learner.id));
         String body = jdbc.queryForObject("SELECT body FROM student_mail_outbox WHERE kind='COURSE_COMPLETED' AND reference_id=? AND recipient_id=?",
                 String.class, enrollment, learner.id);
-        for (String part : List.of("Chúc mừng bạn đã hoàn thành khóa Sửa chữa máy tính Laptop chuyên nghiệp", "✓ Thời gian khóa học đã kết thúc",
+        assertFalse(body.contains("Thời gian khóa học đã kết thúc"));
+        for (String part : List.of("Chúc mừng bạn đã hoàn thành khóa Sửa chữa máy tính Laptop chuyên nghiệp",
                 "✓ Điểm học phần đạt (điểm tổng kết 8,1)", "✓ Đã trả đủ thiết bị", "✓ Đã tất toán học phí và bồi thường thiết bị",
                 "Chứng chỉ số " + number, "http://localhost:8082/login"))
             assertTrue(body.contains(part), part + " in " + body);

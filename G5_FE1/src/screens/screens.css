@@ -22,3 +22,4 @@
 .equipment-request-stock{display:grid;gap:8px;font-size:12px;line-height:1.6}
 .equipment-request-stock p{margin:0}
 .equipment-request-stock button{justify-self:start}
+.deposit-settlement-heading{flex-wrap:wrap;margin-bottom:0}

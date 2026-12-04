@@ -220,6 +220,10 @@ class ScreenWorkflowIntegrationTest {
   assertEquals(2,view(student,"StudentResults",null).path("total").asInt());
   assertTrue(closureConditions(enrollment).path("academicDetails").path("finalScore").isNull());
   assertFalse(closureConditions(enrollment).path("academic").asBoolean());
+  UUID asset=UUID.randomUUID(),loan=UUID.randomUUID();
+  jdbc.update("INSERT INTO equipment_assets(id,code,name,status) VALUES (?,?,?,'ASSIGNED')",asset,"TS-"+asset,"Thiết bị thực hành");
+  jdbc.update("INSERT INTO equipment_loans(id,asset_id,student_id,class_id,contract_id) VALUES (?,?,?,?,?)",loan,asset,student.id,classId,UUID.fromString(ct));
+
   publishSavedAssessment(cl,tests.get(2));
   assertEquals(3,view(student,"StudentResults",null).path("total").asInt());
   assertEquals(0,view(otherStudent,"StudentResults",null).path("total").asInt());
@@ -232,7 +236,7 @@ class ScreenWorkflowIntegrationTest {
   assertTrue(details.path("finalPass").asBoolean());
   assertTrue(details.path("totalPass").asBoolean());
   assertEquals(0,courseCompletion.sweep());
-  assertFalse(closureConditions(enrollment).path("academic").asBoolean());
+  assertTrue(closureConditions(enrollment).path("academic").asBoolean());
 
   OffsetDateTime lastStart=firstStart.plusDays(4);
   jdbc.update("UPDATE training_sessions SET starts_at=?,ends_at=?,attendance_finalized=TRUE WHERE id=?",lastStart,lastStart.plusHours(2),additionalSessions.get(3));
@@ -246,11 +250,6 @@ class ScreenWorkflowIntegrationTest {
   assertFalse(conditions.path("ready").asBoolean());
   assertFalse(view(it,"TrainingClosureDetail",enrollment).path("related").path("conditions").has("academicDetails"));
 
-  UUID asset=UUID.randomUUID(),loan=UUID.randomUUID();
-  jdbc.update("INSERT INTO equipment_assets(id,code,name,status) VALUES (?,?,?,'ASSIGNED')",asset,"TS-"+asset,"Thiết bị thực hành");
-  jdbc.update("INSERT INTO equipment_loans(id,asset_id,student_id,class_id,contract_id) VALUES (?,?,?,?,?)",loan,asset,student.id,classId,UUID.fromString(ct));
-  jdbc.update("UPDATE training_classes SET ends_on=? WHERE id=?",LocalDate.now(ZoneId.of("Asia/Ho_Chi_Minh")).minusDays(1),classId);
-  assertEquals(0,courseCompletion.sweep());
   var confirmed=view(manager,"TrainingClosureDetail",enrollment);
   assertTrue(confirmed.path("related").path("conditions").path("academic").asBoolean());
   assertFalse(confirmed.path("related").path("conditions").path("ready").asBoolean());
@@ -824,19 +823,51 @@ class ScreenWorkflowIntegrationTest {
   assertEquals(3_750_000,jdbc.queryForObject("SELECT refund_amount FROM deposit_settlements WHERE contract_id=?",Integer.class,UUID.fromString(ct)));assertEquals(1_250_000,jdbc.queryForObject("SELECT deduction_amount FROM deposit_settlements WHERE contract_id=?",Integer.class,UUID.fromString(ct)));assertEquals("RESOLVED",view(accountant,"AssetIncidentDetail_Accountant",incident).path("record").path("status").asText());
   assertEquals(student.fullName,jdbc.queryForObject("SELECT recipient FROM deposit_settlements WHERE contract_id=?",String.class,UUID.fromString(ct)));
  }
+ @Test void accountantCanSettleDepositFromPublishedPassingGradesBeforeTheOutcomeIsRecorded()throws Exception{
+  var f=loanFixture();String loan=f.get("loan"),ct=f.get("contract");
+  UUID enrollment=UUID.fromString(f.get("enrollment")),contract=UUID.fromString(ct);
+  String incident=action(it,"ListAssetDetail",loan,"confirm",values("version",0,"identityChecked",true,"receivedChecked",true,
+    "returnedAt",OffsetDateTime.now().toString(),"returnCondition","Thiếu phụ kiện","returnEvidence","Biên bản thu hồi","hasIncident",true)).path("id").asText();
+  action(it,"AssetIncidentDetail",incident,"save",values("version",0,"description","Thiếu phụ kiện",
+    "technicalNote","Thiếu dây kết nối","compensationDue",1_000_000,"evidence","Minh chứng kỹ thuật"));
+  action(accountant,"AssetIncidentDetail_Accountant",incident,"settle",values("version",1,"approvedAmount",1_000_000,
+    "approvalReference","Phê duyệt theo biên bản","settlementMethod","DEPOSIT"));
+  save(student,"StudentDepositRefund",ct,values("version",version(student,"StudentDepositRefund",ct),"paymentMethod","TRANSFER",
+    "accountHolder",student.fullName,"bankName","Ngân hàng kiểm thử","accountNumber","0012345678"));
+
+  OffsetDateTime published=OffsetDateTime.now().minusHours(1);
+  for(String title:List.of("Điểm kiểm tra lần 1","Điểm kiểm tra lần 2"))
+   jdbc.update("INSERT INTO training_grades(id,enrollment_id,title,score,published_at) VALUES (?,?,?,6,?)",UUID.randomUUID(),enrollment,title,published);
+  var refund=values("version",version(accountant,"DepositRefund",ct),"bankReference",UUID.randomUUID().toString(),"recipientVerified",true);
+  assertFalse(view(accountant,"DepositRefund",ct).path("related").path("refundContext").path("canSettle").asBoolean());
+  write(accountant,"DepositRefund",ct,refund).andExpect(status().isConflict());
+
+  jdbc.update("INSERT INTO training_grades(id,enrollment_id,title,score,published_at) VALUES (?,?,?,6,?)",
+    UUID.randomUUID(),enrollment,"Điểm kiểm tra cuối kỳ",published);
+  var context=view(accountant,"DepositRefund",ct).path("related").path("refundContext");
+  assertTrue(context.path("canSettle").asBoolean());
+  assertEquals(4_000_000,context.path("refundAmount").asInt());
+  assertNull(jdbc.queryForObject("SELECT academic_completed_at FROM training_enrollments WHERE id=?",Object.class,enrollment));
+  write(accountant,"DepositRefund",ct,refund).andExpect(status().isBadRequest()).andExpect(jsonPath("$.fields.evidence").exists());
+  refund.put("evidence","Chứng từ chuyển khoản hoàn cọc");
+  save(accountant,"DepositRefund",ct,refund);
+  assertEquals("SETTLED",view(accountant,"DepositRefund",ct).path("record").path("refundStage").asText());
+  assertEquals(4_000_000,jdbc.queryForObject("SELECT refund_amount FROM deposit_settlements WHERE contract_id=?",Integer.class,contract));
+  assertEquals(1_000_000,jdbc.queryForObject("SELECT deduction_amount FROM deposit_settlements WHERE contract_id=?",Integer.class,contract));
+  assertNotNull(jdbc.queryForObject("SELECT course_completed_at FROM training_enrollments WHERE id=?",Object.class,enrollment));
+ }
  @Test void settlingDamageFromTheDepositEmailsTheLearnerFinishesTheReturnAndCompletesTheCourse()throws Exception{
   var f=loanFixture();String loan=f.get("loan"),ct=f.get("contract"),enrollment=f.get("enrollment");
   UUID enrollmentId=UUID.fromString(enrollment),classId=UUID.fromString(f.get("class")),contractId=UUID.fromString(ct);
-  // The course is over and the passing result confirmed: only the borrowed device is left.
-  OffsetDateTime lastLesson=OffsetDateTime.now().minusDays(2);
-  jdbc.update("UPDATE training_sessions SET starts_at=?,ends_at=?,attendance_finalized=TRUE WHERE class_id=?",lastLesson,lastLesson.plusHours(2),classId);
-  jdbc.update("UPDATE training_classes SET ends_on=? WHERE id=?",LocalDate.now(ZoneId.of("Asia/Ho_Chi_Minh")).minusDays(1),classId);
+  // The learner has passed while the last lesson is still ahead.
+  OffsetDateTime lastLesson=OffsetDateTime.now(ZoneId.of("Asia/Ho_Chi_Minh")).plusDays(2);
+  jdbc.update("UPDATE training_sessions SET starts_at=?,ends_at=?,attendance_finalized=FALSE WHERE class_id=?",lastLesson,lastLesson.plusHours(2),classId);
+  jdbc.update("UPDATE training_classes SET ends_on=? WHERE id=?",lastLesson.toLocalDate().plusDays(1),classId);
   jdbc.update("UPDATE training_enrollments SET academic_completed_at=CURRENT_TIMESTAMP WHERE id=?",enrollmentId);
   String incident=action(it,"ListAssetDetail",loan,"confirm",values("version",0,"identityChecked",true,"receivedChecked",true,
     "returnedAt",OffsetDateTime.now().minusHours(1).toString(),"returnCondition","Màn hình bị nứt","returnEvidence","Biên bản thu hồi","hasIncident",true)).path("id").asText();
   // The device is back but its damage is not settled: the course is not completed yet.
   var completion=view(manager,"TrainingClosureDetail",enrollment).path("related").path("completion");
-  assertTrue(completion.path("courseEnded").asBoolean());
   assertTrue(completion.path("equipmentReturned").asBoolean());
   assertFalse(completion.path("compensationSettled").asBoolean());
   assertFalse(completion.path("completed").asBoolean());

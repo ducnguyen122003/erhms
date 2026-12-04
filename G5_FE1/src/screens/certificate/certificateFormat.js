@@ -1,6 +1,6 @@
 // Formatting shared by the learner's certificate screens, the printable certificate and the public verification page.
 
-export const CERTIFICATE_REQUIREMENTS = 'Khóa học đã kết thúc, điểm đã công bố đạt yêu cầu, thiết bị đã trả đủ, học phí và bồi thường đã tất toán.';
+export const CERTIFICATE_REQUIREMENTS = 'Điểm đã công bố đạt yêu cầu, thiết bị đã trả đủ, học phí và bồi thường đã tất toán.';
 
 export const certificateStates = {
  ISSUED: {label: 'Đã cấp chứng chỉ', tone: 'success'},
@@ -53,7 +53,7 @@ export function certificateFileName(number) {
 const money = value => Number(value || 0).toLocaleString('vi-VN') + ' đ';
 
 /**
- * The completion conditions shown to the learner: the course has ended, the scores pass, every borrowed device is
+ * The completion conditions shown to the learner: the scores pass, every borrowed device is
  * back and the money is settled (tuition, equipment compensation). Attendance is shown for reference only: it no
  * longer decides completion, learners who miss many classes get reminder e-mails instead.
  * Without `completion` (e.g. a failed course) only the scores are listed.
@@ -62,9 +62,6 @@ export function requirementChecks(progress, completion) {
  if (!progress) return [];
  const total = Number(progress.totalSessions || 0), attended = Number(progress.attendedSessions || 0), absent = Number(progress.absentSessions || 0);
  const checks = [];
- if (completion) checks.push({key: 'ended', label: 'Khóa học đã kết thúc',
-  value: completion.endsOn ? (completion.courseEnded ? 'Ngày ' : 'Đến ngày ') + shortDate(completion.endsOn) : completion.courseEnded ? 'Đã kết thúc' : 'Chưa kết thúc',
-  met: Boolean(completion.courseEnded)});
  checks.push({key: 'final', label: 'Điểm cuối kỳ > 4', value: score(progress.finalScore), met: Boolean(progress.finalPass)},
   {key: 'total', label: 'Điểm tổng kết từ 5 trở lên', value: score(progress.totalScore), met: Boolean(progress.totalPass)});
  if (completion) {

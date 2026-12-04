@@ -29,7 +29,7 @@ import StudentPaymentReview from './StudentPaymentReview';
 import {StudentProfileHeader,StudentProfileSections} from './StudentProfile';
 import {compensationMailLabels,damageFields,equipmentRequestDisplayStatus,lostEquipmentDamagePercent,replacementTypes} from './equipmentReplacement';
 import EquipmentHandoverDownload from './EquipmentHandoverDownload';
-import {DepositSettlementOverview,RefundReview,refundRequestFields,refundRequestPayload,refundRequestValues,refundSettlementFields,refundSettlementPayload} from './EquipmentRefund';
+import {DepositSettlementOverview,RefundReview,displayRefundMoney,refundConfirmationLabel,refundRequestFields,refundRequestPayload,refundRequestValues,refundSettlementFields,refundSettlementPayload} from './EquipmentRefund';
 import {attendanceDetailSearch,attendanceReturnSearch} from './attendanceSchedule';
 import ClosureConditions from './ClosureConditions';
 import StudentRetakeOffer,{StudentRetakeList} from './StudentRetakeOffer';
@@ -61,7 +61,7 @@ function Facts({record,showManager=true,hideStorageLocation=false}){return <dl c
  </dd>
 </div>)}</dl>;}
 function RelatedTable({rows,title,onOpen}){if(!rows?.length)return <section className="screen-related"><h3>{title}</h3><p className="admin-muted">Chưa có dữ liệu được ghi nhận.</p></section>;const keys=[...new Set(rows.flatMap(Object.keys))].filter(key=>labels[key]).slice(0,7);return <section className="screen-related"><h3>{title}</h3><div className="admin-table-scroll"><table className="admin-table"><thead><tr>{keys.map(key=><th key={key}>{labels[key]}</th>)}{onOpen&&<th>Thao tác</th>}</tr></thead><tbody>{rows.map((row,index)=><tr key={row.id||index}>{keys.map(key=><td key={key}>{/Evidence$|^evidence$|^approvalReference$/.test(key)?<Evidence value={row[key]}/>:display(row[key],key)}</td>)}{onOpen&&<td><button type="button" className="admin-text-button" onClick={()=>onOpen(row)}>Xem<ArrowUpRight size={13}/></button></td>}</tr>)}</tbody></table></div></section>;}
-function ActionEditor({title,action,fields,record,options,code,busy,errors,error,onSave,onClose}){
+function ActionEditor({title,action,fields,record,options,code,busy,errors,error,onSave,onClose,children}){
  const [values,setValues]=useState(()=>({...defaults,...record,returnedAt:localDateTime(new Date().toISOString()),assets:[],recipients:[]})),[uploading,setUploading]=useState(false);
  const [reasonError,setReasonError]=useState(''),dirty=useUnsavedChanges();
  const assessing=action==='confirm-damage',lossAssessment=assessing&&record.requestType==='LOST_REPLACEMENT';
@@ -86,8 +86,9 @@ function ActionEditor({title,action,fields,record,options,code,busy,errors,error
   const payload=action==='update-email'?{version:values.version,email:values.email}:prepareValues(values,fields);
   onSave(payload,clearDirty);
  };
- const submitLabel=lossAssessment?'Xác nhận mất thiết bị':assessmentRejected?'Từ chối cấp thiết bị mới':({'request-refund':'Gửi kế toán','update-email':'Lưu email',reject:'Xác nhận từ chối','confirm-damage':'Xác nhận thiệt hại'}[action]||'Xác nhận');
+ const submitLabel=lossAssessment?'Xác nhận mất thiết bị':assessmentRejected?'Từ chối cấp thiết bị mới':({'request-refund':'Gửi kế toán','update-email':'Lưu email',reject:'Xác nhận từ chối','confirm-damage':'Xác nhận thiệt hại','confirm-deposit-refund':refundConfirmationLabel}[action]||'Xác nhận');
  return <AdminDialog title={title} onClose={onClose} busy={busy||uploading}><form className="admin-dialog-body screen-action-form" onSubmit={submit} aria-busy={busy||uploading}><AdminMessage error={error}/>
+  {children}
   {assessing&&<p className="admin-muted">{lossAssessment?<>Mất thiết bị áp dụng mức thiệt hại <strong>{percent}%</strong>.</>:'Chọn 0% để từ chối cấp mới và giữ thiết bị cũ cho học viên.'} {assessmentRejected?'':'Hệ thống gửi email yêu cầu nộp bồi thường. Chỉ cấp thiết bị mới sau khi kế toán xác nhận đã nhận đủ tiền.'}</p>}
   <fieldset disabled={busy||uploading}><Fields fields={shownFields} values={values} setValue={(key,value)=>{dirty.current=true;if(key==='rejectionReason')setReasonError('');setValues(current=>({...current,[key]:value}));}} options={options} errors={reasonError?{...errors,rejectionReason:reasonError}:errors} code={code} disabled={busy} onUploading={setUploading}/></fieldset>
   {assessing&&Number(percent)>0&&<p className="admin-message">Bồi thường cần nộp <strong>{display(Number(percent)*record.equipmentDeposit/100,'compensationDue')}</strong></p>}
@@ -309,16 +310,16 @@ export default function BusinessScreen({code,accountId:id,user,functions=[],onNa
  const consultationClosed=data?.resource==='admissions'&&!canRecordConsultation(record?.status);
  const isDepositRefund=code==='DepositRefund',refundPreference=related.refundPreference;
  const refundMethod=Number(refundContext.refundAmount)>0?(refundPreference?.paymentMethod||'TRANSFER'):'NONE';
- const formFields=isDepositRefund?refundSettlementFields(refundMethod):forms[code];
- const showForm=Boolean(formFields&&(record||newForms.has(code))&&data?.canWrite&&!(code==='AdmissionConsultation'&&consultationClosed)&&(!isDepositRefund||refundContext.canSettle&&!depositSettlement));
+ const confirmingDeposit=action?.key==='confirm-deposit-refund';
+ const formFields=forms[code];
+ const showForm=Boolean(!isDepositRefund&&formFields&&(record||newForms.has(code))&&data?.canWrite&&!(code==='AdmissionConsultation'&&consultationClosed));
  const list=data&&!record&&!showForm&&!isReport;
- const saveLabel=isDepositRefund?({TRANSFER:'Xác nhận đã chuyển khoản',CASH:'Xác nhận đã chi tiền mặt',NONE:'Ghi nhận quyết toán'}[refundMethod]):(spec.save||'Lưu thông tin');
  const editor=showForm&&<ScreenForm
-  key={code+':'+id+(isDepositRefund?':'+record.version:'')}
+  key={code+':'+id}
   code={code} fields={formFields} record={record||empty} related={related} options={options}
   user={user} onLogout={onLogout} busy={saving} error={action?'':error} errors={fieldErrors} notice={notice}
-  onSave={isDepositRefund?(values,clear)=>mutate(refundSettlementPayload(values),clear):mutate}
-  onBack={back} saveLabel={saveLabel}
+  onSave={mutate}
+  onBack={back} saveLabel={spec.save||'Lưu thông tin'}
   submitDisabled={handoverUnavailable}
   extra={failureCode==='TIMETABLE_CONFLICT'?<TimetableConflictNotice/>:handoverUnavailable?<>
    <p className="admin-message">{handoverMessage}</p>
@@ -339,10 +340,13 @@ export default function BusinessScreen({code,accountId:id,user,functions=[],onNa
     busy={saving} errors={fieldErrors} onRegister={values=>mutate(values,null,'register')}
     onPay={contractId=>go('TuitionDetail_Student',contractId)} onBack={()=>go('StudentRetake')}
    />:<StudentRetakeList offers={data.items||[]} onOpen={offer=>go('StudentRetake',offer)}/>):isDepositRefund&&record?<>
-    <DepositSettlementOverview record={record} context={refundContext} review={refundReview} preference={refundPreference} settlement={depositSettlement}>
+    <DepositSettlementOverview record={record} context={refundContext} review={refundReview} preference={refundPreference} settlement={depositSettlement} busy={saving}
+     onConfirm={data.canWrite?()=>openAction('confirm-deposit-refund',refundConfirmationLabel,refundSettlementFields(refundMethod),{
+      bankReference:'',evidence:'',recipientVerified:false,
+     }):undefined}>
      {['loans','incidents','settlements'].filter(name=>related[name]?.length).map(name=><RelatedTable key={name} rows={related[name]} title={sectionNames[name]} onOpen={openRelated(name)}/>)}
     </DepositSettlementOverview>
-    {editor||<button type="button" className="admin-secondary" onClick={back}><ArrowLeft size={14}/>Quay lại</button>}
+    <button type="button" className="admin-secondary" onClick={back} disabled={saving}><ArrowLeft size={14}/>Quay lại</button>
    </>:showForm?editor
    :isReport?<section className="admin-card screen-report"><div className="screen-toolbar"><label>Từ ngày<input type="date" value={filter.from||data.from} onChange={e=>setFilter(current=>({...current,from:e.target.value}))}/></label><label>Đến ngày<input type="date" value={filter.to||data.to} onChange={e=>setFilter(current=>({...current,to:e.target.value}))}/></label><button type="button" onClick={exportCsv}><Download size={14}/>Xuất CSV</button></div><div className="screen-report-chart">{data.items.map((row,index)=><div key={index}><span>{display(row.name)} · {display(row.status)}</span><meter min="0" max={Math.max(...data.items.map(item=>Number(item.count)),1)} value={Number(row.count)}/><strong>{Number(row.count).toLocaleString('vi-VN')}</strong></div>)}</div><RelatedTable rows={data.items} title="Số liệu trong kỳ"/></section>
    :list&&code==='StudentResults'?<StudentGradeTable data={data} onPage={page=>setFilter(current=>({...current,page}))}/>
@@ -418,7 +422,14 @@ export default function BusinessScreen({code,accountId:id,user,functions=[],onNa
     />}<button type="button" className="admin-text-button" onClick={back}><ArrowLeft size={14}/>Quay lại</button></aside></div>}
    </>:null}
   </>}
-  {action&&<ActionEditor title={action.title} action={action.key} fields={action.fields} record={{...record,...action.override}} options={options} code={code} busy={saving} errors={fieldErrors} error={error} onSave={(values,clear)=>mutate(action.key==='request-refund'?refundRequestPayload(values):values,clear,action.key)} onClose={()=>{setAction(null);setError('');}}/>}
+  {action&&<ActionEditor title={action.title} action={action.key} fields={action.fields} record={{...record,...action.override}}
+   options={options} code={code} busy={saving} errors={fieldErrors} error={error}
+   onSave={(values,clear)=>confirmingDeposit?mutate(refundSettlementPayload(values),clear):
+    mutate(action.key==='request-refund'?refundRequestPayload(values):values,clear,action.key)}
+   onClose={()=>{setAction(null);setError('');}}>
+   {confirmingDeposit&&<p className="admin-muted">{record.studentName} · Hợp đồng {record.code}<br/>
+    Số tiền hoàn <strong>{displayRefundMoney(refundContext.refundAmount)}</strong></p>}
+  </ActionEditor>}
   {draftDialog&&<ContractDraftDialog operation={draftDialog} busy={saving} error={error} errors={fieldErrors} onSave={saveDraftAction}
    onClose={()=>{setDraftDialog(null);setError('');}}/>}
  </AdminPage>;
@@ -473,7 +484,7 @@ function Attendance({record,related,editable,restriction,busy,onBack,onSave,onCo
 function StudentGradeTable({data,onPage}){
  const grades=data.items||[];
  return <section className="admin-card admin-list-card" aria-label="Điểm đã công bố">
-  <div className="admin-card-heading"><p>Hệ thống tự ghi nhận kết quả khi khóa học kết thúc và đủ điểm đã được công bố. Điểm cuối kỳ phải trên 4 và điểm tổng kết từ 5 trở lên để đạt.</p></div>
+  <div className="admin-card-heading"><p>Điểm cuối kỳ phải trên 4 và điểm tổng kết từ 5 trở lên để đạt yêu cầu.</p></div>
   {grades.length>0?<div className="admin-table-scroll">
    <table className="admin-table">
     <thead><tr><th scope="col">Mã lớp</th><th scope="col">Đầu điểm</th><th scope="col">Điểm (thang 10)</th><th scope="col">Ngày công bố</th></tr></thead>

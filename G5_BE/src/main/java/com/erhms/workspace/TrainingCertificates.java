@@ -23,7 +23,7 @@ import static com.erhms.workspace.WorkflowData.*;
 
 /**
  * Course completion certificates. A learner receives one per enrollment when the course is completed (see
- * {@link CourseCompletion}: course time over, passing result confirmed, devices returned, money settled); failed or
+ * {@link CourseCompletion}: passing result, devices returned, money settled); failed or
  * withdrawn enrollments never get one. The printed details are copied at issue time, and a
  * random verification code lets anyone holding the certificate check it on the public verification page.
  */
@@ -219,7 +219,7 @@ public class TrainingCertificates {
         if (row.get("academicFailedAt") != null || "FAILED".equals(row.get("closureOutcome"))) return "FAILED";
         if ("WITHDRAWN".equals(row.get("status")) || "WITHDRAWN".equals(row.get("closureOutcome"))) return "WITHDRAWN";
         if (row.get("courseCompletedAt") != null || "COMPLETED".equals(row.get("closureOutcome"))) return "PENDING_ISSUE";
-        // Passed, still returning equipment, settling money or waiting for the course end date.
+        // Passed, still returning equipment or settling money.
         if (row.get("academicCompletedAt") != null) return "AWAITING";
         return "IN_PROGRESS";
     }

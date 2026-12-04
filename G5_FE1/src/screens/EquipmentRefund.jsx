@@ -1,3 +1,4 @@
+import {Check} from 'lucide-react';
 import {display} from './definitions';
 
 const moneyFormat=new Intl.NumberFormat('vi-VN',{style:'currency',currency:'VND',maximumFractionDigits:2});
@@ -48,16 +49,27 @@ export function RefundReview({context,review,showStatus=false}){
 }
 
 export const refundMethodNames={TRANSFER:'Chuyển khoản ngân hàng',CASH:'Tiền mặt tại trung tâm',NONE:'Không phát sinh khoản chi'};
+export const refundConfirmationLabel='Xác nhận đã tất toán tiền cọc';
 
-export function DepositSettlementOverview({record,context,review,preference,settlement,children}){
+export function DepositSettlementOverview({record,context,review,preference,settlement,onConfirm,busy,children}){
  const paid=Number(context.depositAmount??record.depositPaid??0);
  const refund=settlement?.refundAmount??(context.settled?record.refundPaid:context.refundAmount);
  const deduction=settlement?.deductionAmount??Math.max(0,paid-Number(refund));
  const receiving=preference?.paymentMethod?preference:review?.recipientName?{...review,paymentMethod:'TRANSFER',accountHolder:review.recipientName}:null;
  const method=settlement?.paymentMethod||(Number(refund)>0?receiving?.paymentMethod:'NONE');
  return <section className="admin-card screen-settlement">
-  <h2>{record.studentName||'Quyết toán tiền cọc'}</h2>
-  <p className="admin-muted">Hợp đồng {record.code}</p>
+  <header className="screen-section-header deposit-settlement-heading">
+   <div>
+    <h2>{record.studentName||'Quyết toán tiền cọc'}</h2>
+    <p className="admin-muted">Hợp đồng {record.code}</p>
+   </div>
+   {context.settled?<span className="admin-badge">Đã tất toán tiền cọc</span>:onConfirm&&
+    <button type="button" onClick={onConfirm} disabled={busy||!context.canSettle}
+     aria-describedby={context.canSettle?undefined:'deposit-settlement-reason'}>
+     <Check size={15} aria-hidden="true"/>{refundConfirmationLabel}
+    </button>}
+  </header>
+  {!context.settled&&!context.canSettle&&<p id="deposit-settlement-reason" className="admin-message">{context.reason||'Hồ sơ chưa đủ điều kiện quyết toán.'}</p>}
   <div>
    <span>Cọc đã xác nhận<strong>{displayRefundMoney(paid)}</strong></span>
    <span>{context.settled?'Đã khấu trừ':'Dự kiến khấu trừ'}<strong>{displayRefundMoney(deduction)}</strong></span>
@@ -78,7 +90,6 @@ export function DepositSettlementOverview({record,context,review,preference,sett
    </dl>
   </section>}
   {review&&<RefundReview context={context} review={review}/>}
-  {!context.settled&&!context.canSettle&&<p className="admin-message">{context.reason||'Hồ sơ chưa đủ điều kiện quyết toán.'}</p>}
   {context.canSettle&&method==='TRANSFER'&&<p className="admin-muted">Đối chiếu thông tin nhận tiền và xác nhận sau khi chuyển khoản thành công.</p>}
   {context.canSettle&&method==='CASH'&&<p className="admin-muted">Xác minh học viên và lưu phiếu chi sau khi học viên ký nhận tiền mặt.</p>}
   {children}

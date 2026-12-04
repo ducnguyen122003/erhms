@@ -32,13 +32,6 @@ function AcademicRequirements({details}) {
  </>;
 }
 
-function courseTimeText(completion) {
- const day = completion.endsOn ? display(completion.endsOn, 'endsOn') : '';
- if (completion.courseEnded) return day ? 'Đã kết thúc ngày ' + day : 'Đã kết thúc';
- if (!completion.lastLessonEndsAt) return 'Chưa có lịch buổi học cuối';
- return day ? 'Chưa kết thúc · ngày kết thúc dự kiến ' + day : 'Chưa kết thúc buổi học cuối';
-}
-
 function settlementText(completion) {
  if (completion.settled) return 'Đã đủ học phí và quyết toán bồi thường thiết bị';
  const missing = [];
@@ -60,7 +53,6 @@ export default function ClosureConditions({record, conditions, completion, showA
  return <section className="screen-conditions">
   {running && <>
    <h3>Điều kiện hoàn thành khóa học</h3>
-   <Condition label="Thời gian khóa học đã kết thúc" description={courseTimeText(completion)} complete={completion.courseEnded} />
    {showAcademicDetails && academicDetails ? <AcademicRequirements details={academicDetails} />
     : <Condition label="Điểm học phần đạt" description={academicStatus} complete={passed} />}
    <Condition label="Đã trả thiết bị" description={completion.equipmentReturned ? 'Đã trả đủ thiết bị đã mượn' : `Còn ${completion.outstandingEquipment} thiết bị chưa trả`} complete={completion.equipmentReturned} />

@@ -31,20 +31,20 @@ test('without completion data only the scores are checked; attendance is shown f
  assert.equal(requirementChecks({totalSessions: 0}).at(-1).value, 'Chưa có lịch học');
 });
 
-test('completion needs the course end, passing scores, returned devices and settled money', () => {
+test('completion checks passing scores, device returns and settlement with a future class end date', () => {
  const progress = {attendedSessions: 5, totalSessions: 5, finalScore: 5, totalScore: 5, finalPass: true, totalPass: true};
  const waiting = requirementChecks(progress, {courseEnded: false, endsOn: '2026-12-15', equipmentReturned: false, outstandingEquipment: 1,
   tuitionSettled: false, tuitionOutstanding: 1500000, compensationSettled: false, settled: false});
  assert.deepEqual(waiting.map(check => [check.key, check.value, check.met]), [
-  ['ended', 'Đến ngày 15/12/2026', false], ['final', '5', true], ['total', '5', true],
+  ['final', '5', true], ['total', '5', true],
   ['equipment', 'Còn 1 thiết bị', false], ['settled', 'Học phí còn 1.500.000 đ · Bồi thường chờ quyết toán', false],
   ['attendance', '5/5 buổi', false]
  ]);
- const done = requirementChecks(progress, {courseEnded: true, endsOn: '2026-12-01', equipmentReturned: true, outstandingEquipment: 0,
+ const done = requirementChecks(progress, {courseEnded: false, endsOn: '2026-12-15', equipmentReturned: true, outstandingEquipment: 0,
   tuitionSettled: true, tuitionOutstanding: 0, compensationSettled: true, settled: true});
  assert.equal(done.find(check => check.key === 'total').label, 'Điểm tổng kết từ 5 trở lên');
  assert.ok(done.filter(check => !check.info).every(check => check.met));
- assert.deepEqual(done.map(check => check.value).slice(0, 1).concat(done.at(-2).value), ['Ngày 01/12/2026', 'Đã tất toán']);
+ assert.equal(done.find(check => check.key === 'settled').value, 'Đã tất toán');
 });
 
 test('certificate helpers build the verification link, signature and file name', () => {

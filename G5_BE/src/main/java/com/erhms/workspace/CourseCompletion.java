@@ -19,10 +19,8 @@ import java.math.BigDecimal;
 import java.net.URI;
 import java.math.RoundingMode;
 import java.text.NumberFormat;
-import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneId;
-import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -36,21 +34,19 @@ import static com.erhms.workspace.WorkflowData.*;
 /**
  * Course completion. A learner completes a course only when everything is finished:
  * <ol>
- *  <li>the course time is over: the last lesson has ended and the class end date has passed;</li>
  *  <li>the published grades meet both thresholds: final test above 4 and weighted total of at least 5;</li>
  *  <li>every device borrowed for the course has been returned;</li>
  *  <li>the learner's money is settled: tuition paid in full and every equipment incident settled by the accountant
  *      (paid by transfer, or approved for deduction from the deposit).</li>
  * </ol>
- * Completion is recognised automatically as soon as the last condition is met: right after the action that met it,
- * or by a periodic check when only the date was missing. The certificate is issued then and the learner is told in
+ * Completion is recognised automatically as soon as the last condition is met. The periodic check also picks up
+ * eligible records from earlier workflows. The certificate is issued then and the learner is told in
  * the app and by e-mail. Refunding the rest of the deposit is the centre's duty: it only holds back closing the record.
  */
 @Service
 public class CourseCompletion {
     private static final Logger log = LoggerFactory.getLogger(CourseCompletion.class);
     static final ZoneId ZONE = ZoneId.of("Asia/Ho_Chi_Minh");
-    private static final DateTimeFormatter DAY = DateTimeFormatter.ofPattern("dd/MM/yyyy");
     private static final String DONE = "  ✓ ", MISSING = "  – ";
 
     final WorkflowData d;
@@ -78,24 +74,20 @@ public class CourseCompletion {
 
     // ------------------------------------------------------------------ conditions
 
-    /** The four completion conditions of one enrollment (a training_enrollments row, e.g. the "closures" record). */
+    /** Completion conditions for one enrollment. */
     Map<String, Object> conditions(Map<String, Object> enrollment) {
         return conditions(enrollment, training.academicDetails(enrollment));
     }
 
     Map<String, Object> conditions(Map<String, Object> enrollment, Map<String, Object> academicDetails) {
         UUID classId = uuid(enrollment.get("classId").toString());
+        return conditions(enrollment, academicDetails, classId, allowsCompletion(classId));
+    }
+
+    private Map<String, Object> conditions(Map<String, Object> enrollment, Map<String, Object> academicDetails,
+                                           UUID classId, boolean classAllowsCompletion) {
         long student = ((Number) enrollment.get("studentId")).longValue();
         UUID contract = enrollment.get("contractId") == null ? null : uuid(enrollment.get("contractId").toString());
-
-        var time = d.one("""
-                SELECT cl.status,cl.ends_on,(SELECT MAX(se.ends_at) FROM training_sessions se WHERE se.class_id=cl.id) AS last_lesson_ends_at
-                FROM training_classes cl WHERE cl.id=?
-                """, classId);
-        LocalDate endsOn = time.get("endsOn") == null ? null : LocalDate.parse(time.get("endsOn").toString());
-        Instant lastLesson = time.get("lastLessonEndsAt") == null ? null : Instant.parse(time.get("lastLessonEndsAt").toString());
-        boolean courseEnded = !"CANCELLED".equals(time.get("status")) && lastLesson != null && !lastLesson.isAfter(Instant.now())
-                && (endsOn == null || !endsOn.isAfter(LocalDate.now(ZONE)));
 
         long outstanding = d.count("""
                 SELECT COUNT(*) FROM equipment_loans WHERE student_id=? AND returned_at IS NULL
@@ -124,9 +116,6 @@ public class CourseCompletion {
         boolean open = isOpen(enrollment);
 
         Map<String, Object> conditions = new LinkedHashMap<>();
-        conditions.put("courseEnded", courseEnded);
-        conditions.put("endsOn", endsOn == null ? null : endsOn.toString());
-        conditions.put("lastLessonEndsAt", lastLesson == null ? null : lastLesson.toString());
         conditions.put("academicPassed", academicPassed);
         conditions.put("academicFailed", academicFailed);
         conditions.put("gradesPublished", academicDetails.get("totalScore") != null);
@@ -139,15 +128,25 @@ public class CourseCompletion {
         conditions.put("settled", tuitionSettled && openIncidents == 0);
         conditions.put("completed", completed);
         conditions.put("completedAt", enrollment.get("courseCompletedAt") != null ? enrollment.get("courseCompletedAt") : completed ? enrollment.get("closedAt") : null);
-        conditions.put("ready", open && !completed && courseEnded && academicPassed && outstanding == 0 && tuitionSettled && openIncidents == 0);
+        conditions.put("ready", open && !completed && classAllowsCompletion && academicPassed && outstanding == 0 && tuitionSettled && openIncidents == 0);
         return conditions;
+    }
+
+    private boolean allowsCompletion(UUID classId) {
+        return d.count("SELECT COUNT(*) FROM training_classes WHERE id=? AND status<>'CANCELLED'", classId) > 0;
+    }
+
+    private boolean classHasEnded(UUID classId) {
+        return d.count("""
+                SELECT COUNT(*) FROM training_classes cl WHERE cl.id=?
+                  AND (cl.ends_on IS NULL OR cl.ends_on<=?)
+                  AND (SELECT MAX(s.ends_at) FROM training_sessions s WHERE s.class_id=cl.id)<=CURRENT_TIMESTAMP
+                """, classId, LocalDate.now(ZONE)) > 0;
     }
 
     /** What is still missing, in words, e.g. "trả đủ thiết bị (còn 1 thiết bị)". */
     static List<String> pending(Map<String, Object> conditions) {
         List<String> missing = new ArrayList<>();
-        if (!flag(conditions, "courseEnded")) missing.add("khóa học kết thúc" + (conditions.get("endsOn") == null ? ""
-                : " (ngày " + LocalDate.parse(conditions.get("endsOn").toString()).format(DAY) + ")"));
         if (!flag(conditions, "academicPassed")) missing.add(flag(conditions, "gradesPublished")
                 ? "đạt điểm cuối kỳ trên 4 và tổng điểm từ 5 trở lên" : "giảng viên công bố đủ các đầu điểm");
         if (!flag(conditions, "equipmentReturned")) missing.add("trả đủ thiết bị (còn " + conditions.get("outstandingEquipment") + " thiết bị)");
@@ -170,10 +169,14 @@ public class CourseCompletion {
             d.rows("SELECT id FROM training_contracts WHERE id=? FOR UPDATE", uuid(found.get(0).get("contractId").toString()));
         var enrollment = d.one("SELECT * FROM training_enrollments WHERE id=? FOR UPDATE", enrollmentId);
         if (!isOpen(enrollment) || enrollment.get("courseCompletedAt") != null) return null;
+        UUID classId = uuid(enrollment.get("classId").toString());
+        if (!allowsCompletion(classId)) return null;
 
         var details = training.academicDetails(enrollment);
-        var conditions = conditions(enrollment, details);
-        if (enrollment.get("academicCompletedAt") == null && flag(conditions, "courseEnded") && flag(conditions, "gradesPublished"))
+        var conditions = conditions(enrollment, details, classId, true);
+        // Learners who have passed can start returning devices immediately. The failed-course workflow starts at the end of class.
+        if (enrollment.get("academicCompletedAt") == null && flag(conditions, "gradesPublished")
+                && (flag(conditions, "academicPassed") || classHasEnded(classId)))
             recordAcademicOutcome(enrollmentId, enrollment, conditions, actor);
         if (!flag(conditions, "ready")) return null;
 
@@ -183,8 +186,8 @@ public class CourseCompletion {
         long student = ((Number) info.get("studentId")).longValue();
         String number = Objects.toString(info.get("certificateNumber"), "");
         training.notify(student, "Chúc mừng bạn đã hoàn thành khóa học",
-                "Bạn đã được công nhận hoàn thành khóa " + info.get("courseName") + " (lớp " + classLabel(info) + "): khóa học đã kết thúc,"
-                        + " điểm học phần đạt, đã trả đủ thiết bị và hoàn tất quyết toán."
+                "Bạn đã được công nhận hoàn thành khóa " + info.get("courseName") + " (lớp " + classLabel(info)
+                        + ") sau khi đạt điểm học phần, trả đủ thiết bị và hoàn tất quyết toán."
                         + (certificate == null ? "" : " Chứng chỉ số " + number + " đã được cấp trong mục Chứng chỉ."),
                 certificate == null ? "StudentResults" : TrainingCertificates.SCREEN, certificate == null ? null : certificate.toString(), actor);
         if (email) mail.queue(student, StudentMailOutbox.COURSE_COMPLETED, enrollmentId,
@@ -328,9 +331,9 @@ public class CourseCompletion {
 
     // ------------------------------------------------------------------ periodic check
 
-    /** Completes every enrollment that became ready without an action, e.g. when the class end date passes. */
+    /** Updates enrollments whose academic result or completion has yet to be recorded. */
     public int sweep() {
-        return evaluateEndedEnrollments(null, null, transactions);
+        return evaluateEnrollments(null, null, transactions);
     }
 
     void afterGradePublication(UUID classId, User lecturer) {
@@ -338,7 +341,7 @@ public class CourseCompletion {
         TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
             @Override public void afterCommit() {
                 try {
-                    evaluateEndedEnrollments(classId, lecturer, afterCommitTransactions);
+                    evaluateEnrollments(classId, lecturer, afterCommitTransactions);
                 } catch (RuntimeException cause) {
                     log.warn("Could not update the results for class {} after grade publication. The next sweep will retry.", classId, cause);
                 }
@@ -346,15 +349,14 @@ public class CourseCompletion {
         });
     }
 
-    private int evaluateEndedEnrollments(UUID classId, User actor, TransactionTemplate transaction) {
-        List<Object> filters = new ArrayList<>(List.of(LocalDate.now(ZONE), TrainingWorkflows.FIRST_TEST,
+    private int evaluateEnrollments(UUID classId, User actor, TransactionTemplate transaction) {
+        List<Object> filters = new ArrayList<>(List.of(TrainingWorkflows.FIRST_TEST,
                 TrainingWorkflows.SECOND_TEST, TrainingWorkflows.FINAL_TEST));
         if (classId != null) filters.add(classId);
         var candidates = d.jdbc.queryForList("""
                 SELECT e.id FROM training_enrollments e JOIN training_classes cl ON cl.id=e.class_id
                 WHERE e.status='ACTIVE' AND e.closed_at IS NULL AND e.course_completed_at IS NULL AND e.academic_failed_at IS NULL
-                  AND cl.status<>'CANCELLED' AND (cl.ends_on IS NULL OR cl.ends_on<=?)
-                  AND (SELECT MAX(s.ends_at) FROM training_sessions s WHERE s.class_id=cl.id)<=CURRENT_TIMESTAMP
+                  AND cl.status<>'CANCELLED'
                   AND (e.academic_completed_at IS NOT NULL OR 3=(SELECT COUNT(DISTINCT g.title) FROM training_grades g
                        WHERE g.enrollment_id=e.id AND g.title IN (?,?,?) AND g.published_at<=CURRENT_TIMESTAMP AND g.score IS NOT NULL))
                 """ + (classId == null ? "" : " AND cl.id=?") + " ORDER BY e.id", UUID.class, filters.toArray());
@@ -381,7 +383,6 @@ public class CourseCompletion {
         StringBuilder body = new StringBuilder("Xin chào ").append(info.get("fullName")).append(",\n\n")
                 .append("Chúc mừng bạn đã hoàn thành khóa ").append(info.get("courseName")).append(" (lớp ").append(classLabel(info)).append(").\n\n")
                 .append("Bạn đã đủ tất cả điều kiện hoàn thành khóa học:\n")
-                .append(DONE).append("Thời gian khóa học đã kết thúc\n")
                 .append(DONE).append("Điểm học phần đạt").append(info.get("totalScore") == null ? "" : " (điểm tổng kết " + score(info.get("totalScore")) + ")").append('\n')
                 .append(DONE).append("Đã trả đủ thiết bị\n")
                 .append(DONE).append("Đã tất toán học phí và bồi thường thiết bị\n\n");
@@ -405,8 +406,6 @@ public class CourseCompletion {
         if (!isOpen(enrollment)) return null;
         StringBuilder text = new StringBuilder("Điều kiện để được công nhận hoàn thành khóa ").append(info.get("courseName"))
                 .append(" (lớp ").append(classLabel(info)).append("):\n");
-        text.append(flag(c, "courseEnded") ? DONE + "Thời gian khóa học đã kết thúc" : MISSING + "Thời gian khóa học: chưa kết thúc"
-                + (c.get("endsOn") == null ? "" : " (ngày kết thúc " + LocalDate.parse(c.get("endsOn").toString()).format(DAY) + ")")).append('\n');
         text.append(flag(c, "academicPassed") ? DONE + "Điểm học phần đạt" : MISSING + (flag(c, "gradesPublished")
                 ? "Điểm cuối kỳ cần trên 4 và tổng điểm cần từ 5 trở lên" : "Chờ giảng viên công bố đủ các đầu điểm")).append('\n');
         text.append(flag(c, "equipmentReturned") ? DONE + "Đã trả đủ thiết bị" : MISSING + "Thiết bị: còn " + c.get("outstandingEquipment") + " thiết bị chưa trả").append('\n');

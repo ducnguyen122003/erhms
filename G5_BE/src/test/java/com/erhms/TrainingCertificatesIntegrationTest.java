@@ -3,6 +3,7 @@ package com.erhms;
 import com.erhms.role.repository.RoleRepository;
 import com.erhms.user.entity.User;
 import com.erhms.user.repository.UserRepository;
+import com.erhms.workspace.CourseCompletion;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Test;
@@ -46,10 +47,11 @@ class TrainingCertificatesIntegrationTest {
     @Autowired UserRepository users;
     @Autowired RoleRepository roles;
     @Autowired ObjectMapper json;
+    @Autowired CourseCompletion completion;
 
     @Test
     @Transactional(propagation = Propagation.NOT_SUPPORTED)
-    void publishingTheLastGradeAfterTheCourseEndsIssuesCertificatesOnlyForPassingLearners() throws Exception {
+    void publishingTheLastGradeBeforeTheCourseEndsIssuesCertificatesOnlyForPassingLearners() throws Exception {
         var manager = actor("MANAGER", "Trần Thị Quản Lý");
         var lecturer = actor("LECTURER", "Lê Văn Giảng");
         var passing = actor("STUDENT", "Nguyễn Anh Đức");
@@ -61,6 +63,8 @@ class TrainingCertificatesIntegrationTest {
                     UUID.randomUUID(), course, TESTS.get(index), index == 2 ? 40 : 30);
         }
         UUID classId = classroom(course, lecturer, manager);
+        OffsetDateTime upcoming = OffsetDateTime.now(ZONE).plusDays(2);
+        jdbc.update("UPDATE training_classes SET ends_on=? WHERE id=?", upcoming.toLocalDate(), classId);
         UUID passed = enroll(classId, passing, "ACTIVE"), failed = enroll(classId, failing, "ACTIVE");
         OffsetDateTime start = OffsetDateTime.now(ZONE).minusDays(12);
         for (int index = 0; index < 5; index++) {
@@ -68,6 +72,8 @@ class TrainingCertificatesIntegrationTest {
             attend(session, passing, index == 2 ? "LATE" : "PRESENT");
             attend(session, failing, index < 2 ? "PRESENT" : "ABSENT");
         }
+        UUID lastSession = session(classId, upcoming);
+        jdbc.update("UPDATE training_sessions SET attendance_finalized=FALSE WHERE id=?", lastSession);
         grades(passed, 8, 7.5);
         grades(failed, 5, 5);
 
@@ -88,7 +94,7 @@ class TrainingCertificatesIntegrationTest {
                 .andExpect(status().isOk());
         assertEquals(1, jdbc.queryForObject("SELECT COUNT(*) FROM training_certificates WHERE enrollment_id=?", Long.class, passed));
         assertEquals(0, jdbc.queryForObject("SELECT COUNT(*) FROM training_certificates WHERE enrollment_id=?", Long.class, failed));
-        assertNotNull(jdbc.queryForObject("SELECT academic_failed_at FROM training_enrollments WHERE id=?", Object.class, failed));
+        assertNull(jdbc.queryForObject("SELECT academic_failed_at FROM training_enrollments WHERE id=?", Object.class, failed));
         String certificate = jdbc.queryForObject("SELECT CAST(id AS VARCHAR) FROM training_certificates WHERE enrollment_id=?", String.class, passed);
         assertEquals(1, jdbc.queryForObject("SELECT COUNT(*) FROM user_notifications WHERE recipient_id=? AND title='Chúc mừng bạn đã hoàn thành khóa học' AND target_screen='StudentCertificates' AND target_id=?",
                 Long.class, passing.id, certificate));
@@ -117,10 +123,15 @@ class TrainingCertificatesIntegrationTest {
         assertEquals("Quản lý đào tạo", detail.path("signerTitle").asText());
         assertEquals(jdbc.queryForObject("SELECT center_name FROM system_settings WHERE id=1", String.class), detail.path("centerName").asText());
         assertEquals(5, detail.path("attendedSessions").asInt());
-        assertEquals(5, detail.path("totalSessions").asInt());
+        assertEquals(6, detail.path("totalSessions").asInt());
         assertEquals(8.5, detail.path("finalScore").asDouble());
         assertEquals(LocalDate.now(ZONE).toString(), detail.path("completedOn").asText());
 
+        OffsetDateTime lastLesson = OffsetDateTime.now(ZONE).minusDays(7);
+        jdbc.update("UPDATE training_sessions SET starts_at=?,ends_at=? WHERE id=?", lastLesson, lastLesson.plusHours(2), lastSession);
+        jdbc.update("UPDATE training_classes SET ends_on=? WHERE id=?", lastLesson.toLocalDate(), classId);
+        assertEquals(0, completion.sweep());
+        assertNotNull(jdbc.queryForObject("SELECT academic_failed_at FROM training_enrollments WHERE id=?", Object.class, failed));
         var refused = body(read(failing, "/api/workspace/certificates").andExpect(status().isOk()));
         assertEquals(0, refused.path("issued").asInt());
         assertEquals("FAILED", refused.path("items").get(0).path("state").asText());
