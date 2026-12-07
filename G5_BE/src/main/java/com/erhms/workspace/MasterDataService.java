@@ -11,19 +11,18 @@ import static com.erhms.workspace.WorkflowData.*;
 @Service
 public class MasterDataService {
     record Definition(String table,String suffix,String role,int nameLength,List<String> references) {
-        String codeLabel(){return switch(suffix){case "Profession"->"Mã ngành nghề";case "Classroom"->"Mã phòng học";default->"Mã ngân hàng";};}
+        String codeLabel(){return switch(suffix){case "Profession"->"Mã ngành nghề";case "Classroom"->"Mã phòng học";default->"Mã";};}
     }
     private static final Map<String,Definition> TYPES=Map.of(
         "professions",new Definition("m_profession","Profession","ADMIN",120,List.of("training_courses:profession_id")),
-        "classrooms",new Definition("m_classroom","Classroom","ADMIN",100,List.of("training_sessions:classroom_id")),
-        "banks",new Definition("m_bank","Bank","ACCOUNTANT",160,List.of("financial_transactions:bank_id")));
+        "classrooms",new Definition("m_classroom","Classroom","ADMIN",100,List.of("training_sessions:classroom_id")));
     final WorkflowData d;final CurrentUser current;final ScreenCatalog catalog;final ScreenPermissionsService permissions;
     public MasterDataService(WorkflowData d,CurrentUser current,ScreenCatalog catalog,ScreenPermissionsService permissions){this.d=d;this.current=current;this.catalog=catalog;this.permissions=permissions;}
     private Definition definition(String type){var found=TYPES.get(type);if(found==null)throw missing();return found;}
     private Definition access(String code,String mode){
         if(Set.of("ListProfession","AddProfession","EditProfession").contains(code))throw new org.springframework.security.access.AccessDeniedException("Trung tâm sử dụng bốn khóa đào tạo cố định; không chỉnh sửa danh mục ngành nghề");
         var screen=catalog.get(code);User user=current.get();catalog.requireRole(screen,user.getRoleCode());permissions.require(screen.functionCode());
-        return TYPES.values().stream().filter(t->!t.suffix().equals("Bank")&&code.equals(mode+t.suffix())).findFirst().orElseThrow(WorkflowData::missing);
+        return TYPES.values().stream().filter(t->code.equals(mode+t.suffix())).findFirst().orElseThrow(WorkflowData::missing);
     }
     /** IDs are the only accepted input; arbitrary labels cannot create master records through business forms. */
     public Map<String,Object> requireActive(String type,Map<String,Object> input,String field){

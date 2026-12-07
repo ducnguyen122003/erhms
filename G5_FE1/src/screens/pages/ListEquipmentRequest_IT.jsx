@@ -4,10 +4,11 @@ import {api} from '../../api';
 import {AdminDialog, AdminLoading, AdminMessage, AdminPage, AdminPagination, AdminStats, formatTime} from '../../admin/AdminUI';
 import {dashboardRoles} from '../../roles';
 import {canScreen, equipmentRequestFolderPath, equipmentRequestStatuses, otherEquipmentTypes, screenPath, screens} from '../access';
-import {savePdfBlob as downloadBlob} from '../contractPdf';
+import {downloadBlob} from '../downloadBlob';
 import EquipmentRequestNavigation from '../EquipmentRequestNavigation';
 import {statuses} from '../definitions';
 import {equipmentRequestDisplayStatus} from '../equipmentReplacement';
+import {selectableRequest, selectionShortages} from '../equipmentFolderSelection.js';
 import '../equipment-request-folders.css';
 
 const screen = 'ListEquipmentRequest_IT';
@@ -48,6 +49,13 @@ export function EquipmentRequestBadge({request, highlightHandover = false}) {
  }
  const tone = request.status === 'NEW' ? ' is-warning' : request.status === 'REJECTED' ? ' is-danger' : '';
  return <span className={`admin-badge${tone}`}>{equipmentRequestStatuses[request.status] || request.status}</span>;
+}
+
+function SelectAllRequests({rows, selected, disabled, onChange}) {
+ const ref = useRef(null), count = rows.filter(row => selected.has(row.id)).length;
+ useEffect(() => {if (ref.current) ref.current.indeterminate = count > 0 && count < rows.length;}, [count, rows.length]);
+ return <input ref={ref} type="checkbox" aria-label="Chọn tất cả yêu cầu chờ tiếp nhận trên trang" disabled={disabled || !rows.length}
+  checked={rows.length > 0 && count === rows.length} onChange={event => onChange(event.target.checked)}/>;
 }
 
 function LearnerHandoverList({learners, focusId, canOpenRequest, canViewReceipt, onOpen}) {
@@ -101,6 +109,8 @@ function EquipmentFolders({folderId, folderParams, handover, user, functions = [
  const [intakePage, setPage] = useState(0);
  const [revision, setRevision] = useState(0);
  const [pending, setPending] = useState(null);
+ const [selected, setSelected] = useState(() => new Map());
+ const [notice, setNotice] = useState('');
  const [saving, setSaving] = useState(false);
  const [actionError, setActionError] = useState('');
  const [actionConflict, setActionConflict] = useState(false);
@@ -113,6 +123,10 @@ function EquipmentFolders({folderId, folderParams, handover, user, functions = [
  const canOpenRequest = canScreen('EquipmentRequestDetail_IT', user, functions);
  const canHandover = canScreen('AssetHandover', user, functions);
  const canViewReceipt = canScreen('AssetHandover_Receipt', user, functions);
+ const canSelect = !handover && Boolean(folderId) && folderId !== unassigned && canOpenRequest;
+ const selectableRows = canSelect ? (data?.items || []).filter(selectableRequest) : [];
+ const chosen = [...selected.values()];
+ const selectionShortage = selectionShortages(chosen, inventory?.stock);
  const path = folderId ? endpoint + '/' + encodeURIComponent(folderId) : handover ? endpoint + '/handover-folders' : endpoint;
  const busy = loading || saving;
  const query = learnerView ? handoverSearch : intakeQuery;
@@ -129,7 +143,7 @@ function EquipmentFolders({folderId, folderParams, handover, user, functions = [
   setLoading(true);
   setFailure('');
   api(path + (learnerView ? '/learners' : '') + '?' + params, {signal: controller.signal}).then(result => {
-   if (!controller.signal.aborted) setData(result);
+   if (!controller.signal.aborted) {setData(result);setSelected(new Map());}
   }).catch(error => {
    if (controller.signal.aborted) return;
    if (error.status === 401) onLogout();
@@ -185,28 +199,36 @@ function EquipmentFolders({folderId, folderParams, handover, user, functions = [
   }
  }
 
+ function toggle(request, checked) {
+  setSelected(current => {const next = new Map(current);if (checked) next.set(request.id, request); else next.delete(request.id);return next;});
+ }
+
  function showConfirmation() {
   setActionError('');
   setActionConflict(false);
-  setPending({pendingCount: inventory.pendingCount, pendingToken: inventory.pendingToken});
+  setNotice('');
+  setPending(chosen);
  }
 
- async function acceptFolder(event) {
+ async function acceptSelected(event) {
   event.preventDefault();
-  if (mutation.current || pending === null || actionConflict) return;
+  if (mutation.current || !pending?.length || actionConflict) return;
   const controller = new AbortController();
   mutation.current = controller;
   setSaving(true);
   setActionError('');
   try {
-   const result = await api(path + '/accept', {
-    method: 'POST', body: JSON.stringify(pending), signal: controller.signal,
+   const result = await api(path + '/accept-requests', {
+    method: 'POST', body: JSON.stringify({requests: pending.map(request => ({id: request.id, version: request.version}))}), signal: controller.signal,
    });
    if (controller.signal.aborted) return;
-   setPending(null);
    const message = result.notice || `Đã tiếp nhận ${quantity(result.acceptedCount)} yêu cầu.`;
+   const everything = Number(result.acceptedCount) >= Number(folder?.pending || 0);
+   setPending(null);
    onChanged?.();
-   onNavigate(handoverPath(folderId), {notice: message});
+   // Once nothing is left to accept, continue with the class handover as before.
+   if (everything) onNavigate(handoverPath(folderId), {notice: message});
+   else {setNotice(message);reload();}
   } catch (error) {
    if (controller.signal.aborted) return;
    if (error.status === 401) onLogout();
@@ -236,7 +258,7 @@ function EquipmentFolders({folderId, folderParams, handover, user, functions = [
 
  return <AdminPage title={screens[currentScreen].title} description={screens[currentScreen].description}
   eyebrow={dashboardRoles[user.role]?.category} code={currentScreen}>
-  <AdminMessage notice={initialNotice}/>
+  <AdminMessage notice={notice || initialNotice}/>
   {!handover && <EquipmentRequestNavigation activeCode={screen} user={user} functions={functions} onNavigate={onNavigate}/>}
   {!folderId && data?.stats?.length === 4 &&
    <AdminStats labels={data.stats.map(metric => metric.label)} values={data.stats.map(metric => metric.value)}/>}
@@ -254,8 +276,10 @@ function EquipmentFolders({folderId, folderParams, handover, user, functions = [
      onClick={() => onNavigate(handoverPath(folderId, {stage: 'ALL'}))} disabled={saving}>
      <FileText size={16} aria-hidden="true"/>Mở bàn giao của lớp
     </button>}
-    {!handover && folder?.pending > 0 && folderId !== unassigned && canOpenRequest &&
-     <button type="button" onClick={showConfirmation} disabled={busy || Boolean(failure) || !inventory?.canAccept || !inventory?.pendingToken}>Tiếp nhận thư mục</button>}
+    {canSelect && folder?.pending > 0 &&
+     <button type="button" onClick={showConfirmation} disabled={busy || Boolean(failure) || !chosen.length || selectionShortage.length > 0}>
+      <Check size={16} aria-hidden="true"/>Tiếp nhận yêu cầu{chosen.length ? ` (${quantity(chosen.length)})` : ''}
+     </button>}
     {learnerView && canHandover && <button type="button" onClick={exportDocuments}
      disabled={busy || exporting || Boolean(failure) || !data?.total}>
      <Download size={16} aria-hidden="true"/>{exporting ? 'Đang tạo biên bản…' : 'Tạo biên bản hàng loạt'}
@@ -267,8 +291,11 @@ function EquipmentFolders({folderId, folderParams, handover, user, functions = [
     {folderId === unassigned ? <p>Yêu cầu cũ chưa gắn lớp. Mở từng yêu cầu để kiểm tra.</p> : <>
      {inventory?.missingTypeCount > 0 && <p className="field-error">{quantity(inventory.missingTypeCount)} yêu cầu chưa có loại thiết bị.</p>}
      {inventory?.missingStudentCount > 0 && <p className="field-error">{quantity(inventory.missingStudentCount)} yêu cầu chưa gắn học viên.</p>}
-     {inventory?.shortages?.length > 0 && <ul className="field-error">
-      {inventory.shortages.map((item, index) => <li key={item.id || index}>{item.name} · Cần {quantity(item.required)}, còn {quantity(item.available)}</li>)}
+     {canSelect && <p>{chosen.length ? `Đã chọn ${quantity(chosen.length)} yêu cầu để tiếp nhận.` : 'Tích chọn các yêu cầu cần tiếp nhận rồi bấm “Tiếp nhận yêu cầu”.'}</p>}
+     {selectionShortage.length > 0 ? <ul className="field-error">
+      {selectionShortage.map(item => <li key={item.id}>{item.name} · Các yêu cầu đã chọn cần {quantity(item.required)}, kho còn {quantity(item.available)}</li>)}
+     </ul> : inventory?.shortages?.length > 0 && <ul className="equipment-folder-stock-note">
+      {inventory.shortages.map((item, index) => <li key={item.id || index}>{item.name} · Cả lớp cần {quantity(item.required)}, kho còn {quantity(item.available)}. Hãy chọn số yêu cầu vừa với tồn kho.</li>)}
      </ul>}
      <button type="button" className="admin-text-button" disabled={saving} onClick={reload}><RefreshCw size={14}/>Kiểm tra lại tồn kho</button>
     </>}
@@ -294,8 +321,14 @@ function EquipmentFolders({folderId, folderParams, handover, user, functions = [
     : learnerView ? <LearnerHandoverList learners={data.items} focusId={focusId}
      canOpenRequest={canOpenRequest} canViewReceipt={canViewReceipt} onOpen={openRequest}/>
     : folderId ? <div className="admin-table-scroll"><table className="admin-table equipment-learner-requests">
-     <thead><tr>{['Học viên','Yêu cầu','Loại thiết bị','Số lượng','Ngày tạo','Trạng thái','Thao tác'].map(label => <th key={label} scope="col">{label}</th>)}</tr></thead>
-     <tbody>{data.items.map(request => <tr key={request.id}>
+     <thead><tr>{canSelect && <th scope="col" className="equipment-select-cell">
+      <SelectAllRequests rows={selectableRows} selected={selected} disabled={saving}
+       onChange={checked => setSelected(checked ? new Map(selectableRows.map(row => [row.id, row])) : new Map())}/>
+     </th>}{['Học viên','Yêu cầu','Loại thiết bị','Số lượng','Ngày tạo','Trạng thái','Thao tác'].map(label => <th key={label} scope="col">{label}</th>)}</tr></thead>
+     <tbody>{data.items.map(request => <tr key={request.id} className={selected.has(request.id) ? 'is-selected' : undefined}>
+      {canSelect && <td className="equipment-select-cell">{selectableRequest(request) &&
+       <input type="checkbox" aria-label={'Chọn yêu cầu của ' + (request.studentName || request.title)} disabled={saving}
+        checked={selected.has(request.id)} onChange={event => toggle(request, event.target.checked)}/>}</td>}
       <td><strong>{request.studentName || 'Chưa gắn học viên'}</strong>{request.studentCode && <small>{request.studentCode}</small>}</td>
       <td>{request.title}</td><td>{request.groupName || 'Chưa chọn'}</td><td>{quantity(request.quantity)}</td>
       <td>{formatTime(request.createdAt)}</td>
@@ -309,10 +342,9 @@ function EquipmentFolders({folderId, folderParams, handover, user, functions = [
      <i className="equipment-folder-icon"><Folder size={22} aria-hidden="true"/></i>
      <div className="equipment-folder-name"><strong>{item.id === unassigned ? 'Chưa gắn lớp' : item.className || item.classCode}</strong>
       {item.classCode && <small>{item.classCode}</small>}</div>
-     <dl className="equipment-folder-counts">
+     <dl className={'equipment-folder-counts' + (handover ? ' is-handover' : '')}>
       <div><dt>Yêu cầu</dt><dd>{quantity(item.total)}</dd></div>
-      {handover ? <div><dt>Đã cấp số biên bản</dt><dd>{quantity(item.documents)}</dd></div>
-       : <div><dt>Chờ tiếp nhận</dt><dd>{quantity(item.pending)}</dd></div>}
+      {!handover && <div><dt>Chờ tiếp nhận</dt><dd>{quantity(item.pending)}</dd></div>}
       <div><dt>Chờ bàn giao</dt><dd>{quantity(item.accepted)}</dd></div>
       <div><dt>Đã bàn giao</dt><dd>{quantity(item.delivered)}</dd></div>
      </dl>
@@ -322,10 +354,13 @@ function EquipmentFolders({folderId, folderParams, handover, user, functions = [
    {!loading && !failure && data && (data.totalPages > 1 || data.page > 0) &&
     <AdminPagination page={data.page} total={data.total} totalPages={data.totalPages} size={data.size || 25} onPage={changePage}/>}
   </section>
-  {pending !== null && <AdminDialog title="Tiếp nhận yêu cầu của lớp" busy={saving} onClose={() => setPending(null)}>
-   <form className="admin-dialog-body" onSubmit={acceptFolder}>
+  {pending !== null && <AdminDialog title="Tiếp nhận yêu cầu đã chọn" busy={saving} onClose={() => setPending(null)}>
+   <form className="admin-dialog-body" onSubmit={acceptSelected}>
     <AdminMessage error={actionError}/>
-    <p>Tiếp nhận <strong>{quantity(pending.pendingCount)} yêu cầu</strong> đang chờ của {folder.classCode || folderName}.</p>
+    <p>Tiếp nhận <strong>{quantity(pending.length)} yêu cầu</strong> đã chọn của {folder?.classCode || folderName}.</p>
+    <ul className="equipment-accept-list">{pending.map(request => <li key={request.id}>
+     <strong>{request.studentName}</strong><small>{request.studentCode} · {request.title} · {request.groupName}</small>
+    </li>)}</ul>
     <p className="admin-muted">Sau khi tiếp nhận, mở từng học viên để chuẩn bị bàn giao.</p>
     <div className="admin-dialog-actions">
      <button type="button" className="admin-secondary" data-initial-focus onClick={() => setPending(null)} disabled={saving}>Hủy</button>

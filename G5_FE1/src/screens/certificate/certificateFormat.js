@@ -45,7 +45,7 @@ export function verifyUrl(origin, path) {
  return String(origin || '').replace(/\/$/, '') + path;
 }
 
-/** Saved PDF name suggested by the browser's print dialog. */
+/** Name of the downloaded certificate PDF, without the .pdf extension. */
 export function certificateFileName(number) {
  return 'Chung-chi-' + String(number || 'BK-VTCMS').replace(/[^A-Za-z0-9-]/g, '');
 }

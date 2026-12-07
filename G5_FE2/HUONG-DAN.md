@@ -20,6 +20,7 @@ Website quản lý `G5_FE1` chạy riêng tại http://localhost:8082. Hướng 
 - `lo-trinh.html`: các bước từ tư vấn tới chuẩn bị cho công việc.
 - `doanh-nghiep.html`: ví dụ doanh nghiệp tham khảo; chưa phải danh sách đối tác xác nhận.
 - `lien-he.html`: form chỉ tư vấn học nghề; đã bỏ Tìm việc và Doanh nghiệp.
+- `xac-minh-chung-chi.html`: tra cứu chứng chỉ hoàn thành khóa học bằng mã xác minh 12 ký tự in trên chứng chỉ.
 
 ## Trang chi tiết khóa học
 - `khoa-hoc-an-toan-san-xuat.html`
@@ -39,6 +40,8 @@ Footer có điện thoại 0368488333 và email contact@csgroup.vn theo thông t
 Trang Các ngành nghề và form tư vấn dùng cùng 4 ngành sửa chữa đã cấu hình. Nội dung học, thời lượng, lịch khai giảng, học phí, điều kiện tham gia và hoàn thành được tư vấn theo khóa học trước khi đăng ký. Các trang chương trình nền tảng hiện có là nội dung minh họa cho dự án.
 
 Form gửi `fullName`, `phone`, `email`, `contactTime`, `description`, `program_name` tới `POST /api/public/consultations`. `program_name` là phần chữ hiển thị của option đã chọn. Checkbox đồng ý được kiểm tra trên giao diện. Backend lưu vào bảng PostgreSQL `consultation_registrations`, tự cấp `id`, `created_date` và trả mã đăng ký khi thành công. Khi có lỗi, form giữ thông tin đã nhập và hiển thị lỗi để thử lại. Luồng này chưa tự gửi email hoặc phân công tư vấn viên.
+
+Trang Xác minh chứng chỉ gọi `GET /api/public/certificates/{ma}` (không cần đăng nhập). Ô nhập nhận mã 12 ký tự, có thể có dấu cách hoặc gạch ngang, hoặc dán nguyên đường dẫn xác minh in trên chứng chỉ. Kết quả hợp lệ chỉ hiện các thông tin đã in trên chứng chỉ: học viên, khóa học, ngày hoàn thành, xếp loại, số hiệu và ngày cấp. Có thể mở thẳng kết quả bằng `xac-minh-chung-chi.html?ma=<MÃ>`.
 
 ## Build
 

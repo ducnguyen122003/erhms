@@ -390,7 +390,7 @@ query('#consultation-form')?.addEventListener('submit',async event=>{
   if(fullName.length<2||fullName.length>120)invalid(name,'Vui lòng nhập họ tên từ 2 đến 120 ký tự.');
   const normalizedPhone=phone.value.replace(/[\s().-]/g,'');
   if(normalizedPhone.length>20||!/^(?:0\d{9}|\+?84\d{9})$/.test(normalizedPhone))invalid(phone,'Vui lòng nhập số điện thoại hợp lệ, ví dụ 0912345678.');
-  if(emailAddress.length>190||(emailAddress&&!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(emailAddress)))invalid(email,'Vui lòng nhập email hợp lệ, tối đa 190 ký tự.');
+  if(emailAddress.length>190||(emailAddress&&!/^[^\s@]+@gmail\.com$/i.test(emailAddress)))invalid(email,'Email phải có đuôi @gmail.com, tối đa 190 ký tự.');
   if(!validInterests.has(interest.value)||!programName||programName.length>255)invalid(interest,'Vui lòng chọn ngành nghề hoặc khóa học bạn quan tâm, tối đa 255 ký tự.');
   if(!validContactTimes.has(time.value))invalid(time,'Vui lòng chọn thời gian liên hệ phù hợp.');
   if(details.length>2000)invalid(message,'Nội dung chia sẻ tối đa 2000 ký tự.');
@@ -434,6 +434,66 @@ if(query('#consultation-form')){
   const selected=params.get('quan-tam');
   selectConsultation('training',selected==='electronics-household-repair'?'electronics-repair':selected,false);
   query('#interest').addEventListener('change',()=>updateConsultationUrl(query('#interest').value));
+}
+// Certificate check: the 12-character code printed beside the QR code on a completion certificate.
+const certificateForm=query('#certificate-form');
+if(certificateForm){
+  const codeInput=query('#certificate-code'),certificateError=query('#certificate-error'),certificateResult=query('#certificate-result');
+  let certificateRequest=null;
+  const certificateCode=value=>{
+    const raw=String(value||'').trim();
+    const linked=raw.match(/[?&]ma=([A-Za-z0-9-]+)/i)||raw.match(/\/([A-Za-z0-9-]+)\/?(?:[?#].*)?$/);
+    return (linked?linked[1]:raw).toUpperCase().replace(/[^A-Z0-9]/g,'');
+  };
+  const certificateDay=value=>{const day=/^(\d{4})-(\d{2})-(\d{2})/.exec(String(value||''));return day?day[3]+'/'+day[2]+'/'+day[1]:'—';};
+  const certificateIssued=value=>{const date=new Date(value);return value&&!Number.isNaN(date.getTime())?date.toLocaleDateString('vi-VN',{timeZone:'Asia/Ho_Chi_Minh',day:'2-digit',month:'2-digit',year:'numeric'}):'—';};
+  const certificateCard=(kind,title,detail,body='')=>'<section class="verify-card is-'+kind+'"><header><span class="verify-card-icon">'+icon(kind==='valid'?'shield':'alert')+'</span><div><strong>'+title+'</strong><span>'+detail+'</span></div></header>'+body+'</section>';
+  const setCertificateError=message=>{
+    certificateError.textContent=message;certificateError.hidden=!message;
+    if(message)codeInput.setAttribute('aria-invalid','true');else codeInput.removeAttribute('aria-invalid');
+  };
+  const stopCertificateRequest=()=>{certificateRequest?.abort();certificateRequest=null;certificateForm.removeAttribute('aria-busy');};
+  async function verifyCertificate(code){
+    stopCertificateRequest();
+    const request=new AbortController();certificateRequest=request;
+    certificateForm.setAttribute('aria-busy','true');
+    certificateResult.innerHTML='<p class="verify-status">'+icon('clock')+'Đang kiểm tra chứng chỉ…</p>';
+    let html;
+    try{
+      const response=await fetch('/api/public/certificates/'+encodeURIComponent(code),{headers:{Accept:'application/json'},cache:'no-store',signal:request.signal});
+      if(response.status===404)html=certificateCard('invalid','Không tìm thấy chứng chỉ','Mã '+escapeHtml(code)+' không khớp với chứng chỉ nào do trung tâm cấp. Hãy kiểm tra lại từng ký tự.');
+      else{
+        const found=await response.json().catch(()=>null);
+        if(!response.ok||!found||found.valid!==true)throw new Error('Unexpected verification response');
+        const rows=[['Học viên',found.studentName],['Khóa học',(found.courseName||'—')+(found.durationMonths?' · '+found.durationMonths+' tháng':'')],['Ngày hoàn thành',certificateDay(found.completedOn)],['Xếp loại',found.classification],['Số hiệu chứng chỉ',found.certificateNumber],['Ngày cấp',certificateIssued(found.issuedAt)]];
+        html=certificateCard('valid','Chứng chỉ hợp lệ','Do '+escapeHtml(found.centerName||'trung tâm')+' cấp trên hệ thống BK-VTCMS','<dl>'+rows.map(([label,value])=>'<div><dt>'+label+'</dt><dd>'+escapeHtml(value||'—')+'</dd></div>').join('')+'</dl><p>Đối chiếu họ tên và số hiệu với bản chứng chỉ bạn nhận được. Nếu thông tin khác nhau, chứng chỉ đó không do trung tâm cấp.</p>');
+      }
+    }catch{
+      if(request.signal.aborted)return;
+      html=certificateCard('invalid','Chưa kiểm tra được chứng chỉ','Không kết nối được máy chủ xác minh. Vui lòng thử lại sau.');
+    }finally{
+      if(certificateRequest===request){certificateRequest=null;certificateForm.removeAttribute('aria-busy');}
+    }
+    if(!request.signal.aborted)certificateResult.innerHTML=html;
+  }
+  function checkCertificate(value){
+    const code=certificateCode(value);
+    if(code.length!==12){
+      stopCertificateRequest();certificateResult.innerHTML='';
+      setCertificateError(code?'Mã xác minh gồm đúng 12 ký tự chữ và số; mã bạn nhập có '+code.length+' ký tự.':'Vui lòng nhập mã xác minh in trên chứng chỉ.');
+      codeInput.focus();return;
+    }
+    setCertificateError('');
+    codeInput.value=code;
+    const url=new URL(window.location.href);
+    url.searchParams.set('ma',code);
+    window.history.replaceState(null,'',url.pathname+url.search+url.hash);
+    verifyCertificate(code);
+  }
+  certificateForm.addEventListener('submit',event=>{event.preventDefault();checkCertificate(codeInput.value);});
+  codeInput.addEventListener('input',()=>{if(!certificateError.hidden)setCertificateError('');});
+  const linkedCode=new URLSearchParams(window.location.search).get('ma');
+  if(linkedCode){codeInput.value=linkedCode;checkCertificate(linkedCode);}
 }
 const legacyPages={'#trang-chu':'index.html','#gioi-thieu':'ve-chung-toi.html','#viec-lam':'nganh-nghe.html','#dao-tao':'dao-tao.html','#lo-trinh':'lo-trinh.html','#doanh-nghiep':'doanh-nghiep.html','#lien-he':'lien-he.html'};
 if(document.body.dataset.page==='home'&&Object.hasOwn(legacyPages,window.location.hash))window.location.replace(legacyPages[window.location.hash]);

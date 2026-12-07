@@ -123,7 +123,7 @@ public class StudentAccountExcelService {
                     "Các cột có (*) bắt buộc: Họ và tên, Số điện thoại, Email, Khóa quan tâm. Mỗi dòng là một học viên.",
                     "Chỉ nhận file .xlsx, tối đa 2 MB và 500 hồ sơ mỗi lần. Bỏ qua dòng hoàn toàn trống.",
                     "Số điện thoại: giữ kiểu Text để không mất số 0 đầu; chấp nhận 0xxxxxxxxx, 84xxxxxxxxx hoặc +84xxxxxxxxx.",
-                    "Họ và tên: 2–120 ký tự; Email bắt buộc hợp lệ, tối đa 190 ký tự; Khóa quan tâm: tối đa 255 ký tự.",
+                    "Họ và tên: 2–120 ký tự; Email phải có đuôi @gmail.com, tối đa 190 ký tự; Khóa quan tâm: tối đa 255 ký tự.",
                     "Thời gian liên hệ: Bất kỳ / Buổi sáng / Buổi chiều (hoặc any / morning / afternoon); để trống là Bất kỳ.",
                     "Nội dung tư vấn: không bắt buộc, tối đa 2000 ký tự. Chỉ nhập văn bản, không dùng công thức.",
                     "Email trùng trong file, hồ sơ hoặc tài khoản hiện có sẽ được báo lỗi; email được dùng để cấp tài khoản và gửi mật khẩu.",
@@ -141,7 +141,7 @@ public class StudentAccountExcelService {
                 cell.setCellStyle(index == 0 ? headerStyle : textStyle);
             }
             String[] examples = {
-                    "Họ và tên (*): Nguyễn Văn An", "Số điện thoại (*): 0901234567", "Email (*): an@example.com",
+                    "Họ và tên (*): Nguyễn Văn An", "Số điện thoại (*): 0901234567", "Email (*): an@gmail.com",
                     "Khóa quan tâm (*): May công nghiệp", "Thời gian liên hệ: Buổi sáng", "Nội dung tư vấn: Muốn tìm hiểu lịch học."
             };
             for (int index = 0; index < examples.length; index++) {

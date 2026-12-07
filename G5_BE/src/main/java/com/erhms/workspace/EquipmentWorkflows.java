@@ -231,7 +231,9 @@ public class EquipmentWorkflows {
         if(previousType!=null&&!selectedType.isEmpty()&&!previousType.toString().equalsIgnoreCase(selectedType))
             throw invalid("equipmentGroupId","Thiết bị mới phải cùng loại với thiết bị đang mượn.");
         UUID equipmentType=previousType==null?activeEquipmentType(selectedType):previousType;
-        return new RequestInfo(text(input,"title",160,true), quantity, neededOn, text(input,"description",2000,true), equipmentType);
+        // The purpose of use is optional; a lost or damaged device still has to be described.
+        String description = text(input,"description",2000,EquipmentReplacement.linked(type));
+        return new RequestInfo(text(input,"title",160,true), quantity, neededOn, description.isEmpty() ? null : description, equipmentType);
     }
 
     private UUID insertRequest(UUID classId, long student, String type, RequestInfo info, User actor) {
@@ -308,16 +310,17 @@ public class EquipmentWorkflows {
         var pending=pendingFolderRequests(classId,false);
         var stock=FolderStock.of(pending);
         var shortages=new ArrayList<Map<String,Object>>();
+        // Stock per equipment type, so the screen can check a partial selection before submitting it.
+        var types=new ArrayList<Map<String,Object>>();
         for(var entry:stock.quantities().entrySet()){
             long available=availableToRequest(entry.getKey(),null);
-            if(available<entry.getValue()){
-                Object name=d.one("SELECT name FROM m_equipment_group WHERE id=?",entry.getKey()).get("name");
-                shortages.add(Map.of("name",name,"required",entry.getValue(),"available",available));
-            }
+            Object name=d.one("SELECT name FROM m_equipment_group WHERE id=?",entry.getKey()).get("name");
+            types.add(Map.of("id",entry.getKey().toString(),"name",name,"required",entry.getValue(),"available",available));
+            if(available<entry.getValue())shortages.add(Map.of("name",name,"required",entry.getValue(),"available",available));
         }
         return Map.of("canAccept",classId!=null&&!pending.isEmpty()&&shortages.isEmpty()
                         &&stock.missingTypes()==0&&stock.missingStudents()==0,
-                "shortages",shortages,"missingTypeCount",stock.missingTypes(),"missingStudentCount",stock.missingStudents(),
+                "shortages",shortages,"stock",types,"missingTypeCount",stock.missingTypes(),"missingStudentCount",stock.missingStudents(),
                 "pendingCount",pending.size(),"pendingToken",pendingToken(pending));
     }
 
@@ -331,68 +334,51 @@ public class EquipmentWorkflows {
         if(pending.isEmpty())throw conflict("Lớp không còn yêu cầu chờ tiếp nhận.");
         if(pending.size()!=expectedPending||!pendingToken(pending).equals(expectedToken))
             throw conflict("Danh sách chờ đã thay đổi. Hãy tải lại thư mục lớp.");
-        var stock=FolderStock.of(pending);
+        markAccepted(pending,"Không đủ thiết bị để tiếp nhận toàn bộ yêu cầu của lớp.");
+        return Map.of("acceptedCount",pending.size(),"notice","Đã tiếp nhận "+pending.size()+" yêu cầu của lớp.");
+    }
+
+    /** Accepts only the initial requests the support staff selected in a class folder. */
+    @Transactional
+    public Map<String,Object> acceptSelected(UUID classId,Map<String,Object> input,User actor) {
+        role(actor,"IT_SUPPORT");
+        if(classId==null)throw conflict("Hồ sơ chưa gắn lớp nên chưa thể tiếp nhận theo lớp.");
+        var items=items(input,"requests");
+        if(items.isEmpty()||items.size()>100)throw invalid("requests","Chọn từ 1 đến 100 yêu cầu cần tiếp nhận.");
+        var selected=new TreeMap<UUID,Long>();
+        for(var item:items){
+            UUID id=uuid(item,"id");long version=number(item,"version",0,Long.MAX_VALUE);
+            if(selected.putIfAbsent(id,version)!=null)throw invalid("requests","Một yêu cầu chỉ được chọn một lần.");
+        }
+        d.one("SELECT id FROM training_classes WHERE id=?",classId);
+        // Same lock order as accepting the whole folder: the class's pending rows first, then equipment types.
+        var chosen=pendingFolderRequests(classId,true).stream()
+                .filter(request->selected.containsKey(uuid(request.get("id").toString()))).toList();
+        if(chosen.size()!=selected.size())
+            throw conflict("Có yêu cầu đã được xử lý hoặc không thuộc lớp này. Hãy tải lại thư mục lớp.");
+        for(var request:chosen)
+            if(((Number)request.get("version")).longValue()!=selected.get(uuid(request.get("id").toString())))
+                throw conflict("Yêu cầu vừa thay đổi. Hãy tải lại thư mục lớp.");
+        markAccepted(chosen,"Không đủ thiết bị để tiếp nhận các yêu cầu đã chọn. Hãy bỏ bớt yêu cầu hoặc kiểm tra lại tồn kho.");
+        return Map.of("acceptedCount",chosen.size(),"notice","Đã tiếp nhận "+chosen.size()+" yêu cầu đã chọn.");
+    }
+
+    /** Moves locked, pending initial requests to "Chờ bàn giao" when every one has a type, a learner and stock. */
+    private void markAccepted(List<Map<String,Object>> requests,String shortage) {
+        var stock=FolderStock.of(requests);
         if(stock.missingTypes()>0||stock.missingStudents()>0)
             throw conflict("Có yêu cầu chưa chọn loại thiết bị hoặc chưa gắn học viên.");
         lockEquipmentTypes(stock.quantities().keySet());
         for(var entry:stock.quantities().entrySet())
-            if(availableToRequest(entry.getKey(),null)<entry.getValue())
-                throw conflict("Không đủ thiết bị để tiếp nhận toàn bộ yêu cầu của lớp.");
-
+            if(availableToRequest(entry.getKey(),null)<entry.getValue())throw conflict(shortage);
         int[] updated=d.jdbc.batchUpdate("UPDATE equipment_requests SET status='PREPARING',version=version+1 WHERE id=? AND status='NEW' AND request_type='INITIAL'",
-                pending.stream().map(request->new Object[]{uuid(request.get("id").toString())}).toList());
+                requests.stream().map(request->new Object[]{uuid(request.get("id").toString())}).toList());
         if(Arrays.stream(updated).anyMatch(count->count==0))
             throw conflict("Danh sách chờ đã thay đổi. Hãy tải lại thư mục lớp.");
-        return Map.of("acceptedCount",pending.size(),"notice","Đã tiếp nhận "+pending.size()+" yêu cầu của lớp.");
     }
 
     private static boolean awaitingHandover(Map<String,Object> request) {
         return List.of("PREPARING","READY").contains(request.get("status"));
-    }
-
-    public Map<String,Object> confirmDamage(String id,Map<String,Object> input,User actor,boolean otherLossResolution) {
-        role(actor,"IT_SUPPORT");
-        UUID requestId=uuid(id);
-        d.lock("equipment_requests",requestId,input);
-        var request=d.record("requests",id,actor);
-        String requestType=Objects.toString(request.get("requestType"),"");
-        if(!EquipmentReplacement.linked(requestType))
-            throw invalid("requestType","Chỉ xác nhận thiệt hại cho yêu cầu cấp lại do mất hoặc đổi do hư hỏng.");
-        if(!"NEW".equals(request.get("status"))&&!awaitingHandover(request))
-            throw conflict("Yêu cầu đã kết thúc.");
-        if(request.get("previousLoanId")==null||request.get("classId")==null||request.get("studentId")==null)
-            throw conflict("Yêu cầu chưa có đủ thông tin lớp, học viên hoặc thiết bị cũ.");
-        UUID loanId=uuid(request.get("previousLoanId").toString()),classId=uuid(request.get("classId").toString());
-        long student=((Number)request.get("studentId")).longValue();
-        if(!Boolean.TRUE.equals(request.get("damageAssessmentPending")))throw conflict("Thiệt hại của yêu cầu này đã được xác nhận.");
-        if(otherLossResolution){
-            if(!EquipmentReplacement.LOST.equals(requestType))
-                throw invalid("requestType","Chỉ áp dụng hướng xử lý này cho báo mất thiết bị.");
-            String reason=text(input,"rejectionReason",1000,true);
-            d.jdbc.update("UPDATE equipment_requests SET status='REJECTED',rejection_reason=?,version=version+1 WHERE id=?",reason,requestId);
-            training.notify(student,"Đã đóng yêu cầu báo mất thiết bị",reason,"StudentAssetReceipt",loanId.toString(),actor);
-            return Map.of("screen","EquipmentRequestDetail_IT","id",id,
-                    "notice","Đã ghi nhận hướng xử lý và đóng yêu cầu cấp lại.");
-        }
-        var contract=d.one("SELECT * FROM training_contracts WHERE id=(SELECT contract_id FROM equipment_loans WHERE id=?) FOR UPDATE",loanId);
-        var oldLoan=replacements.lockOutstandingLoan(loanId,classId,student);
-        OffsetDateTime confirmedAt=OffsetDateTime.now(EQUIPMENT_ZONE);
-        var assessment=replacements.assess(requestType,input,oldLoan,confirmedAt);
-        if(assessment.percent()==0){
-            d.jdbc.update("UPDATE equipment_requests SET status='REJECTED',rejection_reason=?,version=version+1 WHERE id=?",
-                    "Thiệt hại 0%. "+assessment.technicalNote(),requestId);
-            training.notify(student,"Yêu cầu cấp thiết bị mới đã bị từ chối",
-                    "IT xác định thiệt hại 0%. Thiết bị "+oldLoan.get("assetCode")+" tiếp tục được gán cho bạn.",
-                    "StudentAssetReceipt",loanId.toString(),actor);
-            return Map.of("screen","EquipmentRequestDetail_IT","id",id,
-                    "notice","Đã từ chối cấp thiết bị mới. Thiết bị cũ tiếp tục được gán cho học viên.");
-        }
-        if(d.count("SELECT COUNT(*) FROM deposit_settlements WHERE contract_id=?",uuid(contract.get("id").toString()))>0)
-            throw conflict("Tiền cọc của hợp đồng đã được quyết toán.");
-        replacements.finish(requestId,oldLoan,requestType,confirmedAt,assessment,contract,actor);
-        d.jdbc.update("UPDATE equipment_requests SET status='NEW',version=version+1 WHERE id=?",requestId);
-        return Map.of("screen","EquipmentRequestDetail_IT","id",id,
-                "notice","Đã xác nhận thiệt hại. Học viên cần nộp tiền bồi thường và chờ kế toán xác nhận trước khi được cấp thiết bị mới.");
     }
 
     List<Map<String,Object>> handoverAssets(Map<String,Object> request) {
@@ -467,11 +453,8 @@ public class EquipmentWorkflows {
         d.lock("equipment_requests",key,p);
         var request=d.record("requests",id,u);
         if(!"NEW".equals(request.get("status")))throw conflict("Yêu cầu đã được xử lý. Hãy tải lại thông tin.");
-        if(EquipmentReplacement.linked(Objects.toString(request.get("requestType"),""))){
-            if("reject".equals(action))throw conflict(EquipmentReplacement.LOST.equals(request.get("requestType"))
-                    ?"Chọn xử lý theo hướng khác trên hồ sơ báo mất để đóng yêu cầu."
-                    :"Dùng kết quả đánh giá 0% để từ chối yêu cầu cấp thiết bị mới.");
-        }
+        if (EquipmentReplacement.linked(Objects.toString(request.get("requestType"),"")) && "reject".equals(action))
+            throw conflict("Yêu cầu đang chờ quy trình xử lý mất hoặc hỏng thiết bị.");
         if(action.equals("prepare"))requireReplacementReady(request);
         UUID type=equipmentType(request);
         if(type!=null)lockEquipmentTypes(List.of(type));
@@ -496,32 +479,34 @@ public class EquipmentWorkflows {
         requireReplacementReady(request);
         if(!awaitingHandover(request))throw conflict("Cần tiếp nhận yêu cầu trước khi bàn giao thiết bị.");
         if(request.get("studentId")==null||request.get("classId")==null)throw conflict("Yêu cầu chưa có học viên và lớp nhận thiết bị");
-        long student=((Number)request.get("studentId")).longValue();UUID classId=uuid(request.get("classId").toString());d.requireClassStudent(classId,student);
-        UUID previousLoan=request.get("previousLoanId")==null?null:uuid(request.get("previousLoanId").toString());
-        String contractScope="SELECT c.* FROM training_contracts c JOIN training_enrollments e ON e.contract_id=c.id WHERE e.class_id=? AND e.student_id=? AND e.status='ACTIVE' AND c.status='ACTIVE'";
-        var contracts=previousLoan==null?d.rows(contractScope+" ORDER BY c.created_at DESC",classId,student):
-                d.rows(contractScope+" AND c.id=(SELECT contract_id FROM equipment_loans WHERE id=?)",classId,student,previousLoan);
-        if(contracts.isEmpty())throw conflict("Chưa có hợp đồng đang học gắn với lớp và học viên");var contract=contracts.get(0);UUID contractId=uuid(contract.get("id").toString());
-        contract=d.one("SELECT * FROM training_contracts WHERE id=? FOR UPDATE",contractId);
-        if(!"ACTIVE".equals(contract.get("status")))throw conflict("Hợp đồng không còn ở trạng thái đang đào tạo");
-        if(d.count("SELECT COUNT(*) FROM training_enrollments WHERE contract_id=? AND (academic_completed_at IS NOT NULL OR academic_failed_at IS NOT NULL)",contractId)>0
-                ||d.count("SELECT COUNT(*) FROM deposit_refund_requests WHERE contract_id=?",contractId)>0
-                ||d.count("SELECT COUNT(*) FROM deposit_settlements WHERE contract_id=?",contractId)>0)
-            throw conflict("Hồ sơ đã hoàn thành học tập hoặc đang quyết toán cọc, không bàn giao thêm thiết bị");
-        // Coordinate with initial requests so the candidate check cannot race a handover.
-        d.one("SELECT id FROM training_classes WHERE id=? FOR UPDATE",classId);
-        d.requireClassStudent(classId,student);
-        BigDecimal paid=d.jdbc.queryForObject("SELECT COALESCE(SUM(amount),0) FROM financial_transactions WHERE contract_id=? AND kind='DEPOSIT' AND status='CONFIRMED'",BigDecimal.class,contractId);
-        if(paid.compareTo(new BigDecimal(contract.get("depositDue").toString()))<0)throw conflict("Chưa được kế toán xác nhận đủ điều kiện cọc theo hợp đồng");
+        long student = ((Number) request.get("studentId")).longValue();
+        UUID classId = uuid(request.get("classId").toString());
+        UUID previousLoan = request.get("previousLoanId") == null ? null : uuid(request.get("previousLoanId").toString());
+        // Keep historical links for receipts. An active enrollment is sufficient for ordinary handovers.
+        String activeEnrollment = "status='ACTIVE' AND closed_at IS NULL AND academic_completed_at IS NULL AND academic_failed_at IS NULL";
+        var enrollment = d.rows("SELECT id,contract_id FROM training_enrollments WHERE class_id=? AND student_id=? AND "
+                + activeEnrollment
+                + (previousLoan == null ? "" : " AND contract_id IS NOT DISTINCT FROM (SELECT contract_id FROM equipment_loans WHERE id=?)")
+                + " ORDER BY created_at DESC,id",
+                previousLoan == null ? new Object[]{classId, student} : new Object[]{classId, student, previousLoan})
+                .stream().findFirst().orElseThrow(() -> conflict("Học viên cần có lượt học đang hoạt động trong lớp để nhận thiết bị."));
+        UUID enrollmentId = uuid(enrollment.get("id").toString());
+        UUID contractId = enrollment.get("contractId") == null ? null : uuid(enrollment.get("contractId").toString());
+        if (contractId != null) d.one("SELECT id FROM training_contracts WHERE id=? FOR UPDATE", contractId);
+        // Coordinate with initial requests and course completion before changing stock.
+        d.one("SELECT id FROM training_classes WHERE id=? FOR UPDATE", classId);
+        if (d.rows("SELECT id FROM training_enrollments WHERE id=? AND " + activeEnrollment + " FOR UPDATE", enrollmentId).isEmpty())
+            throw conflict("Lượt học đã kết thúc, vui lòng tải lại yêu cầu bàn giao.");
         if(!flag(p,"equipmentChecked")||!flag(p,"studentChecked"))throw invalid("equipmentChecked","Xác nhận kiểm tra thiết bị và học viên đã kiểm tra trực tiếp");
-        String evidence=text(p,"receiptEvidence",1000,true),signedBy=text(p,"signedBy",120,true);
+        // The signed receipt is optional: the handover form no longer asks for it.
+        String evidence=text(p,"receiptEvidence",1000,false),signedBy=text(p,"signedBy",120,true);
         String studentName=d.jdbc.queryForObject("SELECT full_name FROM m_user WHERE user_id=?",String.class,student);
         if(!signedBy.equalsIgnoreCase(studentName))throw invalid("signedBy","Tên người ký nhận phải khớp học viên nhận thiết bị");
         OffsetDateTime received=instant(p,"receivedAt",true),due=handoverReturnDue(p,received,classId);
         if(previousLoan!=null){
             var paidAt=replacements.paymentConfirmedAt(requestId);
             if(paidAt!=null&&received.isBefore(paidAt.truncatedTo(ChronoUnit.MINUTES)))
-                throw invalid("receivedAt","Ngày giờ bàn giao phải từ thời điểm kế toán xác nhận đã nhận tiền bồi thường.");
+                throw invalid("receivedAt","Ngày giờ bàn giao phải từ mốc thời gian đã ghi nhận trong hồ sơ sự cố.");
         }
         var selected=items(p,"assets");if(selected.isEmpty())throw invalid("assets","Chọn thiết bị bàn giao");
         long remaining=handoverRemaining(request,d.count("SELECT COUNT(*) FROM equipment_loans WHERE request_id=?",requestId));
@@ -534,19 +519,17 @@ public class EquipmentWorkflows {
             if(available.isEmpty()||!Objects.equals(selectedTypes.get(asset),equipmentType(available.get(0))))
                 throw conflict("Thiết bị đã đổi loại hoặc không còn sẵn sàng cấp phát. Hãy tải lại danh sách.");
             UUID key=UUID.randomUUID();if(first==null)first=key;
-            d.jdbc.update("INSERT INTO equipment_loans(id,asset_id,student_id,class_id,received_at,return_due_at,deposit_amount,return_status,request_id,contract_id,handed_over_by,receipt_evidence) VALUES (?,?,?,?,?,?,0,'ACTIVE',?,?,?,?)",key,asset,student,classId,received,due,requestId,contractId,u.id,evidence);
+            d.jdbc.update("INSERT INTO equipment_loans(id,asset_id,student_id,class_id,received_at,return_due_at,deposit_amount,return_status,request_id,contract_id,handed_over_by,receipt_evidence) VALUES (?,?,?,?,?,?,0,'ACTIVE',?,?,?,?)",key,asset,student,classId,received,due,requestId,contractId,u.id,evidence.isEmpty()?null:evidence);
             d.jdbc.update("UPDATE equipment_assets SET status='ASSIGNED',version=version+1 WHERE id=?",asset);
         }
         d.jdbc.update("UPDATE equipment_requests SET status=?,version=version+1 WHERE id=?",selected.size()==remaining?"DELIVERED":request.get("status"),requestId);
-        training.notify(student,"Biên bản bàn giao thiết bị","Thiết bị đã được bàn giao và lưu minh chứng ký nhận.","StudentAssetReceipt",first.toString(),u);
+        training.notify(student,"Biên bản bàn giao thiết bị","Thiết bị đã được bàn giao cho học viên.","StudentAssetReceipt",first.toString(),u);
         return saved("AssetHandover_Receipt",first);
     }
 
     private static void requireReplacementReady(Map<String,Object> request){
-        if(Boolean.TRUE.equals(request.get("damageAssessmentPending")))
-            throw conflict("Cần IT xác nhận tỷ lệ thiệt hại trước khi cấp thiết bị mới.");
-        if(Boolean.TRUE.equals(request.get("compensationPaymentPending")))
-            throw conflict("Cần kế toán xác nhận đã nhận đủ tiền bồi thường trước khi cấp thiết bị mới.");
+        if (Boolean.TRUE.equals(request.get("damageAssessmentPending")) || Boolean.TRUE.equals(request.get("compensationPaymentPending")))
+            throw conflict("Yêu cầu đang chờ quy trình xử lý mất hoặc hỏng thiết bị.");
     }
 
     private Map<UUID,UUID> checkHandoverStock(Map<String,Object> request,UUID requestId,Set<UUID> assets) {
@@ -613,11 +596,48 @@ public class EquipmentWorkflows {
             if(d.count("SELECT COUNT(*) FROM equipment_incidents WHERE loan_id=? AND replacement_request_id IS NOT NULL",loan)>0)
                 throw conflict("Thiệt hại đã được xác nhận qua yêu cầu cấp lại hoặc đổi thiết bị.");
         }
-        if(id!=null){d.lock("equipment_incidents",key,p);if(existing.get("approvalReference")!=null||existing.get("settledAt")!=null)throw conflict("Hồ sơ đã chuyển tài chính; không sửa đánh giá kỹ thuật");}
-        String description=text(p,"description",1000,true),technical=text(p,"technicalNote",2000,true),evidence=text(p,"evidence",1000,true);BigDecimal due=money(p,"compensationDue");
+        if(id!=null){d.lock("equipment_incidents",key,p);if(existing.get("approvalReference")!=null||existing.get("settledAt")!=null)throw conflict("Hồ sơ đã chuyển tài chính; không sửa đánh giá kỹ thuật");
+            if("RESOLVED".equals(existing.get("status")))throw conflict("Thiết bị đã được xác nhận thu hồi; không sửa đánh giá kỹ thuật.");}
+        String description=text(p,"description",1000,true),technical=text(p,"technicalNote",2000,true),evidence=text(p,"evidence",1000,true);
 
-        if(id==null)d.jdbc.update("INSERT INTO equipment_incidents(id,asset_id,reported_by,description,status,compensation_due,loan_id,technical_note,evidence) VALUES (?,?,?,?,'IN_PROGRESS',?,?,?,?)",key,asset,u.id,description,due,loan,technical,evidence);
-        else d.jdbc.update("UPDATE equipment_incidents SET description=?,technical_note=?,evidence=?,compensation_due=?,loan_id=COALESCE(loan_id,?),status='IN_PROGRESS',version=version+1 WHERE id=?",description,technical,evidence,due,loan,key);
+        if(id==null)d.jdbc.update("INSERT INTO equipment_incidents(id,asset_id,reported_by,description,status,compensation_due,loan_id,technical_note,evidence) VALUES (?,?,?,?,'IN_PROGRESS',0,?,?,?)",key,asset,u.id,description,loan,technical,evidence);
+        else d.jdbc.update("UPDATE equipment_incidents SET description=?,technical_note=?,evidence=?,loan_id=COALESCE(loan_id,?),status='IN_PROGRESS',version=version+1 WHERE id=?",description,technical,evidence,loan,key);
         return saved("AssetIncidentDetail",key);
+    }
+    static final Set<String> RECOVERED_ASSET_STATES=Set.of("AVAILABLE","MAINTENANCE");
+    /**
+     * Confirms, right after the technical assessment, that the device of an incident is back with IT: the loan is closed
+     * when the learner still had it, the device goes back to stock or stays in maintenance, and the incident is resolved.
+     */
+    public Map<String,Object> confirmIncidentRecovery(String id,Map<String,Object> p,User u){
+        role(u,"IT_SUPPORT");UUID key=uuid(id);var incident=d.record("incidents",id,u);
+        if(incident.get("loanId")==null)throw conflict("Sự cố không gắn với biên bản bàn giao nên không có thiết bị cần thu hồi.");
+        UUID loanId=uuid(incident.get("loanId").toString()),asset=uuid(incident.get("assetId").toString());
+        var loan=d.record("loans",loanId.toString(),u);
+        // Same lock order as a normal return: training records, loan, incident, device.
+        if(loan.get("contractId")!=null)d.one("SELECT id FROM training_contracts WHERE id=? FOR UPDATE",uuid(loan.get("contractId").toString()));
+        d.one("SELECT id FROM equipment_loans WHERE id=? FOR UPDATE",loanId);
+        d.lock("equipment_incidents",key,p);
+        incident=d.record("incidents",id,u);loan=d.record("loans",loanId.toString(),u);
+        if("RESOLVED".equals(incident.get("status")))throw conflict("Thiết bị của sự cố này đã được xác nhận thu hồi.");
+        if(incident.get("approvalReference")!=null||incident.get("replacementRequestId")!=null)
+            throw conflict("Sự cố đang được xử lý qua yêu cầu cấp lại hoặc đổi thiết bị.");
+        Object technical=incident.get("technicalNote");
+        if(technical==null||technical.toString().isBlank())throw conflict("Lưu đánh giá kỹ thuật trước khi xác nhận thu hồi.");
+        boolean outstanding=loan.get("returnedAt")==null;
+        if(outstanding&&!Boolean.TRUE.equals(p.get("receivedChecked")))throw invalid("receivedChecked","Chỉ xác nhận khi đã thực nhận thiết bị từ học viên.");
+        String next=text(p,"assetStatus",20,true);
+        if(!RECOVERED_ASSET_STATES.contains(next))throw invalid("assetStatus","Chọn tình trạng thiết bị sau thu hồi.");
+        d.one("SELECT id FROM equipment_assets WHERE id=? FOR UPDATE",asset);
+        String condition=technical.toString().length()>1000?technical.toString().substring(0,1000):technical.toString();
+        if(outstanding){
+            Object evidence=incident.get("evidence");
+            d.jdbc.update("UPDATE equipment_loans SET returned_at=CURRENT_TIMESTAMP,return_status='RETURNED',return_condition=?,return_evidence=?,version=version+1 WHERE id=?",
+                    condition,evidence==null||evidence.toString().isBlank()?"Theo đánh giá kỹ thuật sự cố":evidence.toString(),loanId);
+        }
+        d.jdbc.update("UPDATE equipment_assets SET status=?,asset_condition=?,version=version+1 WHERE id=?",next,condition.length()>500?condition.substring(0,500):condition,asset);
+        d.jdbc.update("UPDATE equipment_incidents SET status='RESOLVED',version=version+1 WHERE id=?",key);
+        return Map.of("screen","AssetIncidentDetail","id",key.toString(),"notice",
+                "Đã xác nhận thu hồi thiết bị. "+("AVAILABLE".equals(next)?"Thiết bị đã nhập lại kho, sẵn sàng cấp phát.":"Thiết bị được chuyển sang bảo trì."));
     }
 }

@@ -10,7 +10,7 @@ const dateFormat = new Intl.DateTimeFormat('vi-VN', {
   dateStyle: 'short', timeStyle: 'short', timeZone: 'Asia/Ho_Chi_Minh',
 });
 
-export default function NotificationBell({canList, canView, canRetake, canOpenConsultation, canOpenCompensation, canOpenCertificate, route, revision, onNavigate, onLogout}) {
+export default function NotificationBell({canList, canView, canOpenConsultation, canOpenCertificate, route, revision, onNavigate, onLogout}) {
   const [open, setOpen] = useState(false);
   const [unreadCount, setUnreadCount] = useState(null);
   const [preview, setPreview] = useState({items: null, error: false});
@@ -22,12 +22,12 @@ export default function NotificationBell({canList, canView, canRetake, canOpenCo
   useEffect(() => { setOpen(false); }, [route, canList]);
 
   useEffect(() => {
-    if (!canList || !(canOpenConsultation || canOpenCompensation)) return;
+    if (!canList || !canOpenConsultation) return;
     const timer = window.setInterval(() => {
       if (document.visibilityState === 'visible') setRefresh(value => value + 1);
     }, notificationRefreshMs);
     return () => window.clearInterval(timer);
-  }, [canList, canOpenConsultation, canOpenCompensation]);
+  }, [canList, canOpenConsultation]);
 
   useEffect(() => {
     if (!canList) return;
@@ -119,9 +119,7 @@ export default function NotificationBell({canList, canView, canRetake, canOpenCo
           {preview.items.map(item => {
             const unread = !item.readAt;
             const time = item.scheduledAt || item.createdAt;
-            const direct = (canRetake && item.targetScreen === 'StudentRetake')
-              || (canOpenConsultation && item.targetScreen === 'ListAdmissionApplicationDetail')
-              || (canOpenCompensation && item.targetScreen === 'AssetIncidentDetail_Accountant')
+            const direct = (canOpenConsultation && item.targetScreen === 'ListAdmissionApplicationDetail')
               || (canOpenCertificate && item.targetScreen === 'StudentCertificates');
             const path = direct && item.targetId ? screenPath(item.targetScreen, item.targetId) : null;
             const linkedRecord = path && screenRoute(path)?.id ? path : null;

@@ -297,3 +297,60 @@ dialog{border:1px solid var(--line);border-radius:14px;padding:38px;width:min(53
 @media(max-width:1100px){.careers-grid,.partners-grid,.news-grid{gap:16px}.career-card,.partner-card,.news-card{padding:23px}.career-card h3{font-size:19px}.news-card h3{font-size:20px}.course-detail-grid{gap:35px;grid-template-columns:minmax(0,1fr) 285px}.course-side-card{padding:21px}.course-detail-block h2{font-size:26px}.footer-contact{gap:22px}.footer-contact strong{font-size:13px}.footer-contact > a{font-size:13px}}
 @media(max-width:950px){.careers-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.partners-grid,.news-grid{grid-template-columns:1fr}.partner-card h4{margin-top:0}.news-card h3{max-width:600px}.news-card p{max-width:650px}.purpose-grid{gap:35px}.purpose-grid article+article{padding-left:28px}.purpose-grid h2{font-size:27px}.course-detail-grid{grid-template-columns:minmax(0,1fr)}.course-side-card{position:static;order:-1}.course-side-card h2{display:none}.course-side-card dl{display:grid;grid-template-columns:1fr 1fr;gap:0 30px;margin-block:10px 22px}.course-side-card .button{max-width:360px}.course-phone{justify-content:flex-start}.course-side-note{max-width:640px}.footer-contact{grid-template-columns:1fr 1fr}.footer-contact > div{grid-column:1/-1}}
 @media(max-width:680px){.hero-buttons{flex-direction:column;align-items:stretch}.hero-buttons .button{min-height:46px;font-size:11px}.careers-grid{grid-template-columns:1fr}.career-card{padding:24px}.career-card h3{font-size:23px}.career-card > p{font-size:12px}.career-card li{font-size:11px}.career-search .category-input{flex:1 1 100%;width:100%;padding-top:7px}.career-search > .button{width:100%;font-size:11px;min-height:42px;justify-content:space-between}.catalog-note{text-align:left;font-size:9px}.purpose-grid{grid-template-columns:1fr;gap:32px}.purpose-grid article+article{padding-left:0;border-left:0;border-top:1px solid #d7e1c9;padding-top:30px}.purpose-grid h2,.about-support h2,.partnership-note h2{font-size:29px}.purpose-grid p{margin-top:18px}.support-list li{gap:15px}.support-list h3{font-size:17px}.support-list p{font-size:11px}.news-card,.partner-card{padding:24px}.news-card h3{font-size:23px}.news-topic{font-size:8px}.partner-disclosure{font-size:11px;padding:15px}.partner-card h3{font-size:27px}.footer-contact{grid-template-columns:1fr;gap:22px;padding-block:26px}.footer-contact > a{font-size:15px}.footer-contact strong{font-size:15px}.footer-contact small{font-size:8px}.course-title h1{font-size:31px;letter-spacing:-1px}.course-title > p{font-size:12px}.course-hero-tags{gap:8px}.course-hero-tags span{font-size:9px;padding:7px 8px}.course-detail-grid{gap:34px}.course-detail-block h2{font-size:25px}.course-detail-block{margin-bottom:32px;padding-bottom:30px}.course-detail-block > p,.course-bullet-list li{font-size:12px}.outcomes-grid{grid-template-columns:1fr}.outcomes-grid > div{padding:17px}.course-module summary{padding:16px;gap:10px}.course-module summary strong{font-size:12px}.module-content{padding-left:20px;padding-right:20px}.module-content > p,.module-content li{font-size:11px}.course-preparation{padding:21px}.course-preparation h3{font-size:17px}.course-side-card dl{gap:0 20px}.course-side-card dd{font-size:11px}.course-side-card .button{max-width:none}}
+/* Menu 7 mục: giữ mỗi mục trên một dòng; trước khi menu thu gọn (<=1100px) thì thu khoảng cách giữa các mục. */
+.nav-wrap nav > a {white-space: nowrap;}
+@media (min-width: 1101px) and (max-width: 1239px) {
+  .nav-wrap {gap: 18px;}
+  .nav-wrap nav {gap: 12px;}
+}
+/* Xác minh chứng chỉ: tra cứu mã in trên chứng chỉ hoàn thành khóa học. */
+.verify-grid {display: grid; grid-template-columns: minmax(0, 1.55fr) minmax(0, 1fr); gap: 40px; align-items: start;}
+.verify-panel {background: white; border: 1px solid #e6eadf; border-radius: 12px; padding: 34px; box-shadow: 0 15px 35px #1c432b06;}
+.verify-panel h2 {font-size: 31px; letter-spacing: -1px; margin-bottom: 12px;}
+.verify-lead {font-size: 12px; line-height: 1.85; max-width: 560px; margin-bottom: 24px;}
+.verify-search {margin-bottom: 16px; box-shadow: none;}
+.verify-search:focus-within {border-color: #9abb59; box-shadow: 0 0 0 3px #9abb5933;}
+.verify-search input {font-size: 15px; font-weight: 700; letter-spacing: 1.5px; text-transform: uppercase;}
+.verify-search input::placeholder {font-weight: 400; letter-spacing: .3px; text-transform: none;}
+.verify-panel .form-error {margin-bottom: 16px;}
+.verify-status {display: flex; align-items: center; gap: 10px; font-size: 12px;}
+.verify-status .icon {width: 17px; height: 17px; color: var(--green);}
+.verify-card {border: 1px solid var(--line); border-radius: 10px; padding: 22px 24px;}
+.verify-card header {display: flex; gap: 14px; align-items: flex-start;}
+.verify-card-icon {width: 42px; height: 42px; border-radius: 50%; display: grid; place-items: center; flex-shrink: 0; color: white;}
+.verify-card-icon .icon {width: 22px; height: 22px;}
+.verify-card header strong {display: block; font-size: 17px; line-height: 1.35; margin: 2px 0 4px;}
+.verify-card header > div > span {display: block; font-size: 12px; line-height: 1.7; color: var(--muted);}
+.verify-card.is-valid {border-color: #c3d8ad; background: #f4f8ec;}
+.verify-card.is-valid .verify-card-icon {background: var(--green);}
+.verify-card.is-invalid {border-color: #ebcdbf; background: #fcf3ee;}
+.verify-card.is-invalid .verify-card-icon {background: #a34430;}
+.verify-card.is-invalid header strong {color: #8f3a28;}
+.verify-card dl {display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px 26px; margin: 20px 0 0; padding-top: 18px; border-top: 1px solid #dbe6cf;}
+.verify-card dt {font-size: 10px; font-weight: 700; letter-spacing: 1.1px; text-transform: uppercase; color: #7d8e79; margin-bottom: 4px;}
+.verify-card dd {margin: 0; font-size: 14px; font-weight: 700; line-height: 1.5; overflow-wrap: anywhere;}
+.verify-card > p {font-size: 11px; line-height: 1.8; margin-top: 18px;}
+.verify-guide {background: #eef3e4; border: 1px solid #e0e8d4; border-radius: 12px; padding: 30px 28px;}
+.verify-guide h3 {font-size: 19px; margin-bottom: 20px;}
+.verify-guide ul {list-style: none; margin: 0; padding: 0; display: grid; gap: 20px;}
+.verify-guide li {display: flex; gap: 13px; align-items: flex-start;}
+.verify-guide-icon {width: 34px; height: 34px; border-radius: 50%; display: grid; place-items: center; flex-shrink: 0; background: white; color: var(--green);}
+.verify-guide-icon.is-invalid {color: #a34430;}
+.verify-guide-icon .icon {width: 17px; height: 17px;}
+.verify-guide strong {display: block; font-size: 13px; margin-bottom: 4px;}
+.verify-guide p {font-size: 11px; line-height: 1.85;}
+.verify-guide a {color: var(--green); font-weight: 700;}
+.verify-guide a:hover {text-decoration: underline;}
+@media (max-width: 950px) {
+  .verify-grid {grid-template-columns: 1fr; gap: 26px;}
+}
+@media (max-width: 680px) {
+  .verify-panel {padding: 24px 20px;}
+  .verify-panel h2 {font-size: 26px;}
+  .verify-lead {font-size: 11px;}
+  .verify-search > .button {width: 100%; min-height: 42px; font-size: 11px; justify-content: space-between;}
+  .verify-search input {font-size: 14px;}
+  .verify-card {padding: 18px;}
+  .verify-card dl {grid-template-columns: 1fr; gap: 12px;}
+  .verify-guide {padding: 24px 20px;}
+}

@@ -28,6 +28,10 @@
  padding-left: 38px;
 }
 
+.admin-accounts-list .admin-account-actions {
+ min-width: 188px;
+}
+
 @media (max-width: 760px) {
  .admin-accounts-list .admin-toolbar {
   grid-template-columns: repeat(2, minmax(0, 1fr));

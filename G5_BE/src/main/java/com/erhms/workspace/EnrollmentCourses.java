@@ -19,8 +19,8 @@ public final class EnrollmentCourses {
     public static final List<Course> CATALOG=List.of(
             new Course("Sửa chữa máy tính Laptop chuyên nghiệp",4,new BigDecimal("14200000")),
             new Course("Sửa chữa máy tính PC & máy in",4,new BigDecimal("13000000")),
-            new Course(ELECTRONICS,4,new BigDecimal("11000000")),
-            new Course(REFRIGERATION,7,new BigDecimal("21900000")));
+            new Course(ELECTRONICS,6,new BigDecimal("11480000")),
+            new Course(REFRIGERATION,6,new BigDecimal("21900000")));
     public static final List<String> NAMES=CATALOG.stream().map(Course::name).toList();
 
     private EnrollmentCourses() {}

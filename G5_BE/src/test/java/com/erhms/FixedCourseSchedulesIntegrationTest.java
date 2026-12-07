@@ -44,8 +44,8 @@ class FixedCourseSchedulesIntegrationTest {
 
     @Test void bothTheConfigurationAndPublicCatalogContainExactlyTheFourFixedPrograms()throws Exception{
         UUID legacy=legacyCourse();var data=schedules("");var courses=data.path("courses");assertEquals(4,courses.size());assertEquals(4,data.path("options").path("courses").size());
-        String[] names={"Sửa chữa máy tính Laptop chuyên nghiệp","Sửa chữa máy tính PC & máy in","Sửa chữa Điện tử","Sửa chữa Điện lạnh & Inverter"};int[] months={4,4,4,7};long[] fees={14200000,13000000,11000000,21900000};
-        for(int i=0;i<4;i++){assertEquals(names[i],courses.get(i).path("name").asText());assertEquals(months[i],courses.get(i).path("durationMonths").asInt());assertEquals(fees[i],courses.get(i).path("tuitionFee").asLong());assertFalse(courses.get(i).has("managerId"));}
+        String[] names={"Sửa chữa máy tính Laptop chuyên nghiệp","Sửa chữa máy tính PC & máy in","Sửa chữa Điện tử","Sửa chữa Điện lạnh & Inverter"};int[] months={4,4,6,6};long[] fees={14200000,13000000,11480000,21900000};
+        for(int i=0;i<4;i++){assertEquals(names[i],courses.get(i).path("name").asText());assertEquals(months[i],courses.get(i).path("durationMonths").asInt());assertEquals(fees[i],courses.get(i).path("tuitionFee").asLong());assertEquals(new String[]{"LT","PC","DT","DL"}[i],courses.get(i).path("code").asText());assertFalse(courses.get(i).has("managerId"));}
         var publicCourses=body(mvc.perform(get("/api/public/training-courses")).andExpect(status().isOk()).andReturn());assertEquals(4,publicCourses.size());assertFalse(publicCourses.toString().contains(legacy.toString()));
         for(var course:publicCourses){assertFalse(course.has("managerId"));assertFalse(course.has("fixedCatalog"));assertFalse(course.has("version"));}
         mvc.perform(get("/api/public/training-courses/"+legacy)).andExpect(status().isNotFound());
@@ -134,7 +134,6 @@ class FixedCourseSchedulesIntegrationTest {
         jdbc.update("UPDATE training_classes SET manager_id=? WHERE id=?",otherManager.id,UUID.fromString(previouslyAssigned));
         for(User actor:List.of(manager,otherManager)){
             read(actor,"ClassDetail/"+shared).andExpect(status().isOk());read(actor,"ClassDetail/"+previouslyAssigned).andExpect(status().isOk());
-            var options=body(read(actor,"AddTrainingContract").andExpect(status().isOk()).andReturn()).path("options").path("classes");assertTrue(options.toString().contains(shared));assertTrue(options.toString().contains(previouslyAssigned));
             assertTrue(body(read(actor,"ListClass").andExpect(status().isOk()).andReturn()).path("items").toString().contains(previouslyAssigned));
             write(actor,"EditClass/"+shared,values("version",0,"lecturerId",teacher.id,"capacity",20,"changeNote","Attempt to change shared calendar")).andExpect(status().isForbidden());
         }

@@ -74,7 +74,7 @@ class AdmissionDocumentsIntegrationTest {
         for(String type:List.of("IDENTITY_CARD","BIRTH_CERTIFICATE","CURRICULUM_VITAE","ID_PHOTO","HEALTH_CERTIFICATE","HIGH_SCHOOL_DIPLOMA"))if(!groups.containsKey(type)){groups.put(type,List.of(pdf(hr,type+".pdf").path("id").asText()));supplemented=true;}
         if(supplemented){var documents=new ArrayList<Map<String,Object>>();for(var group:groups.entrySet())documents.add(Map.of("type",group.getKey(),"files",group.getValue()));update(hr,revision(documents)).andExpect(status().isOk());}
         jdbc.update("UPDATE consultation_registrations SET enrollment_course=? WHERE id=?","Sửa chữa máy tính Laptop chuyên nghiệp",admission);
-        mvc.perform(post("/api/workspace/screens/ListAdmissionEnrollment/new/actions/forward-profiles").with(user(hr.email).roles("HR")).with(csrf()).contentType("application/json").content(json.writeValueAsString(Map.of("admissions",List.of(Map.of("id",admission.toString(),"version",detail().path("record").path("version").asLong())))))).andExpect(status().isOk());
+        mvc.perform(post("/api/workspace/screens/ListAdmissionApplication/new/actions/forward-profiles").with(user(hr.email).roles("HR")).with(csrf()).contentType("application/json").content(json.writeValueAsString(Map.of("admissions",List.of(Map.of("id",admission.toString(),"version",detail().path("record").path("version").asLong())))))).andExpect(status().isOk());
     }
     ResultActions download(User actor,String file)throws Exception {
         return mvc.perform(get("/api/workspace/files/"+file).with(user(actor.email).roles(actor.getRoleCode())));
@@ -96,7 +96,7 @@ class AdmissionDocumentsIntegrationTest {
         mvc.perform(get("/api/workspace/student-accounts").param("q",email).with(user(manager.email).roles("MANAGER")))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.items[0].profileDocuments.length()").value(7));
         mvc.perform(get("/api/workspace/screens/AddTrainingContract").with(user(manager.email).roles("MANAGER")))
-                .andExpect(status().isOk()).andExpect(jsonPath("$.options.admissions[0].profileDocuments.length()").value(7));
+                .andExpect(status().isNotFound());
         for(String file:List.of(front,back,birth))download(manager,file).andExpect(status().isOk()).andExpect(content().bytes(PDF));
         download(student,back).andExpect(status().isNotFound());download(otherHr,birth).andExpect(status().isNotFound());
         submit(hr,input(List.of(group("IDENTITY_CARD",front)))).andExpect(status().isConflict());
@@ -144,16 +144,22 @@ class AdmissionDocumentsIntegrationTest {
         submit(hr,input).andExpect(status().isForbidden());upload(hr,"more.pdf",PDF,"application/pdf").andExpect(status().isForbidden());
     }
 
-    @Test void newDossierCanSubmitDocumentsAndAssignTheHandlerWithoutAConsultation()throws Exception {
+    @Test void documentsAreUploadedOnlyAfterTheConsultationBooksADocumentAppointment()throws Exception {
         jdbc.update("DELETE FROM consultation_followups WHERE consultation_id=?",admission);
-        assertTrue(detail().path("canSubmitProfile").asBoolean());
+        // Without a recorded consultation outcome (or with "needs counselling") nothing can be uploaded yet.
+        assertFalse(detail().path("canSubmitProfile").asBoolean());
         String file=pdf(hr,"cccd.pdf").path("id").asText();
+        submit(hr,input(List.of(group("IDENTITY_CARD",file)))).andExpect(status().isConflict());
+        jdbc.update("INSERT INTO consultation_followups(id,consultation_id,assigned_to,status) VALUES (?,?,?,'NEEDS_COUNSELING')",UUID.randomUUID(),admission,hr.id);
+        assertFalse(detail().path("canSubmitProfile").asBoolean());
+        submit(hr,input(List.of(group("IDENTITY_CARD",file)))).andExpect(status().isConflict());
+        jdbc.update("UPDATE consultation_followups SET status='DOCUMENT_APPOINTMENT' WHERE consultation_id=?",admission);
+        assertTrue(detail().path("canSubmitProfile").asBoolean());
         submit(hr,input(List.of(group("IDENTITY_CARD",file)))).andExpect(status().isOk());
 
         var result=detail();
         var record=result.path("record");
         assertEquals("PROFILE_PENDING",record.path("status").asText());
-        assertTrue(record.path("documentDueOn").isNull());
         assertEquals(hr.id.longValue(),record.path("assignedTo").asLong());
         assertEquals(1,record.path("version").asInt());
         assertTrue(result.path("canEditProfile").asBoolean());
@@ -163,20 +169,21 @@ class AdmissionDocumentsIntegrationTest {
         submit(hr,revision(List.of(group("IDENTITY_CARD",file)))).andExpect(status().isConflict());
     }
 
-    @Test void allCategorizedFilesRemainAvailableToTheContractOwnerAfterContractCreation()throws Exception {
+    @Test void forwardedDocumentsRemainVisibleInAccountProvisioning()throws Exception {
         String first=pdf(hr,"ly-lich-1.pdf").path("id").asText(),second=pdf(hr,"ly-lich-2.pdf").path("id").asText();
         submit(hr,input(List.of(group("CURRICULUM_VITAE",first,second)))).andExpect(status().isOk());
         completeAndForward();
-        UUID course=UUID.randomUUID();jdbc.update("INSERT INTO training_courses(id,code,name,profession,duration_months,total_sessions,tuition_fee,objectives,status,manager_id,class_capacity) VALUES (?,?,?,'Điện',3,20,1000,'Training','OPEN',?,20)",course,course.toString(),"Sửa chữa máy tính Laptop chuyên nghiệp",manager.id);
-        var contractInput=ClassPlanTestFixtures.withClass(jdbc,manager.id,Map.of("consultationId",admission.toString(),"courseId",course.toString(),"startsOn","2026-12-20","paymentDueOn","2026-12-19","tuitionDue",1000,"depositDue",0,"terms","Điều khoản"));
-        String contract=body(mvc.perform(post("/api/workspace/screens/AddTrainingContract").with(user(manager.email).roles("MANAGER")).with(csrf()).contentType("application/json").content(json.writeValueAsString(contractInput))).andExpect(status().isOk()).andReturn()).path("id").asText();
-        mvc.perform(get("/api/workspace/screens/TrainingContractDetail/"+contract).with(user(manager.email).roles("MANAGER"))).andExpect(status().isOk()).andExpect(jsonPath("$.related.documents.length()").value(7));
-        download(manager,second).andExpect(status().isOk());download(actor("MANAGER"),second).andExpect(status().isNotFound());
-        String supplement=pdf(hr,"bo-sung.pdf").path("id").asText();
-        update(hr,revision(List.of(group("CURRICULUM_VITAE",first,second),group("BIRTH_CERTIFICATE",supplement)))).andExpect(status().isOk());
-        assertEquals("CONTRACTED",detail().path("record").path("status").asText());
-        mvc.perform(get("/api/workspace/screens/TrainingContractDetail/"+contract).with(user(manager.email).roles("MANAGER"))).andExpect(status().isOk()).andExpect(jsonPath("$.related.documents.length()").value(3));
-        download(manager,supplement).andExpect(status().isOk());
+        download(manager,second).andExpect(status().isOk());
+        mvc.perform(get("/api/workspace/student-accounts").param("q",email).with(user(manager.email).roles("MANAGER")))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.items[0].canCreate").value(true));
+        jdbc.update("UPDATE m_user SET email=? WHERE user_id=?",email,student.id);
+        mvc.perform(post("/api/workspace/student-accounts/"+admission).with(user(manager.email).roles("MANAGER"))
+                        .with(csrf()).contentType("application/json")
+                        .content(json.writeValueAsString(Map.of("expectedEmail",email,"version",detail().path("record").path("version").asLong()))))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.accountId").value(student.id));
+        mvc.perform(get("/api/workspace/student-accounts").param("q",email).with(user(manager.email).roles("MANAGER")))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.items").isEmpty());
+        assertEquals(0,jdbc.queryForObject("SELECT COUNT(*) FROM training_contracts WHERE consultation_id=?",Integer.class,admission));
     }
 
     @Test void incompleteProfilesCanBeCompletedEditedAndMadeIncompleteAgainWithAccurateFiltersAndHistory()throws Exception {
@@ -188,7 +195,7 @@ class AdmissionDocumentsIntegrationTest {
         update(hr,revision(groups)).andExpect(status().isOk());
         assertEquals("DOCUMENTS_COMPLETE",detail().path("record").path("documentStatus").asText());
         assertFalse(detail().path("canConsult").asBoolean());assertTrue(detail().path("canEditProfile").asBoolean());
-        mvc.perform(get("/api/workspace/screens/ListAdmissionEnrollment").param("q",email).with(user(hr.email).roles("HR"))).andExpect(status().isOk()).andExpect(jsonPath("$.total").value(1));
+        mvc.perform(get("/api/workspace/screens/ListAdmissionApplication").param("q",email).with(user(hr.email).roles("HR"))).andExpect(status().isOk()).andExpect(jsonPath("$.total").value(1));
         mvc.perform(get("/api/workspace/screens/ListAdmissionApplication").param("q",email).param("status","DOCUMENTS_INCOMPLETE").with(user(hr.email).roles("HR"))).andExpect(status().isOk()).andExpect(jsonPath("$.total").value(0));
         completeAndForward();
         String replacement=pdf(hr,"cccd-moi.pdf").path("id").asText();groups.set(0,group("IDENTITY_CARD",replacement));

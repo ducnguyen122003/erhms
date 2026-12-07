@@ -13,7 +13,6 @@ public class WorkspaceController {
     public WorkspaceController(WorkspaceService service,ScreenCatalog catalog){this.service=service;this.catalog=catalog;}
     @GetMapping({"/{code}","/{code}/{id}"})
     public Map<String,Object> view(@PathVariable String code,@PathVariable(required=false) String id,@RequestParam(defaultValue="") String q,@RequestParam(defaultValue="") String status,@RequestParam(defaultValue="0") int page,@RequestParam(defaultValue="") String from,@RequestParam(defaultValue="") String to,@RequestParam(defaultValue="waiting") String tab,@RequestParam(required=false) Integer year,@RequestParam(defaultValue="") String courseId,HttpServletResponse response){
-        if(code.equals(FinanceWorkflows.STUDENT_REFUND_SCREEN)||code.equals("DepositRefund"))response.setHeader("Cache-Control","no-store");
         return service.view(code,id,q,status,page,from,to,tab,year,courseId);
     }
     @PostMapping({"/{code}","/{code}/{id}"})

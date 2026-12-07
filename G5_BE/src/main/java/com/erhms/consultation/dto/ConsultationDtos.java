@@ -1,5 +1,6 @@
 package com.erhms.consultation.dto;
 
+import com.erhms.user.validation.GmailAddress;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import jakarta.validation.constraints.Email;
 import jakarta.validation.constraints.NotBlank;
@@ -20,7 +21,7 @@ public final class ConsultationDtos {
             @Size(max = 20)
             @Pattern(regexp = "(?:0[0-9]{9}|\\+?84[0-9]{9})",
                     message = "Số điện thoại không hợp lệ") String phone,
-            @Email(message = "Email không hợp lệ")
+            @Email(regexp = GmailAddress.REGEXP, message = GmailAddress.MESSAGE)
             @Size(max = 190, message = "Email tối đa 190 ký tự") String email,
             @NotBlank(message = "Chọn thời gian")
             @Pattern(regexp = "any|morning|afternoon", message = "Thời gian liên hệ không hợp lệ") String contactTime,

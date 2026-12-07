@@ -1,11 +1,12 @@
-import {useEffect, useState} from 'react';
-import {createPortal} from 'react-dom';
-import {ArrowLeft, Award, CheckCircle2, CircleX, Copy, ExternalLink, Hourglass, Info, Printer, UserRoundX} from 'lucide-react';
+import {useEffect, useRef, useState} from 'react';
+import {ArrowLeft, Award, CheckCircle2, CircleX, Copy, Download, ExternalLink, Hourglass, Info, UserRoundX} from 'lucide-react';
 import {api} from '../../api';
 import {AdminLoading, AdminMessage, AdminPage} from '../../admin/AdminUI';
 import {dashboardRoles} from '../../roles';
 import {screenPath} from '../access';
 import Certificate from '../certificate/Certificate';
+import {certificatePdf} from '../certificate/certificatePdf';
+import {downloadBlob} from '../downloadBlob';
 import {CERTIFICATE_REQUIREMENTS, certificateFileName, certificateStates, localDate, requirementChecks, score, shortDate, verifyUrl} from '../certificate/certificateFormat';
 import '../face/face.css';
 import '../certificate/certificate.css';
@@ -87,60 +88,47 @@ function CertificateList({user, onNavigate, onLogout}) {
 
 function CertificateDetail({user, id, onNavigate, onLogout}) {
  const {data, error, retry} = useLoad('/api/workspace/certificates/' + encodeURIComponent(id), onLogout);
- const [notice, setNotice] = useState(''), [copyError, setCopyError] = useState('');
- const [portal] = useState(() => {
-  const node = document.createElement('div');
-  node.className = 'cert-print-portal';
-  return node;
- });
- useEffect(() => {
-  document.body.appendChild(portal);
-  // Ctrl+P on this page also prints only the certificate.
-  const before = () => document.body.classList.add('cert-print-mode');
-  const after = () => document.body.classList.remove('cert-print-mode');
-  window.addEventListener('beforeprint', before);
-  window.addEventListener('afterprint', after);
-  return () => {
-   window.removeEventListener('beforeprint', before);
-   window.removeEventListener('afterprint', after);
-   after();
-   portal.remove();
-  };
- }, [portal]);
+ const [notice, setNotice] = useState(''), [actionError, setActionError] = useState(''), [saving, setSaving] = useState(false);
+ const stage = useRef(null);
  const back = <button type="button" className="admin-text-button certs-back" onClick={() => onNavigate(screenPath('StudentCertificates'))}><ArrowLeft size={15}/>Danh sách chứng chỉ</button>;
  if (!data) return <Page user={user}>{back}<AdminLoading error={error} onRetry={retry}/></Page>;
  const href = verifyUrl(window.location.origin, data.verifyPath);
 
- function print() {
-  const title = document.title;
-  document.title = certificateFileName(data.certificateNumber);
-  document.body.classList.add('cert-print-mode');
-  window.print();
-  document.title = title;
+ async function download() {
+  setNotice(''); setActionError(''); setSaving(true);
+  try {
+   const file = certificateFileName(data.certificateNumber) + '.pdf';
+   const pdf = await certificatePdf(stage.current?.querySelector('.cert-frame'), {title: `Chứng chỉ ${data.certificateNumber} - ${data.studentName}`});
+   downloadBlob(pdf, file);
+   setNotice(`Đã tải chứng chỉ về máy: ${file}`);
+  } catch (cause) {
+   setActionError(cause?.message || 'Không tạo được file PDF. Vui lòng thử lại.');
+  } finally {
+   setSaving(false);
+  }
  }
 
  async function copy() {
-  setNotice(''); setCopyError('');
+  setNotice(''); setActionError('');
   try {
    await navigator.clipboard.writeText(href);
    setNotice('Đã sao chép liên kết xác minh chứng chỉ.');
   } catch {
-   setCopyError('Không sao chép được. Bạn có thể chọn và sao chép liên kết in trên chứng chỉ.');
+   setActionError('Không sao chép được. Bạn có thể chọn và sao chép liên kết in trên chứng chỉ.');
   }
  }
 
- return <Page user={user} description={`Chứng chỉ hoàn thành khóa ${data.courseName}. Bấm "In / Lưu PDF" và chọn "Lưu dưới dạng PDF" để tải chứng chỉ về máy.`}>
+ return <Page user={user} description={`Chứng chỉ hoàn thành khóa ${data.courseName}. Bấm "Tải file PDF" để lưu chứng chỉ (khổ A4 ngang) về máy.`}>
   <div className="certs-toolbar">
    {back}
    <div className="face-actions">
-    <button type="button" onClick={print}><Printer size={16}/>In / Lưu PDF</button>
+    <button type="button" onClick={download} disabled={saving} aria-busy={saving || undefined}><Download size={16}/>{saving ? 'Đang tạo PDF…' : 'Tải file PDF'}</button>
     <button type="button" className="admin-secondary" onClick={copy}><Copy size={16}/>Sao chép liên kết xác minh</button>
     <a className="certs-link" href={href} target="_blank" rel="noreferrer"><ExternalLink size={15}/>Mở trang xác minh</a>
    </div>
   </div>
-  <AdminMessage error={copyError} notice={notice}/>
-  <div className="certs-stage"><Certificate certificate={data} verifyHref={href}/></div>
+  <AdminMessage error={actionError} notice={notice}/>
+  <div className="certs-stage" ref={stage}><Certificate certificate={data} verifyHref={href}/></div>
   <p className="face-muted certs-meta">Số hiệu <b>{data.certificateNumber}</b> · Mã xác minh <b>{data.verificationCode}</b> · Cấp ngày {localDate(data.issuedAt)}</p>
-  {createPortal(<Certificate certificate={data} verifyHref={href}/>, portal)}
  </Page>;
 }

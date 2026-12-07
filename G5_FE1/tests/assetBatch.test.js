@@ -29,10 +29,12 @@ test('the add form accepts a batch without condition or status and the edit form
  assert.ok(!forms.EditAsset.some(field=>field.key==='quantity'));
 });
 
-test('equipment requests require a stock type while asset creation can derive it from the name',()=>{
+test('equipment requests require a stock type while asset creation derives it from the name',()=>{
  const requestType=forms.AddEquipmentRequest.find(field=>field.key==='equipmentGroupId');
- const assetType=forms.AddAsset.find(field=>field.key==='equipmentGroupId');
  assert.deepEqual([requestType.type,requestType.source,requestType.required],['select','equipmentTypes',true]);
- assert.equal(assetType.source,requestType.source);
- assert.ok(!assetType.required);
+ // The add form has no type field: the server files new devices under the type named like the device.
+ assert.ok(!forms.AddAsset.some(field=>field.key==='equipmentGroupId'));
+ const editType=forms.EditAsset.find(field=>field.key==='equipmentGroupId');
+ assert.equal(editType.source,requestType.source);
+ assert.ok(!editType.required);
 });

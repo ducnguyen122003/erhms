@@ -42,12 +42,12 @@ function assertUnsupported(user) {
  }
 }
 
-test('the seven configured role IDs match the database table exactly', () => {
- assert.deepEqual(rolesById, {1: 'ADMIN', 2: 'LECTURER', 3: 'STUDENT', 4: 'ACCOUNTANT', 5: 'IT_SUPPORT', 6: 'MANAGER', 7: 'HR'});
- assert.equal(Object.keys(dashboardRoles).length, 7);
+test('the active role IDs preserve their database identities', () => {
+ assert.deepEqual(rolesById, {1: 'ADMIN', 2: 'LECTURER', 3: 'STUDENT', 5: 'IT_SUPPORT', 6: 'MANAGER', 7: 'HR'});
+ assert.equal(Object.keys(dashboardRoles).length, 6);
 });
 
-test('all seven roles resolve to their own dashboard after login and reload', () => {
+test('all active roles resolve to their own dashboard after login and reload', () => {
  for (const user of users) {
   assert.equal(resolveRole(user), user.role);
   assert.equal(roleError(user), '');
@@ -59,7 +59,7 @@ test('all seven roles resolve to their own dashboard after login and reload', ()
  }
 });
 
-test('every role rejects all six other dashboard URLs', () => {
+test('every role rejects all other dashboard URLs', () => {
  let denied = 0;
  for (const user of users) {
   for (const other of users) {
@@ -69,7 +69,7 @@ test('every role rejects all six other dashboard URLs', () => {
    }
   }
  }
- assert.equal(denied, 42);
+ assert.equal(denied, 30);
 });
 
 test('only HR and manager enter the existing recruitment flow', () => {
@@ -91,7 +91,7 @@ test('only the canonical admin role can enter user account management', () => {
 });
 
 test('unsupported or missing IDs fail even when their code is a valid dashboard role', () => {
- for (const roleId of [0, -1, 8, 9, 10, 999, null, undefined, 1.5, NaN, Infinity, '1', '7', '', true, {}]) {
+ for (const roleId of [0, -1, 4, 8, 9, 10, 999, null, undefined, 1.5, NaN, Infinity, '1', '7', '', true, {}]) {
   for (const {role} of users) assertUnsupported({roleId, role});
   assert.match(roleError({roleId, role: 'ADMIN'}), /role_id từ 1 đến 7/);
  }

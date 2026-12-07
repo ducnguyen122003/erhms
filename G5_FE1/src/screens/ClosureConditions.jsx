@@ -14,9 +14,6 @@ function Condition({label, description, complete}) {
 }
 
 function AcademicRequirements({details}) {
- const attendance = details.totalSessions > 0
-  ? `${details.attendedSessions}/${details.totalSessions} buổi (${number.format(details.attendancePercent)}%)`
-  : 'Chưa có buổi học';
  return <>
   <Condition
    label="Điểm cuối kỳ trên 4"
@@ -28,20 +25,11 @@ function AcademicRequirements({details}) {
    description={details.totalScore == null ? 'Chờ công bố đủ các đầu điểm' : `${number.format(details.totalScore)}/10`}
    complete={details.totalPass}
   />
-  <p className="admin-muted">Chuyên cần (tham khảo) · {attendance}{details.absentSessions ? ` · vắng ${details.absentSessions} buổi` : ''}</p>
  </>;
 }
 
-function settlementText(completion) {
- if (completion.settled) return 'Đã đủ học phí và quyết toán bồi thường thiết bị';
- const missing = [];
- if (!completion.tuitionSettled) missing.push('còn học phí ' + display(completion.tuitionOutstanding, 'tuitionDue'));
- if (!completion.compensationSettled) missing.push(`còn ${completion.openIncidents} khoản bồi thường thiết bị chờ quyết toán`);
- return missing.join(' · ');
-}
-
 export default function ClosureConditions({record, conditions, completion, showAcademicDetails, canWrite, can, go, onClose, code, busy}) {
- const {academic, academicDetails, academicFailed, assets, finance, ready, withdrawal} = conditions;
+ const {academic, academicDetails, academicFailed, assets, ready, withdrawal} = conditions;
  const completed = Boolean(conditions.completed ?? completion?.completed);
  const passed = academic || completion?.academicPassed;
  const academicStatus = passed ? 'Đã đạt yêu cầu về điểm'
@@ -56,7 +44,6 @@ export default function ClosureConditions({record, conditions, completion, showA
    {showAcademicDetails && academicDetails ? <AcademicRequirements details={academicDetails} />
     : <Condition label="Điểm học phần đạt" description={academicStatus} complete={passed} />}
    <Condition label="Đã trả thiết bị" description={completion.equipmentReturned ? 'Đã trả đủ thiết bị đã mượn' : `Còn ${completion.outstandingEquipment} thiết bị chưa trả`} complete={completion.equipmentReturned} />
-   <Condition label="Đã tất toán học phí & bồi thường" description={settlementText(completion)} complete={completion.settled} />
    <p className={completed ? 'admin-message' : 'admin-muted'}>{completed
     ? `Đã công nhận hoàn thành khóa học${completion.completedAt ? ' · ' + display(completion.completedAt, 'completedAt') : ''}. Học viên có thể xem chứng chỉ trong mục Chứng chỉ.`
     : 'Hệ thống tự công nhận hoàn thành, cấp chứng chỉ và gửi email cho học viên khi đủ điều kiện.'}</p>
@@ -67,7 +54,6 @@ export default function ClosureConditions({record, conditions, completion, showA
    : <Condition label={withdrawal ? 'Nghỉ giữa chừng' : 'Kết quả khóa học'}
     description={withdrawal ? 'Đã ghi nhận nghỉ học' : academicFailed ? 'Chưa đạt yêu cầu về điểm' : academicStatus} complete={withdrawal || academicFailed} />}
   <Condition label="Thu hồi thiết bị" description={assets ? 'Đã hoàn tất' : 'Chờ thu hồi'} complete={assets} />
-  <Condition label="Quyết toán tài chính" description={finance ? 'Đã hoàn tất, gồm hoàn tiền cọc' : 'Chờ quyết toán, gồm hoàn tiền cọc'} complete={finance} />
   {canWrite && !record.closedAt && <>
    {ready && isOverview && can('TrainingClosureDetail_Ready') && <button type="button" disabled={busy} onClick={() => go('TrainingClosureDetail_Ready', record.id)}>Hồ sơ đủ điều kiện</button>}
    {canCloseHere && <button type="button" disabled={busy || !ready} onClick={onClose}>Đóng hồ sơ</button>}

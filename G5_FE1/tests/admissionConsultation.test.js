@@ -1,7 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {forms} from '../src/screens/definitions.js';
-import {canRecordConsultation,consultationFields,consultationPayload,newConsultationValues} from '../src/screens/admissionConsultation.js';
+import {appointmentClassChoices,canRecordConsultation,consultationFields,consultationPayload,newConsultationValues} from '../src/screens/admissionConsultation.js';
+import {weeklyPlanLabel} from '../src/screens/classPlanning.js';
 
 const fields=status=>Object.fromEntries(consultationFields(forms.AdmissionConsultation,{status}).map(field=>[field.key,field]));
 
@@ -39,9 +40,9 @@ test('legacy managed states retain their automatic stage defensively while consu
  }
 });
 
-test('discontinued and submitted admissions cannot be used for another consultation',()=>{
- for(const status of ['NOT_PROCEEDING','PROFILE_PENDING','CONTRACTED','PROFILE_CREATED'])assert.equal(canRecordConsultation(status),false);
- for(const status of ['NEW','CONTACTED','NEEDS_COUNSELING','DOCUMENT_APPOINTMENT'])assert.equal(canRecordConsultation(status),true);
+test('booked, discontinued and submitted admissions cannot be used for another consultation',()=>{
+ for(const status of ['DOCUMENT_APPOINTMENT','NOT_PROCEEDING','PROFILE_PENDING','CONTRACTED','PROFILE_CREATED'])assert.equal(canRecordConsultation(status),false);
+ for(const status of ['NEW','CONTACTED','NEEDS_COUNSELING'])assert.equal(canRecordConsultation(status),true);
 });
 
 test('further counselling asks for content and an optional callback without submission or refusal fields',()=>{
@@ -76,7 +77,23 @@ test('the selected course is prefilled and only a changed course is saved with t
  assert.equal(current.enrollmentCourse,course);
  assert.equal(fields('DOCUMENT_APPOINTMENT').enrollmentCourse.source,'enrollmentCourses');
  assert.equal(consultationPayload(current,undefined,course).enrollmentCourse,undefined);
- assert.equal(consultationPayload({...current,enrollmentCourse:'Khóa mới'},undefined,course).enrollmentCourse,'Khóa mới');
+ assert.equal(consultationPayload({...current,status:'DOCUMENT_APPOINTMENT',enrollmentCourse:'Khóa mới'},undefined,course).enrollmentCourse,'Khóa mới');
+});
+
+test('course and matching class options are shown only when booking a document appointment',()=>{
+ const enrollmentCourse='Laptop';
+ const laptopClass={id:'laptop',courseName:enrollmentCourse,weekdays:[1,3,5],startTime:'08:00',endTime:'11:00'};
+ const classes=[laptopClass,{id:'pc',courseName:'PC'}];
+ for(const status of ['', 'NEEDS_COUNSELING','NOT_PROCEEDING']){
+  assert.equal(fields(status).enrollmentCourse,undefined);
+  assert.equal(fields(status).preferredClassId,undefined);
+  assert.deepEqual(appointmentClassChoices({status,enrollmentCourse},classes),[]);
+  assert.equal(consultationPayload({status,enrollmentCourse,preferredClassId:'laptop'}).preferredClassId,undefined);
+ }
+ const booking={status:'DOCUMENT_APPOINTMENT',enrollmentCourse,preferredClassId:'laptop'};
+ assert.deepEqual(appointmentClassChoices(booking,classes),[laptopClass]);
+ assert.equal(weeklyPlanLabel(laptopClass),'Thứ Hai, Thứ Tư, Thứ Sáu · 08:00 – 11:00');
+ assert.equal(consultationPayload(booking).preferredClassId,'laptop');
 });
 
 test('legacy automatic form values cannot change stage and do not grant consultation access',()=>{

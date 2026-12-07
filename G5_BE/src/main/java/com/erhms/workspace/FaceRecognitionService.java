@@ -137,10 +137,22 @@ public class FaceRecognitionService {
         result.put("samples", samples);
         result.put("classes", d.rows("SELECT cl.id,cl.code,cl.name,e.status FROM training_enrollments e "
                 + "JOIN training_classes cl ON cl.id=e.class_id WHERE e.student_id=? ORDER BY e.created_at DESC,cl.code", student));
+        // Shown before the face is saved: the class the learner joins automatically afterwards.
+        result.put("plannedClass", samples.isEmpty() ? PreferredClassEnrollment.planned(d, student) : null);
         result.put("poses", POSES);
         result.put("maxSamples", POSES.size());
         result.put("canWrite", samples.isEmpty());
         return result;
+    }
+
+    void requireAdmissionStudent(UUID admissionId, String id, User actor) {
+        long student = numericId(id);
+        if (d.count("""
+                SELECT COUNT(*) FROM consultation_followups f
+                JOIN consultation_registrations r ON r.id=f.consultation_id
+                WHERE r.id=? AND r.intake_source='ADMISSION' AND (f.assigned_to=? OR f.assigned_to IS NULL)
+                    AND f.status='PROFILE_CREATED' AND f.profile_student_id=?
+                """, admissionId, actor.id, student) == 0) throw missing();
     }
 
     /**
@@ -198,8 +210,10 @@ public class FaceRecognitionService {
                     UUID.randomUUID(), student, FaceDescriptors.encode(descriptors.get(index)), photos.get(index), source, poses.get(index),
                     scores.get(index), u.id, now);
         }
+        // Account and face are both ready now: place the learner in the class chosen at the document appointment.
+        String placement = PreferredClassEnrollment.enroll(d, student, u);
         var result = student(id, u);
-        result.put("notice", source.equals("CAMERA") ? "Đã đăng ký khuôn mặt 5 góc cho học viên." : "Đã đăng ký khuôn mặt cho học viên.");
+        result.put("notice", (source.equals("CAMERA") ? "Đã đăng ký khuôn mặt 5 góc cho học viên." : "Đã đăng ký khuôn mặt cho học viên.") + placement);
         return result;
     }
 

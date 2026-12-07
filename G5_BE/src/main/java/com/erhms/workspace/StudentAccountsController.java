@@ -41,18 +41,19 @@ public class StudentAccountsController {
         request.setAttribute("workflow.label","Nhập thông tin học viên từ Excel");
         int count=excel.importFile(file);
         request.setAttribute("admin.changeNote","Đã nhập "+count+" học viên từ Excel");
-        return Map.of("importedCount",count,"notice","Đã nhập "+count+" học viên từ Excel. Lập hợp đồng trước, sau đó chọn Tạo tài khoản để cấp tài khoản và gắn hợp đồng theo email học viên.");
+        return Map.of("importedCount",count,"notice","Đã nhập "+count+" học viên từ Excel.");
     }
 
     @GetMapping
     public Map<String,Object> list(@RequestParam(defaultValue="") String q,@RequestParam(defaultValue="0") int page,
-                                   @RequestParam(defaultValue="10") int size,@RequestParam(defaultValue="") String stage) {
-        return service.list(q,page,size,stage);
+                                   @RequestParam(defaultValue="10") int size) {
+        return service.list(q,page,size);
     }
 
-    @GetMapping("/contract-queue")
-    public Map<String,Object> contractQueue(@RequestParam(defaultValue="") String q,@RequestParam(defaultValue="0") int page) {
-        return service.contractQueue(q,page);
+    @GetMapping("/admissions")
+    public Map<String,Object> listForAdmissions(@RequestParam(defaultValue="") String q,@RequestParam(defaultValue="0") int page,
+                                                @RequestParam(defaultValue="10") int size) {
+        return service.listForAdmissions(q,page,size);
     }
 
     @PostMapping("/batch")
@@ -69,6 +70,15 @@ public class StudentAccountsController {
         request.setAttribute("workflow.action","STUDENT_ACCOUNT_CREATE");
         request.setAttribute("workflow.label","Tạo hồ sơ học viên từ hồ sơ tuyển sinh hoặc Excel");
         var result=service.create(admissionId,input);
+        request.setAttribute("admin.targetId",result.get("accountId").toString());
+        return result;
+    }
+
+    @PostMapping("/admissions/{admissionId}")
+    public Map<String,Object> createForAdmission(@PathVariable String admissionId,@RequestBody Map<String,Object> input,HttpServletRequest request) {
+        request.setAttribute("workflow.action","STUDENT_ACCOUNT_CREATE");
+        request.setAttribute("workflow.label","Tuyển sinh cấp tài khoản học viên");
+        var result=service.createForAdmission(admissionId,input);
         request.setAttribute("admin.targetId",result.get("accountId").toString());
         return result;
     }

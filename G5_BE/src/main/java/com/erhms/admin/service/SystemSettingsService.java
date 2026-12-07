@@ -1,5 +1,6 @@
 package com.erhms.admin.service;
 
+import com.erhms.user.validation.GmailAddress;
 import com.erhms.shared.exception.BusinessException;
 import com.erhms.user.service.CurrentUser;
 import jakarta.validation.constraints.*;
@@ -49,8 +50,12 @@ public class SystemSettingsService {
         long version=jdbc.queryForObject("SELECT version FROM system_settings WHERE id=1 FOR UPDATE",Long.class);
         permissions.require("SYSTEM_CONFIG");
         if (version!=input.version()) throw new BusinessException(HttpStatus.CONFLICT,"Cấu hình vừa thay đổi. Hãy tải lại trước khi lưu.");
+        String email=input.notificationEmail().strip();
+        String currentEmail=jdbc.queryForObject("SELECT notification_email FROM system_settings WHERE id=1",String.class);
+        if(!email.equalsIgnoreCase(currentEmail)&&!GmailAddress.isValid(email))
+            throw new BusinessException(HttpStatus.BAD_REQUEST,GmailAddress.MESSAGE);
         jdbc.update("UPDATE system_settings SET center_name=?,notification_email=?,default_language=?,version=version+1,updated_at=?,updated_by=? WHERE id=1",
-                input.centerName().strip(),input.notificationEmail().strip(),input.defaultLanguage(),Timestamp.from(Instant.now()),current.get().id);
+                input.centerName().strip(),email,input.defaultLanguage(),Timestamp.from(Instant.now()),current.get().id);
         return get();
     }
     public Map<String,Object> testEmail() {

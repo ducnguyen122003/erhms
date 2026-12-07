@@ -92,7 +92,7 @@
   .workspace-notification-item time, .workspace-notification-message, .auth-steps, .auth-link:disabled,
   .user-detail-summary p, .user-detail-fields dt, .user-detail-history :is(time, span, p),
   .user-detail-empty, .user-detail-actions > p, .user-detail-followup small, .user-detail-readonly,
-  .user-detail-permissions small, .admission-forward-dialog li small, .admission-document-status :is(small, svg),
+  .user-detail-permissions small,  .admission-forward-dialog li small, .admission-document-status :is(small, svg),
   .admission-document-status-icon, .admission-document-progress, .admission-import-template p,
   .admission-import-selected small, .attendance-period > span, .attendance-session-title span,
   .screen-week button > span, .class-enrollment-footer > span, .contract-template-form > header p,
@@ -115,7 +115,7 @@
   .dash-bar-current > span, .dash-cell-link:hover, .workspace-notification-link, .auth-link,
   .auth-link:hover, .auth-steps li[aria-current="step"], .user-detail-eyebrow, .user-detail-permissions li > svg,
   .admission-document-upload-button, .admission-documents-compact summary,
-  .admission-import-selected, .attendance-week-dates > svg, .screen-week time, .class-weekdays :is(legend, label),
+  .admission-import-selected, .attendance-week-dates > svg, .screen-week time,
   .contract-template-form > header > div, .fixed-course-card b, .payment-copy-notice, .profile-back,
   .profile-back:hover, .title-link:hover, .roadmap article > svg, .demo-note b, .equipment-request-navigation > a:hover) {
     color: var(--theme-accent);
@@ -137,7 +137,7 @@
   .admin-stats i, .admin-trust, .admin-pagination b, .admin-permission-note, .dash-tone-green,
   .dash-panel-count, .dash-progress-end, .dash-detail-note, .equipment-folder-icon, .attendance-day h3 span,
   .student-account-source.is-excel, .student-account-stage-count, .student-account-guide-icon,
-  .admission-enrollment-tabs button span, .user-detail-followup > button > span,
+  .user-detail-followup > button > span,
   .auth-recipient, .auth-notice, .done, .screen-summary .admin-badge, .admin-badge, .badge.APPROVED,
   .attendance-session.is-finalized .attendance-state, .admission-profile-status.is-complete, .class-form-hint,
   .screen-timetable > button, .screen-week button, .admission-import-template, .student-account-guide,
@@ -179,7 +179,7 @@
     color: var(--theme-red);
   }
 
-  [data-theme="dark"] :is(.field-error, .dash-text-red, .contract-draft-errors, .student-account-batch-failures p) {
+  [data-theme="dark"] :is(.field-error, .dash-text-red, .student-account-batch-failures p) {
     color: var(--theme-red);
   }
 
@@ -200,9 +200,9 @@
   [data-theme="dark"] :is(td, .admin-pagination, .admin-form-footer, .admin-meta-note, .admin-password-section,
   .admin-permission-table th, .admin-dialog > header, .admin-dialog-actions, .dash-panel-bottom, .dash-task,
   .dash-dialog-heading, .dash-detail-status, .dash-dialog-footer, .screen-related, .screen-conditions,
-  .admission-enrollment-tabs, .admission-document-upload, .admission-document-submit, .admission-documents-view,
+  .admission-document-upload, .admission-document-submit, .admission-documents-view,
   .attendance-period, .attendance-day ul, .attendance-session + .attendance-session, .screen-week,
-  .screen-week > section, .class-weekdays, .contract-draft-review li, .contract-template-form,
+  .screen-week > section, .contract-template-form,
   .contract-template-section, .contract-pdf-preview iframe, .equipment-request-navigation,
   .equipment-folder-list li, .initial-equipment-footer, .initial-equipment-confirm details,
   .student-account-batch-review, .student-account-batch-review li + li, .student-payment-upload,
@@ -268,7 +268,7 @@
     background-color: var(--theme-hover) !important;
   }
 
-  [data-theme="dark"] :is(.admin-text-button, .user-detail-followup > button, .user-detail-tabs button[aria-selected="true"]) {
+  [data-theme="dark"] :is(.admin-text-button:not(.admin-danger-link), .user-detail-followup > button, .user-detail-tabs button[aria-selected="true"]) {
     color: var(--theme-accent) !important;
   }
 
@@ -286,16 +286,15 @@
 
   [data-theme="dark"] :is(.erhms-sidebar nav button:is(:hover, .active), .profile-user.active,
   .workspace-notification-list .is-unread .workspace-notification-item, .equipment-request-navigation > a[aria-current="page"],
-  .admission-enrollment-tabs button[aria-selected="true"], .fixed-course-card.is-selected,
+  .fixed-course-card.is-selected,
   .attendance-states button[aria-pressed="true"], .student-account-stages button[aria-pressed="true"],
-  .class-student-selected, .contract-draft-table .contract-draft-selected, .initial-equipment-table .is-selected td,
+  .class-student-selected, .initial-equipment-table .is-selected td,
   .student-account-table .student-account-selected td) {
     background-color: var(--theme-accent-bg);
     color: var(--theme-accent);
   }
 
-  [data-theme="dark"] :is(.equipment-request-navigation > a[aria-current="page"], .user-detail-tabs button[aria-selected="true"],
-  .admission-enrollment-tabs button[aria-selected="true"]) {
+  [data-theme="dark"] :is(.equipment-request-navigation > a[aria-current="page"], .user-detail-tabs button[aria-selected="true"]) {
     border-bottom-color: var(--theme-accent);
   }
 

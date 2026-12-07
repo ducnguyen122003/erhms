@@ -3,6 +3,8 @@ package com.erhms;
 import com.erhms.role.repository.RoleRepository;
 import com.erhms.user.entity.User;
 import com.erhms.user.repository.UserRepository;
+import com.erhms.workspace.EnrollmentCourses;
+import com.erhms.workspace.FixedCourseCatalog;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.nio.charset.StandardCharsets;
@@ -113,8 +115,20 @@ class AdmissionConsultationIntegrationTest {
                 Long.class, registrationId));
     }
 
+    @Test void publicConsultationAcceptsGmailAndRejectsOtherDomains() throws Exception {
+        var input = new LinkedHashMap<>(publicConsultation());
+        for (String email : List.of("learner@example.com", "learner@gmail.com.example")) {
+            input.put("email", email);
+            submitConsultation(input).andExpect(status().isBadRequest()).andExpect(jsonPath("$.fields.email").exists());
+        }
+        input.put("email", " Learner+trial@GMAIL.COM ");
+        submitConsultation(input).andExpect(status().isCreated());
+        input.remove("email");
+        submitConsultation(input).andExpect(status().isCreated());
+    }
+
     private static Map<String, String> publicConsultation() {
-        return Map.of("fullName", "Học viên đăng ký tư vấn", "phone", "0912345678", "email", "learner@example.test",
+        return Map.of("fullName", "Học viên đăng ký tư vấn", "phone", "0912345678", "email", "learner@gmail.com",
                 "program_name", "Nghề sửa chữa máy tính", "contactTime", "any");
     }
 
@@ -148,11 +162,18 @@ class AdmissionConsultationIntegrationTest {
         assertEquals("new.admission@gmail.com",appointment.path("email").asText());
         assertEquals(course,appointment.path("enrollmentCourse").asText());
         assertEquals("2026-12-20",appointment.path("documentDueOn").asText());
+        var bookmarked=mvc.perform(get("/api/workspace/screens/AdmissionConsultation/"+admission).with(user(hr.email).roles("HR")));
+        bookmarked.andExpect(status().isOk()).andExpect(jsonPath("$.canWrite").value(false));
+        assertFalse(detail().path("canConsult").asBoolean());
+        assertTrue(detail().path("canSubmitProfile").asBoolean());
+        booking.put("version",appointment.path("version").asLong());
+        save(hr,booking).andExpect(status().isConflict());
 
         var cancel=input("NOT_PROCEEDING");
         cancel.put("version",appointment.path("version").asInt());
         cancel.put("email","discarded@gmail.com");
         cancel.put("enrollmentCourse",courses.get(1).asText());
+        save(hr,cancel).andExpect(status().isBadRequest()).andExpect(jsonPath("$.fields.discontinuationReason").exists());
         cancel.put("discontinuationReason","Học viên không còn quan tâm");
         save(hr,cancel).andExpect(status().isOk());
         var closed=detail();
@@ -160,6 +181,8 @@ class AdmissionConsultationIntegrationTest {
         assertEquals("new.admission@gmail.com",closed.path("record").path("email").asText());
         assertEquals(course,closed.path("record").path("enrollmentCourse").asText());
         assertTrue(closed.path("record").path("documentDueOn").isNull());
+        assertFalse(closed.path("canSubmitProfile").asBoolean());
+        assertEquals(1,jdbc.queryForObject("SELECT COUNT(*) FROM consultation_notes WHERE consultation_id=? AND outcome='DOCUMENT_APPOINTMENT'",Integer.class,admission));
         assertFalse(closed.path("canConsult").asBoolean());
         assertFalse(closed.path("canEditCourse").asBoolean());
         assertFalse(closed.path("canEditEmail").asBoolean());
@@ -175,8 +198,40 @@ class AdmissionConsultationIntegrationTest {
         input.put("appointmentAt","2026-12-15T01:30:00Z");input.put("documentDueOn","2026-12-20");input.put("discontinuationReason","Nội dung cũ");
         save(hr,input).andExpect(status().isOk());var record=detail().path("record");
         assertEquals("2026-12-15T01:30:00Z",record.path("appointmentAt").asText());assertTrue(record.path("documentDueOn").isNull());assertTrue(record.path("discontinuationReason").isNull());
-        assertTrue(detail().path("canSubmitProfile").asBoolean());
+        // Further counselling is not a document appointment, so no documents can be uploaded yet.
+        assertFalse(detail().path("canSubmitProfile").asBoolean());
         assertEquals(2,jdbc.queryForObject("SELECT COUNT(*) FROM consultation_notes WHERE consultation_id=? AND outcome='NEEDS_COUNSELING'",Integer.class,admission));
+    }
+
+    @Test void appointmentOffersWeeklyPlansAndSavesOnlyAClassFromTheRegisteredCourse()throws Exception {
+        long manager=actor("MANAGER").id;
+        UUID laptopCourse=FixedCourseCatalog.IDS.get(0), pcCourse=FixedCourseCatalog.IDS.get(1);
+        String laptopClass=ClassPlanTestFixtures.withClass(jdbc,manager,Map.of("courseId",laptopCourse,"consultationId",admission)).get("classId").toString();
+        String pcClass=ClassPlanTestFixtures.withClass(jdbc,manager,Map.of("courseId",pcCourse,"consultationId",admission)).get("classId").toString();
+        jdbc.update("UPDATE training_classes SET weekdays='1,3,5' WHERE id=?",UUID.fromString(laptopClass));
+
+        var response=mvc.perform(get("/api/workspace/screens/AdmissionConsultation/"+admission).with(user(hr.email).roles("HR")))
+                .andExpect(status().isOk()).andReturn().getResponse();
+        var choices=json.readTree(response.getContentAsString(StandardCharsets.UTF_8)).path("options").path("appointmentClasses");
+        var laptop=choices.findParents("id").stream().filter(row->row.path("id").asText().equals(laptopClass)).findFirst().orElseThrow();
+        assertEquals(List.of(1,3,5),json.convertValue(laptop.path("weekdays"),List.class));
+        assertEquals("08:00",laptop.path("startTime").asText().substring(0,5));
+
+        var booking=input("DOCUMENT_APPOINTMENT");
+        booking.put("documentDueOn","2026-12-20");booking.put("enrollmentCourse",EnrollmentCourses.NAMES.get(0));booking.put("preferredClassId",pcClass);
+        save(hr,booking).andExpect(status().isBadRequest()).andExpect(jsonPath("$.fields.preferredClassId").exists());
+        assertTrue(detail().path("record").path("enrollmentCourse").isNull());
+        booking.put("preferredClassId",laptopClass);save(hr,booking).andExpect(status().isOk());
+        var booked=detail().path("record");
+        assertEquals(laptopClass,booked.path("preferredClassId").asText());
+        assertTrue(booked.path("preferredClassName").asText().contains(laptopClass));
+
+        var followup=input("NEEDS_COUNSELING");
+        followup.put("version",booked.path("version").asLong());followup.put("notes","Học viên hỏi về lịch học");
+        followup.put("enrollmentCourse",EnrollmentCourses.NAMES.get(1));followup.put("preferredClassId",pcClass);
+        save(hr,followup).andExpect(status().isConflict());
+        assertEquals(laptopClass,detail().path("record").path("preferredClassId").asText());
+        assertEquals(EnrollmentCourses.NAMES.get(0),detail().path("record").path("enrollmentCourse").asText());
     }
 
     @Test void documentAppointmentRequiresADateAndDoesNotRequireConsultationNotes()throws Exception {
@@ -228,7 +283,7 @@ class AdmissionConsultationIntegrationTest {
         var next=input("DOCUMENT_APPOINTMENT");next.put("email","   ");next.put("documentDueOn","2026-12-20");save(hr,next).andExpect(status().isOk());
         var view=detail();assertEquals(originalEmail,view.path("record").path("email").asText());
         assertTrue(view.path("record").path("notes").isNull());assertTrue(view.path("record").path("appointmentAt").isNull());
-        assertEquals("DOCUMENT_APPOINTMENT",view.path("record").path("status").asText());assertTrue(view.path("canConsult").asBoolean());
+        assertEquals("DOCUMENT_APPOINTMENT",view.path("record").path("status").asText());assertFalse(view.path("canConsult").asBoolean());
         assertEquals(2,view.path("related").path("history").size());
         assertEquals("Lượt một: cần hỏi gia đình",jdbc.queryForObject("SELECT content FROM consultation_notes WHERE consultation_id=? AND outcome='NEEDS_COUNSELING'",String.class,admission));
     }

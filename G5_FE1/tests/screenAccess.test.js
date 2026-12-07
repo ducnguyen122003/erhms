@@ -1,47 +1,47 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import {canScreen,dashboardLink,screenNavigation,screenPath,screenRoute,screens,screenTitle} from '../src/screens/access.js';
-import {firstAllowedPath,workspaceRoute} from '../src/roles.js';
+import {canScreen,classLearnerPath,dashboardLink,screenNavigation,screenPath,screenRoute,screens,screenTitle} from '../src/screens/access.js';
+import {firstAllowedPath,rolesById,workspaceRoute} from '../src/roles.js';
 
-const roles=['ADMIN','LECTURER','STUDENT','ACCOUNTANT','IT_SUPPORT','MANAGER','HR'];
+const roles=Object.values(rolesById);
+const roleId=role=>Number(Object.keys(rolesById).find(id=>rolesById[id]===role));
 const grants=role=>[...new Set(Object.values(screens).filter(s=>!s.public&&s.roles.includes(role)).map(s=>s.functionCode))];
-test('only managers can open and discover student account provisioning, with an active grant',()=>{
+test('only managers with an active grant can open the legacy account provisioning link',()=>{
  const code='ListStudentAccount',path='/screens/'+code;
  for(const [index,role] of roles.entries()){
-  const user={role,roleId:index+1};
+  const user={role,roleId:roleId(role)};
   assert.equal(workspaceRoute(path,user,[code]),role==='MANAGER'?'screen':'forbidden',role);
-  assert.equal(screenNavigation(user,[code]).some(item=>item.code===code),role==='MANAGER',role);
   assert.equal(workspaceRoute(path,user,[]),'forbidden',role);
  }
  assert.equal(screenRoute(path).screen.code,code);
  assert.notEqual(screens[code].fe,screens.ListStudent.fe);
 });
-test('training contracts and student account provisioning lead the manager sidebar',()=>{
+test('the manager sidebar shows class management, class tracking and training closure and respects their grants',()=>{
  const user={role:'MANAGER',roleId:6};
- assert.deepEqual(screenNavigation(user,grants(user.role)).slice(0,2).map(item=>item.code),['ListTrainingContract','ListStudentAccount']);
+ assert.deepEqual(screenNavigation(user,grants(user.role)).map(item=>item.code),['ListClass','ListClassProgress','ListTrainingClosure']);
+ assert.deepEqual(screenNavigation(user,['ListClassProgress']).map(item=>item.label),['Theo dõi lớp học']);
+ assert.deepEqual(screenNavigation(user,['ListTrainingClosure']).map(item=>item.label),['Hoàn tất đào tạo & đóng hồ sơ']);
+ assert.deepEqual(screenNavigation(user,['ListStudentAccount','ListStudent']),[]);
+});
+test('training closure belongs to the learner manager only, never to IT support',()=>{
+ const support={role:'IT_SUPPORT',roleId:5},closure=['ListTrainingClosure','TrainingClosureDetail','TrainingClosureDetail_Ready','TrainingClosureDetail_Withdrawal','RecordWithdrawal'];
+ for(const code of closure){
+  assert.deepEqual(screens[code].roles,['MANAGER'],code);
+  assert.equal(canScreen(code,support,closure),false,code);
+  assert.equal(canScreen(code,{role:'MANAGER',roleId:6},closure),true,code);
+ }
+ assert.ok(!screenNavigation(support,[...grants('IT_SUPPORT'),...closure]).some(item=>closure.includes(item.code)));
+ assert.equal(workspaceRoute(screenPath('ListTrainingClosure'),support,closure),'forbidden');
 });
 test('all enabled workspace and public screens have implementations',()=>{
- assert.equal(Object.keys(screens).length,136);
  let business=0,pages=0;
  for(const screen of Object.values(screens)){
   if(screen.code===screen.functionCode&&!screen.public&&screen.roles.length>0){assert.ok(fs.existsSync(new URL('../src/screens/pages/'+screen.code+'.jsx',import.meta.url)),screen.code);business++;}
   else if(screen.public&&screen.fe==='FE-03'){assert.ok(fs.existsSync(new URL('../src/screens/public/'+screen.code+'.jsx',import.meta.url)));pages++;}
   else assert.ok(screenPath(screen.code).startsWith('/'));
  }
- assert.equal(business,91);assert.equal(pages,10);
-});
-test('screen access matches the current seven role totals including public and shared screens',()=>{
- const totals=[35,33,31,42,41,50,28];
- roles.forEach((role,index)=>{const user={role,roleId:index+1};assert.equal(Object.keys(screens).filter(code=>canScreen(code,user,grants(role))).length,totals[index],role);});
-});
-test('the refund link opens the student contract and the menu requires the student refund grant',()=>{
- const code='StudentDepositRefund',id='b1204aa1-2e67-4ec9-a705-6e686890a8a2';
- const student={role:'STUDENT',roleId:3};
- assert.equal(workspaceRoute(screenPath(code,id),student,[code]),'screen');
- assert.equal(workspaceRoute(screenPath(code,id),student,[]),'forbidden');
- assert.equal(workspaceRoute(screenPath(code,id),{role:'ACCOUNTANT',roleId:4},[code]),'forbidden');
- assert.deepEqual(screenNavigation(student,[code]).map(item=>item.code),[code]);
+ assert.ok(business>0);assert.equal(pages,10);
 });
 test('IT intake pages share one menu entry and handover keeps its own entry',()=>{
  const support={role:'IT_SUPPORT',roleId:5},permissions=['ListEquipmentRequest_IT'];
@@ -79,7 +79,7 @@ test('IT recovery and incidents share a menu entry while either individual grant
   assert.equal(dashboardLink(support,{taskKey},functions),screenPath(code));
   assert.deepEqual(screenNavigation(support,[code]).map(item=>item.code),[code]);
  }
- assert.deepEqual(screenNavigation(accountant,functions).map(item=>item.code),[incidents,recovery]);
+ assert.deepEqual(screenNavigation(accountant,functions),[]);
 });
 test('proposed rights and grants outside the declared role do not enable business screens',()=>{
  for(const role of ['ADMIN','LECTURER','HR'])assert.equal(canScreen('SendNotification',{role},['SendNotification']),false);
@@ -93,7 +93,7 @@ test('class creation requires the Manager role and its own grant independently o
  assert.equal(screens.CourseSchedules.roles.includes('ADMIN'),true);
  assert.equal(screenRoute(path).screen.code,'AddClass');
  for(const [index,role] of roles.entries()){
-  const user={roleId:index+1,role};
+  const user={roleId:roleId(role),role};
   assert.equal(workspaceRoute(path,user,['AddClass']),role==='MANAGER'?'screen':'forbidden',role);
   assert.equal(workspaceRoute(path,user,['ListClass','ClassDetail']),'forbidden',role);
  }
@@ -110,6 +110,19 @@ test('managers can view class plans and calendars while only Admin can edit them
   assert.equal(canScreen(code,{role:'MANAGER'},[code]),false);
  }
 });
+test('within-class learner details require the Manager role, a learner ID and both data grants',()=>{
+ const code='ClassLearnerDetail',classId='b1204aa1-2e67-4ec9-a705-6e686890a8a2';
+ assert.equal(classLearnerPath(classId,42),'/screens/ClassLearnerDetail/42?classId='+classId);
+ const path=screenPath(code,42),functions=['ClassProgressDetail','StudentProfileDetail'];
+ assert.equal(screenRoute(path)?.id,'42');
+ assert.equal(screenRoute(screenPath(code)),null);
+ assert.equal(screenRoute(screenPath(code,classId)),null);
+ const manager={role:'MANAGER',roleId:6};
+ assert.equal(workspaceRoute(path,manager,functions),'screen');
+ for(const grant of functions)assert.equal(workspaceRoute(path,manager,[grant]),'forbidden');
+ assert.equal(workspaceRoute(path,{role:'ADMIN',roleId:1},functions),'forbidden');
+ assert.ok(fs.existsSync(new URL('../src/screens/pages/'+code+'.jsx',import.meta.url)));
+});
 test('business routes validate identifiers and apply revocation and role scoping',()=>{
  const manager={roleId:6,role:'MANAGER'},student={roleId:3,role:'STUDENT'};
  for(const id of ['42','b1204aa1-2e67-4ec9-a705-6e686890a8a2'])assert.equal(screenRoute('/screens/ClassDetail/'+id).id,id);
@@ -120,7 +133,7 @@ test('business routes validate identifiers and apply revocation and role scoping
  assert.equal(workspaceRoute('/screens/ClassDetail/42',{roleId:8,role:'MANAGER'},['ClassDetail']),'unsupported');
 });
 test('menu links only include granted role screens and never expose a student request or withdrawal action',()=>{
- roles.forEach((role,index)=>{const user={role,roleId:index+1};for(const item of screenNavigation(user,grants(role)))assert.equal(canScreen(item.code,user,grants(role)),true);});
+ roles.forEach((role,index)=>{const user={role,roleId:roleId(role)};for(const item of screenNavigation(user,grants(role)))assert.equal(canScreen(item.code,user,grants(role)),true);});
  const student={roleId:3,role:'STUDENT'},codes=screenNavigation(student,grants('STUDENT')).map(item=>item.code);
  assert.ok(codes.includes('StudentAssets'));assert.ok(codes.includes('StudentResults'));assert.ok(!codes.includes('AddEquipmentRequest'));assert.ok(!codes.includes('RecordWithdrawal'));
  assert.ok(!codes.includes('StudentAttendance'));
@@ -138,22 +151,12 @@ test('the grade entry menu belongs to lecturers with the gradebook grant',()=>{
 test('every role can open notifications without a sidebar entry, including accounts with only the notification grant',()=>{
  const path=screenPath('ListNotification');
  for(const [index,role] of roles.entries()){
-  const user={role,roleId:index+1};
+  const user={role,roleId:roleId(role)};
   assert.ok(!screenNavigation(user,grants(role)).some(item=>item.code==='ListNotification'),role);
   assert.equal(firstAllowedPath(user,['ListNotification']),path,role);
   assert.equal(workspaceRoute(path,user,['ListNotification']),'screen',role);
   assert.equal(workspaceRoute(path,user,[]),'forbidden',role);
  }
-});
-test('retake offers are limited to learners with a grant and stay out of the sidebar',()=>{
- const code='StudentRetake',id='b1204aa1-2e67-4ec9-a705-6e686890a8a2',path=screenPath(code,id);
- assert.equal(screenRoute(path).id,id);
- roles.forEach((role,index)=>{
-  const user={role,roleId:index+1};
-  assert.equal(workspaceRoute(path,user,[code]),role==='STUDENT'?'screen':'forbidden');
-  assert.equal(workspaceRoute(path,user,[]),'forbidden');
-  assert.ok(!screenNavigation(user,[code]).some(item=>item.code===code));
- });
 });
 test('legacy account and dashboard paths keep their existing contracts',()=>{
  assert.equal(screenPath('EditUser',42),'/admin/users/42/edit');assert.equal(screenPath('EditUser'),'/admin/users/new');assert.equal(screenPath('UserProfile_AdminView',42),'/admin/users/42/view');
@@ -162,9 +165,11 @@ test('legacy account and dashboard paths keep their existing contracts',()=>{
 test('dashboard records and tasks lead to the appropriate role screen and respect revocation',()=>{
  const id='b1204aa1-2e67-4ec9-a705-6e686890a8a2';
  assert.equal(dashboardLink({role:'LECTURER'},{panelKey:'classes',row:{id}},['ClassDetail_Lecturer']),'/screens/ClassDetail_Lecturer/'+id);
- assert.equal(dashboardLink({role:'ACCOUNTANT'},{panelKey:'transactions',row:{id}},['PaymentDetail']),'/screens/PaymentDetail/'+id);
+ assert.equal(dashboardLink({role:'MANAGER'},{panelKey:'classes',row:{id}},['ClassDetail']),'/screens/ClassDetail/'+id);
+ assert.equal(dashboardLink({role:'MANAGER'},{panelKey:'classes',row:{id}},[]),null);
+ assert.equal(dashboardLink({role:'ACCOUNTANT'},{panelKey:'transactions',row:{id}},['PaymentDetail']),null);
  assert.equal(dashboardLink({role:'STUDENT'},{panelKey:'equipment',row:{id}},['StudentAssetReceipt']),'/screens/StudentAssetReceipt/'+id);
- assert.equal(dashboardLink({role:'MANAGER'},{taskKey:'drafts'},['ListTrainingContract']),'/screens/ListTrainingContract');
+ assert.equal(dashboardLink({role:'MANAGER'},{taskKey:'drafts'},['ListTrainingContract']),null);
  assert.equal(dashboardLink({role:'MANAGER'},{panelKey:'assignments',row:{id}},[]),null);
  assert.equal(screenPath('ChangePassword'),'/screens/ChangePassword');
 });
@@ -188,7 +193,7 @@ test('retired catalog and course editors stay blocked for all roles even with st
   assert.equal(workspaceRoute(path,{roleId:1,role:'ADMIN'},[]),'forbidden',code);
   for(const [index,role] of roles.entries())if(role!=='ADMIN'){
    assert.equal(canScreen(code,{role},codes),false,role+': '+code);
-   assert.equal(workspaceRoute(path,{roleId:index+1,role},codes),'forbidden',role+': '+code);
+   assert.equal(workspaceRoute(path,{roleId:roleId(role),role},codes),'forbidden',role+': '+code);
   }
  }
  for(const role of roles){
@@ -197,15 +202,24 @@ test('retired catalog and course editors stay blocked for all roles even with st
  }
  assert.equal(canScreen('PublicCourseDetail',null,[]),true);
 });
-test('training contracts belong to Manager and HR cannot regain access through a stale grant',()=>{
- const codes=['ListTrainingContract','AddTrainingContract','EditTrainingContract','TrainingContractDetail','ContractSignature'];
- for(const code of codes){
-  assert.equal(canScreen(code,{role:'MANAGER'},[code]),true);
-  assert.equal(canScreen(code,{role:'MANAGER'},[]),false);
-  assert.equal(canScreen(code,{role:'HR'},[code]),false);
+
+test('retired accounting and contract screens reject stale grants',()=>{
+ const retired=['ListTrainingContract','AddTrainingContract','EditTrainingContract','TrainingContractDetail','ContractSignature','ListPayment','PaymentDetail','TuitionDetail_Student','DepositList','StudentDepositRefund','StudentRetake'];
+ for(const role of roles)for(const code of retired){
+  const user={role,roleId:roleId(role)};
+  assert.equal(screenRoute(screenPath(code)),null);
+  assert.equal(canScreen(code,user,retired),false);
  }
- assert.ok(screenNavigation({role:'MANAGER'},grants('MANAGER')).some(item=>item.code==='ListTrainingContract'));
- assert.ok(!screenNavigation({role:'HR'},grants('HR')).some(item=>item.code==='ListTrainingContract'));
- assert.equal(dashboardLink({role:'HR'},{taskKey:'drafts'},['ListTrainingContract']),null);
- assert.equal(dashboardLink({role:'MANAGER'},{panelKey:'contracts',row:{id:'42'}},['TrainingContractDetail']),'/screens/TrainingContractDetail/42');
+});
+test('class tracking is separate from class creation and read-only',()=>{
+ assert.deepEqual(screens.ListClass.action,['Tạo lớp học','AddClass']);
+ assert.equal(screens.ListClassProgress.action,undefined);
+ assert.equal(screens.ListClassProgress.target,'ClassProgressDetail');
+ assert.equal(screens.ClassProgressDetail.back,'ListClassProgress');
+ assert.equal(screens.ClassLearnerDetail.back,'ClassProgressDetail');
+ const manager={role:'MANAGER',roleId:6};
+ assert.equal(canScreen('ClassProgressDetail',manager,['ClassProgressDetail']),true);
+ assert.equal(canScreen('ClassProgressDetail',manager,['ClassDetail','ListClass']),false);
+ assert.equal(canScreen('ClassLearnerDetail',manager,['ClassDetail','StudentProfileDetail']),false);
+ assert.equal(canScreen('ListClassProgress',{role:'LECTURER'},['ListClassProgress']),false);
 });

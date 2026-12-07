@@ -1,6 +1,8 @@
 package com.erhms.workspace;
 
 import com.erhms.user.entity.User;
+import java.time.LocalDate;
+import java.time.ZoneId;
 import java.util.*;
 import org.springframework.stereotype.Service;
 import static com.erhms.workspace.WorkflowData.*;
@@ -12,7 +14,8 @@ public class AdmissionProfiles {
     private static final Set<String> TYPES=Set.of("IDENTITY_CARD","BIRTH_CERTIFICATE","CURRICULUM_VITAE","ID_PHOTO","HEALTH_CERTIFICATE","HIGH_SCHOOL_DIPLOMA");
     /** Kept on files submitted earlier (old scans, the former application form) but never accepted as new uploads. */
     private static final Set<String> LEGACY_TYPES=Set.of("LEGACY_SCAN","APPLICATION_FORM");
-    private static final Set<String> INITIAL_SUBMISSION_STATES=Set.of("NEW","CONTACTED","NEEDS_COUNSELING","DOCUMENT_APPOINTMENT");
+    // Documents are first uploaded only after a consultation recorded the outcome "Hẹn nộp hồ sơ".
+    private static final Set<String> INITIAL_SUBMISSION_STATES=Set.of("DOCUMENT_APPOINTMENT");
     private static final int MAX_FILES=50;
     // Completeness is derived from the current categorized files, independently of contract/account progress.
     public static final String DOCUMENT_STATUS_SQL="CASE WHEN f.profile_submitted_at IS NOT NULL OR f.status IN ('PROFILE_PENDING','CONTRACTED','PROFILE_CREATED') THEN CASE WHEN (SELECT COUNT(DISTINCT doc.document_type) FROM admission_profile_documents doc WHERE doc.consultation_id=r.id AND doc.document_type IN ('IDENTITY_CARD','BIRTH_CERTIFICATE','CURRICULUM_VITAE','ID_PHOTO','HEALTH_CERTIFICATE','HIGH_SCHOOL_DIPLOMA'))=6 THEN 'DOCUMENTS_COMPLETE' ELSE 'DOCUMENTS_INCOMPLETE' END END";
@@ -32,7 +35,7 @@ public class AdmissionProfiles {
             throw conflict("Hồ sơ vừa được cập nhật. Hãy tải lại trước khi đổi khóa học.");
         String course=enrollmentCourse(input,true);
         if(course.equals(record.get("enrollmentCourse")))return TrainingWorkflows.saved("ListAdmissionApplicationDetail",id);
-        data.jdbc.update("UPDATE consultation_registrations SET enrollment_course=? WHERE id=?",course,admission);
+        data.jdbc.update("UPDATE consultation_registrations SET enrollment_course=?,preferred_class_id=NULL WHERE id=?",course,admission);
         if(data.count("SELECT COUNT(*) FROM consultation_followups WHERE consultation_id=?",admission)==0)
             data.jdbc.update("INSERT INTO consultation_followups(id,consultation_id,assigned_to,status,version) VALUES (?,?,?,'NEW',1)",UUID.randomUUID(),admission,actor.id);
         else data.jdbc.update("UPDATE consultation_followups SET assigned_to=COALESCE(assigned_to,?),version=version+1,updated_at=CURRENT_TIMESTAMP WHERE consultation_id=?",actor.id,admission);
@@ -48,6 +51,38 @@ public class AdmissionProfiles {
         String course=text(input,"enrollmentCourse",255,required);
         if(!course.isEmpty()&&!ENROLLMENT_COURSES.contains(course))throw invalid("enrollmentCourse","Chọn một trong 4 khóa học được hỗ trợ.");
         return course;
+    }
+
+    public List<Map<String,Object>> appointmentClasses() {
+        return appointmentClasses(data,null);
+    }
+
+    static Map<String,Object> appointmentClass(WorkflowData data,String requestedId,String course) {
+        UUID classId;
+        try {classId=UUID.fromString(requestedId);}
+        catch(IllegalArgumentException cause){throw invalid("preferredClassId","Lớp học đã chọn không hợp lệ.");}
+        var classes=appointmentClasses(data,classId);
+        if(classes.isEmpty())throw invalid("preferredClassId","Lớp đã hết chỗ hoặc không còn nhận học viên.");
+        var selected=classes.get(0);
+        if(!course.equals(selected.get("courseName")))throw invalid("preferredClassId","Chọn lớp thuộc đúng khóa học đăng ký.");
+        return selected;
+    }
+
+    private static List<Map<String,Object>> appointmentClasses(WorkflowData data,UUID classId) {
+        String query="""
+                SELECT cl.id,cl.code,cl.name,co.name AS course_name,cl.starts_on,cl.ends_on,
+                       cl.weekdays,cl.start_time,cl.end_time,room.name AS classroom_name
+                FROM training_classes cl
+                JOIN training_courses co ON co.id=cl.course_id
+                LEFT JOIN m_classroom room ON room.id=cl.classroom_id
+                WHERE cl.plan_fixed=TRUE AND cl.status IN ('PLANNED','ACTIVE') AND cl.ends_on>=?
+                    AND co.status IN ('OPEN','ACTIVE') AND co.id IN (%s)
+                    AND cl.capacity>%s
+                """.formatted(FixedCourseCatalog.ID_SQL,AdminClassPlanningService.occupiedSlotsSql("cl"));
+        LocalDate today=LocalDate.now(ZoneId.of("Asia/Ho_Chi_Minh"));
+        var rows=classId==null?data.rows(query+" ORDER BY cl.starts_on,cl.code",today):data.rows(query+" AND cl.id=?",today,classId);
+        for(var row:rows)row.put("courseName",EnrollmentCourses.currentName(row.get("courseName").toString()));
+        return rows;
     }
 
     static void recordCourseChange(WorkflowData data,UUID admission,User actor,String channel,Map<String,Object> record,String course) {
@@ -85,7 +120,7 @@ public class AdmissionProfiles {
         if (number(input, "version", 0, Long.MAX_VALUE) != ((Number)record.get("version")).longValue())
             throw conflict("Hồ sơ vừa được cập nhật. Hãy tải lại trước khi gửi.");
         if(editing&&!submitted(record))throw conflict("Chỉ bổ sung hoặc chỉnh sửa bộ hồ sơ đã gửi.");
-        if(!editing&&!canSubmit(record))throw conflict("Hồ sơ hiện tại không thể tiếp nhận bản scan lần đầu.");
+        if(!editing&&!canSubmit(record))throw conflict("Cần ghi nhận kết quả tư vấn \"Hẹn nộp hồ sơ\" trước khi tải hồ sơ lên.");
         var existing=documents(admission);
         Map<UUID,String> existingTypes=new HashMap<>();
         for(var document:existing)existingTypes.put(UUID.fromString(document.get("fileId").toString()),document.get("documentType").toString());
@@ -108,7 +143,7 @@ public class AdmissionProfiles {
                 boolean retained=editing&&type.equals(existingTypes.get(file));
                 if(LEGACY_TYPES.contains(type)&&!retained)throw invalid(field,"Loại giấy tờ cũ chỉ được giữ lại các tệp đã có trong bộ hồ sơ này.");
                 var stored=data.rows("SELECT content_type,uploaded_by FROM workflow_files WHERE id=?",file);
-                if(stored.size()!=1||(!retained&&((Number)stored.get(0).get("uploadedBy")).longValue()!=actor.id))throw invalid(field,"Tệp không tồn tại hoặc không phải tệp bạn đã tải lên.");
+                if(stored.size()!=1||(!retained&&!Objects.equals(stored.get(0).get("uploadedBy"),actor.id)))throw invalid(field,"Tệp không tồn tại hoặc không phải tệp bạn đã tải lên.");
                 if(!"application/pdf".equals(stored.get(0).get("contentType"))&&!(retained&&type.equals("LEGACY_SCAN")))throw invalid(field,"Giấy tờ hồ sơ chỉ nhận file PDF.");
                 attachments.add(Map.entry(type,file));
             }

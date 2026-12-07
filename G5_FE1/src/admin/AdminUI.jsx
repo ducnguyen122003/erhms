@@ -1,4 +1,4 @@
-import {useEffect, useRef} from 'react';
+import {useEffect, useId, useRef} from 'react';
 import {ArrowLeft, Check, ChevronLeft, ChevronRight, RefreshCw, ShieldCheck, Users, ListChecks, Clock3, LockKeyhole, X} from 'lucide-react';
 import {dashboardRoles} from '../roles';
 import './admin.css';
@@ -33,8 +33,8 @@ export function AdminAside({user,tips,updatedBy,updatedAt}) {
 export function AdminFormFooter({onBack,busy,label='Lưu thay đổi',children}) {
  return <footer className="admin-form-footer"><button type="button" className="admin-secondary" onClick={onBack} disabled={busy}><ArrowLeft size={14}/>Quay lại</button><div>{children}<button type="submit" disabled={busy}><Check size={15}/>{busy?'Đang lưu…':label}</button></div></footer>;
 }
-export function AdminDialog({title,children,onClose,busy=false}) {
- const ref=useRef(null);
+export function AdminDialog({title,children,onClose,busy=false,className=''}) {
+ const ref=useRef(null),titleId=useId();
  useEffect(()=>{const previous=document.activeElement,dialog=ref.current;dialog.showModal();dialog.querySelector('[data-initial-focus]')?.focus();return()=>{dialog.close();if(previous?.isConnected)previous.focus();};},[]);
- return <dialog className="admin-dialog" ref={ref} aria-labelledby="admin-dialog-title" onCancel={event=>{event.preventDefault();if(!busy)onClose();}} onClick={event=>{if(event.target===ref.current&&!busy)onClose();}}><header><h2 id="admin-dialog-title">{title}</h2><button type="button" className="icon-btn" disabled={busy} onClick={onClose} aria-label="Đóng"><X size={18}/></button></header>{children}</dialog>;
+ return <dialog className={'admin-dialog'+(className?' '+className:'')} ref={ref} aria-labelledby={titleId} onCancel={event=>{event.preventDefault();if(!busy)onClose();}} onClick={event=>{if(event.target===ref.current&&!busy)onClose();}}><header><h2 id={titleId}>{title}</h2><button type="button" className="icon-btn" disabled={busy} onClick={onClose} aria-label="Đóng"><X size={18}/></button></header>{children}</dialog>;
 }

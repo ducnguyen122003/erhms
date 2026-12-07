@@ -1,7 +1,7 @@
 import {canScreen,screenNavigation,screenPath,screenRoute} from './screens/access.js';
 
 export const rolesById = Object.freeze({
- 1: 'ADMIN', 2: 'LECTURER', 3: 'STUDENT', 4: 'ACCOUNTANT',
+ 1: 'ADMIN', 2: 'LECTURER', 3: 'STUDENT',
  5: 'IT_SUPPORT', 6: 'MANAGER', 7: 'HR'
 });
 
@@ -9,7 +9,6 @@ export const dashboardRoles = {
  ADMIN: {slug: 'admin', label: 'Quản trị viên', category: 'QUẢN TRỊ HỆ THỐNG'},
  LECTURER: {slug: 'lecturer', label: 'Giảng viên', category: 'GIẢNG DẠY & ĐÀO TẠO'},
  STUDENT: {slug: 'student', label: 'Học viên', category: 'HÀNH TRÌNH HỌC TẬP'},
- ACCOUNTANT: {slug: 'accountant', label: 'Kế toán', category: 'TÀI CHÍNH ĐÀO TẠO'},
  IT_SUPPORT: {slug: 'it-support', label: 'IT Support', category: 'THIẾT BỊ & HỖ TRỢ'},
  MANAGER: {slug: 'manager', label: 'Quản lý học viên', category: 'ĐIỀU PHỐI ĐÀO TẠO'},
  HR: {slug: 'hr', label: 'Tuyển dụng', category: 'TUYỂN SINH & TƯ VẤN'}

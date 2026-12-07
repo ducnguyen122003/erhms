@@ -19,15 +19,12 @@ import java.util.Objects;
 import java.util.UUID;
 
 /**
- * E-mails to learners about their equipment settlement and their course completion. The text is written when the
- * event happens and stored in an outbox; a background job sends it and retries failures every 5 minutes, so a broken
- * or unconfigured SMTP server never blocks the accountant or the manager.
+ * Sends course completion e-mails from the outbox with retry on delivery failure.
  */
 @Service
 public class StudentMailOutbox {
-    static final String EQUIPMENT_SETTLED = "EQUIPMENT_SETTLED";
     static final String COURSE_COMPLETED = "COURSE_COMPLETED";
-    private static final String DUE = "status IN ('PENDING','FAILED') AND (attempted_at IS NULL OR attempted_at<?)";
+    private static final String DUE = "kind='COURSE_COMPLETED' AND status IN ('PENDING','FAILED') AND (attempted_at IS NULL OR attempted_at<?)";
 
     private final WorkflowData data;
     private final TransactionTemplate transactions;

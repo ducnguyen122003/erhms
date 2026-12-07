@@ -62,7 +62,7 @@ class AdminWorkspaceIntegrationTest {
                 .andExpect(jsonPath("$.createdAt").isEmpty()).andExpect(jsonPath("$.lastLoginAt").isEmpty()).andReturn();
         String raw=result.getResponse().getContentAsString(StandardCharsets.UTF_8);
         for(String secret:List.of(password,student.passwordHash,"passwordHash","credentialsVersion","resetToken","codeHash"))assertFalse(raw.contains(secret));
-        assertEquals(16,body(result).path("functions").size());
+        assertEquals(jdbc.queryForObject("SELECT COUNT(*) FROM role_function WHERE role_id=3",Integer.class),body(result).path("functions").size());
         assertEquals(before,jdbc.queryForObject("SELECT COUNT(*) FROM system_audit_log",Long.class));
         User unchanged=users.findById(student.id).orElseThrow();assertEquals(student.fullName,unchanged.fullName);assertEquals(0,unchanged.adminVersion);assertEquals(0,unchanged.credentialsVersion);assertEquals(student.passwordHash,unchanged.passwordHash);
     }
@@ -98,7 +98,7 @@ class AdminWorkspaceIntegrationTest {
     }
 
     @Test void profileOfNewAccountHasCreationEventBoundToItsId() throws Exception {
-        var input=info(student);input.put("email",UUID.randomUUID()+"@profile.test");input.put("password",password);input.put("confirmPassword",password);
+        var input=info(student);input.put("email",UUID.randomUUID()+"@gmail.com");input.put("password",password);input.put("confirmPassword",password);
         JsonNode created=body(mvc.perform(post("/api/admin/users").with(user(admin.email).roles("ADMIN")).with(csrf()).contentType("application/json").content(json.writeValueAsString(input))).andExpect(status().isCreated()).andReturn());
         long id=created.path("id").asLong();
         JsonNode profile=body(mvc.perform(get("/api/admin/users/"+id+"/profile").with(user(admin.email).roles("ADMIN"))).andExpect(status().isOk()).andReturn());
@@ -109,16 +109,15 @@ class AdminWorkspaceIntegrationTest {
     @Test void profileReflectsCurrentRoleGrantsAndMissingUsersReturn404() throws Exception {
         jdbc.update("DELETE FROM role_function WHERE role_id=3 AND function_code='PROFILE'");
         JsonNode result=body(mvc.perform(get("/api/admin/users/"+student.id+"/profile").with(user(admin.email).roles("ADMIN"))).andExpect(status().isOk()).andReturn());
-        assertEquals(15,result.path("functions").size());assertEquals("DASHBOARD",result.path("functions").get(0).path("code").asText());
+        assertEquals(jdbc.queryForObject("SELECT COUNT(*) FROM role_function WHERE role_id=3",Integer.class),result.path("functions").size());assertEquals("DASHBOARD",result.path("functions").get(0).path("code").asText());
         mvc.perform(get("/api/admin/users/"+Long.MAX_VALUE+"/profile").with(user(admin.email).roles("ADMIN"))).andExpect(status().isNotFound());
     }
 
-    @Test void migratedFunctionsAndDefaultGrantsMatchSevenRoles() throws Exception {
-        JsonNode source=matrix();assertEquals(7,source.path("roles").size());assertEquals(111,source.path("functions").size());
-        assertEquals(List.of(7L),jdbc.queryForList("SELECT role_id FROM role_function WHERE function_code='AdmissionContractSigning'",Long.class));
-        assertEquals(List.of(3L),jdbc.queryForList("SELECT role_id FROM role_function WHERE function_code='StudentRetake'",Long.class));
-        assertEquals(List.of(3L),jdbc.queryForList("SELECT role_id FROM role_function WHERE function_code='StudentDepositRefund'",Long.class));
-        assertEquals(7,jdbc.queryForObject("SELECT COUNT(*) FROM role_function WHERE function_code='PROFILE'",Integer.class));
+    @Test void migratedFunctionsAndDefaultGrantsExcludeAccountant() throws Exception {
+        JsonNode source=matrix();assertEquals(6,source.path("roles").size());
+        assertEquals(List.of(),jdbc.queryForList("SELECT function_code FROM m_function WHERE function_code IN ('AdmissionContractSigning','ListAdmissionEnrollment')",String.class));
+        assertEquals(6,jdbc.queryForObject("SELECT COUNT(*) FROM role_function WHERE function_code='PROFILE'",Integer.class));
+        assertEquals(0,jdbc.queryForObject("SELECT COUNT(*) FROM role_function WHERE role_id=4",Integer.class));
         assertEquals(1,jdbc.queryForObject("SELECT COUNT(*) FROM role_function WHERE function_code='USER_ACCOUNTS'",Integer.class));
         mvc.perform(get("/api/admin/settings").with(user(student.email).roles("ADMIN"))).andExpect(status().isForbidden());
         mvc.perform(get("/api/admin/audit-logs").with(user(student.email).roles("ADMIN"))).andExpect(status().isForbidden());
@@ -149,6 +148,8 @@ class AdminWorkspaceIntegrationTest {
     @Test void grantingAccountScreenActuallyGrantsItsApiWithoutRelyingOnClaimedAuthorities() throws Exception {
         var input=matrixInput();((com.fasterxml.jackson.databind.node.ArrayNode)input.get("grants")).addObject().put("roleId",3).put("functionCode","USER_ACCOUNTS");saveMatrix(input).andExpect(status().isOk());
         mvc.perform(get("/api/admin/users").with(user(student.email).roles("STUDENT"))).andExpect(status().isOk());
+        mvc.perform(delete("/api/admin/users/"+admin.id).with(user(student.email).roles("ADMIN")).with(csrf()))
+                .andExpect(status().isForbidden());
         mvc.perform(get("/api/admin/permissions").with(user(student.email).roles("ADMIN"))).andExpect(status().isForbidden());
     }
     @Test void permissionsRejectLockoutDuplicateInvalidGrantsAndStaleVersion() throws Exception {
@@ -186,7 +187,7 @@ class AdminWorkspaceIntegrationTest {
         mvc.perform(get("/api/admin/users").param("status","FAKE").with(user(admin.email).roles("ADMIN"))).andExpect(status().isBadRequest());
     }
     @Test void auditCapturesSuccessAndFailureMetadataWithoutSecretsAndSupportsFilters() throws Exception {
-        var payload=info(student);payload.put("email",UUID.randomUUID()+"@created.test");payload.put("password","NeverLogThisSecret@2026");payload.put("confirmPassword","NeverLogThisSecret@2026");
+        var payload=info(student);payload.put("email",UUID.randomUUID()+"@gmail.com");payload.put("password","NeverLogThisSecret@2026");payload.put("confirmPassword","NeverLogThisSecret@2026");
         mvc.perform(post("/api/admin/users").with(user(admin.email).roles("ADMIN")).with(csrf()).contentType("application/json").content(json.writeValueAsString(payload))).andExpect(status().isCreated());
         mvc.perform(patch("/api/admin/users/"+admin.id+"/lock").with(user(admin.email).roles("ADMIN")).with(csrf()).contentType("application/json").content("{\"accountLocked\":true}")).andExpect(status().isConflict());
         var result=mvc.perform(get("/api/admin/audit-logs").param("q",admin.fullName).with(user(admin.email).roles("ADMIN"))).andExpect(status().isOk()).andReturn();
@@ -196,18 +197,19 @@ class AdminWorkspaceIntegrationTest {
         mvc.perform(get("/api/admin/audit-logs").param("date","not-a-date").with(user(admin.email).roles("ADMIN"))).andExpect(status().isBadRequest());
         String id=logs.path("items").get(0).path("id").asText();mvc.perform(get("/api/admin/audit-logs/"+id).with(user(admin.email).roles("ADMIN"))).andExpect(status().isOk());
     }
-    @Test void auditHistoryRemainsAfterItsActorIsDeleted() throws Exception {
+    @Test void deletionRemovesTheActorsAuditHistoryAndRecordsTheAdministratorAction() throws Exception {
         mvc.perform(put("/api/auth/me").with(user(student.email).roles("STUDENT")).with(csrf()).contentType("application/json").content("{\"fullName\":\"Hồ sơ cập nhật\",\"phone\":\"0912345678\"}")).andExpect(status().isOk());
         mvc.perform(delete("/api/admin/users/"+student.id).with(user(admin.email).roles("ADMIN")).with(csrf())).andExpect(status().isNoContent());
-        assertTrue(jdbc.queryForObject("SELECT COUNT(*) FROM system_audit_log WHERE action_code='PROFILE_UPDATE' AND actor_id IS NULL AND actor_name='Hồ sơ cập nhật'",Long.class)>0);
+        assertEquals(0L,jdbc.queryForObject("SELECT COUNT(*) FROM system_audit_log WHERE actor_id=? OR actor_name='Hồ sơ cập nhật'",Long.class,student.id));
+        assertEquals(1L,jdbc.queryForObject("SELECT COUNT(*) FROM system_audit_log WHERE actor_id=? AND action_code='ACCOUNT_DELETE' AND result='SUCCESS' AND target_id=?",Long.class,admin.id,student.id.toString()));
     }
     @Test void settingsPersistBrandingRejectStaleEditsAndNeverExposeSmtpSecrets() throws Exception {
         var first=body(mvc.perform(get("/api/admin/settings").with(user(admin.email).roles("ADMIN"))).andExpect(status().isOk()).andReturn());
-        var input=Map.of("centerName","Trung tâm kiểm thử","notificationEmail","support@example.test","defaultLanguage","vi","version",first.path("version").asLong());
+        var input=Map.of("centerName","Trung tâm kiểm thử","notificationEmail","support@gmail.com","defaultLanguage","vi","version",first.path("version").asLong());
         String content=json.writeValueAsString(input);
         mvc.perform(put("/api/admin/settings").with(user(admin.email).roles("ADMIN")).with(csrf()).contentType("application/json").content(content)).andExpect(status().isOk()).andExpect(jsonPath("$.centerName").value("Trung tâm kiểm thử"));
         mvc.perform(put("/api/admin/settings").with(user(admin.email).roles("ADMIN")).with(csrf()).contentType("application/json").content(content)).andExpect(status().isConflict());
-        var branding=mvc.perform(get("/api/system/branding")).andExpect(status().isOk()).andExpect(jsonPath("$.notificationEmail").value("support@example.test")).andReturn();
+        var branding=mvc.perform(get("/api/system/branding")).andExpect(status().isOk()).andExpect(jsonPath("$.notificationEmail").value("support@gmail.com")).andReturn();
         assertFalse(branding.getResponse().getContentAsString().contains("password"));
         mvc.perform(post("/api/admin/settings/test-email").with(user(admin.email).roles("ADMIN")).with(csrf())).andExpect(status().isServiceUnavailable());
         mvc.perform(get("/api/admin/settings").with(user(student.email).roles("STUDENT"))).andExpect(status().isForbidden());

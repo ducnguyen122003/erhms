@@ -83,7 +83,7 @@ test('learner feedback beeps only for a new check-in and says what to do next', 
 });
 
 test('face screens follow the role matrix and appear in the right menus', () => {
- const roles = {ADMIN: 1, LECTURER: 2, STUDENT: 3, ACCOUNTANT: 4, IT_SUPPORT: 5, MANAGER: 6, HR: 7};
+ const roles = {ADMIN: 1, LECTURER: 2, STUDENT: 3, IT_SUPPORT: 5, MANAGER: 6, HR: 7};
  const expected = {FaceEnrollment: ['HR'], FaceAttendance: ['LECTURER'], AttendanceReport: ['LECTURER', 'MANAGER'], StudentCheckIn: ['STUDENT']};
  for (const [code, allowed] of Object.entries(expected)) {
   assert.equal(screenRoute(screenPath(code, '42'))?.screen.code, code);
@@ -92,9 +92,11 @@ test('face screens follow the role matrix and appear in the right menus', () => 
    assert.equal(canScreen(code, user, [code]), allowed.includes(role), `${code} ${role}`);
    assert.equal(workspaceRoute(screenPath(code), user, [code]), allowed.includes(role) ? 'screen' : 'forbidden', `${code} ${role}`);
    assert.equal(workspaceRoute(screenPath(code), user, []), 'forbidden');
-   assert.equal(screenNavigation(user, [code]).some(item => item.code === code), allowed.includes(role), `${code} menu ${role}`);
+   // Face scanning and attendance statistics are reached from the attendance screen, not the sidebar.
+   const inMenu = allowed.includes(role) && code !== 'FaceAttendance' && code !== 'AttendanceReport' && role !== 'MANAGER';
+   assert.equal(screenNavigation(user, [code]).some(item => item.code === code), inMenu, `${code} menu ${role}`);
   }
  }
  const lecturer = screenNavigation({role: 'LECTURER', roleId: 2}, ['ListAttendance', 'FaceAttendance', 'FaceEnrollment', 'AttendanceReport']).map(item => item.code);
- assert.deepEqual(lecturer, ['ListAttendance', 'FaceAttendance', 'AttendanceReport']);
+ assert.deepEqual(lecturer, ['ListAttendance']);
 });

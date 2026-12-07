@@ -1,5 +1,6 @@
 package com.erhms.workspace;
 
+import com.erhms.user.validation.GmailAddress;
 import java.time.LocalDate;
 import java.time.ZoneId;
 import java.util.ArrayList;
@@ -52,8 +53,8 @@ final class StudentProfileDetails {
             if (!input.containsKey(field.key())) continue;
             String value = text(input, field.key(), field.length(), false);
             if (!value.isEmpty() && (field.key().equals("alternateEmail") || field.key().equals("parentEmail"))
-                    && !value.matches("[^\\s@]+@[^\\s@]+\\.[^\\s@]+"))
-                throw invalid(field.key(), "Email không hợp lệ.");
+                    && !GmailAddress.isValid(value))
+                throw invalid(field.key(), GmailAddress.MESSAGE);
             if (!value.isEmpty() && (field.key().equals("homePhone") || field.key().equals("parentPhone"))
                     && !value.replaceAll("[ .()-]", "").matches("\\+?[0-9]{7,15}"))
                 throw invalid(field.key(), "Số điện thoại không hợp lệ.");

@@ -4,7 +4,7 @@ import {api} from '../../api';
 import {AdminLoading, AdminMessage, AdminPage} from '../../admin/AdminUI';
 import {dashboardRoles} from '../../roles';
 import {canScreen, screenPath} from '../access';
-import {attendanceDayLabel, attendanceDetailSearch, attendanceLocalDay, attendanceTime, shiftAttendanceDay} from '../attendanceSchedule';
+import {attendanceDayLabel, attendanceDetailSearch, attendanceLocalDay, attendanceReturnSearch, attendanceTime, shiftAttendanceDay} from '../attendanceSchedule';
 import {analyzeFaces, drawFaceFrames, loadFaceEngine} from '../face/faceEngine';
 import {playBeep, playError, unlockSound} from '../face/feedback';
 import {useCamera} from '../face/useCamera';
@@ -333,7 +333,10 @@ function FaceCheckIn({user, functions = [], sessionId, onNavigate, onLogout}) {
      </li>)}</ul>}
     <div className="face-actions" style={{marginTop: 16}}>
      {canScreen('ClassAttendance', user, functions) && <button type="button" onClick={review}><ListChecks size={15}/>{data.canWrite ? 'Xem & chốt điểm danh' : 'Xem điểm danh'}<ArrowRight size={14}/></button>}
-     <button type="button" className="admin-secondary" onClick={() => onNavigate(screenPath('FaceAttendance') + '?date=' + attendanceLocalDay(session.startsAt))}><ArrowLeft size={14}/>Chọn buổi khác</button>
+     {/* Face scanning is opened from the attendance list, so "another session" goes back there. */}
+     <button type="button" className="admin-secondary" onClick={() => onNavigate(canScreen('ListAttendance', user, functions)
+      ? screenPath('ListAttendance') + attendanceReturnSearch(new URLSearchParams(window.location.search))
+      : screenPath('FaceAttendance') + '?date=' + attendanceLocalDay(session.startsAt))}><ArrowLeft size={14}/>Chọn buổi khác</button>
     </div>
    </aside>
   </div>

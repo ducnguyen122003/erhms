@@ -15,7 +15,6 @@ import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.test.context.ActiveProfiles;
 
 import java.io.OutputStream;
-import java.math.BigDecimal;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.DayOfWeek;
@@ -78,23 +77,20 @@ class CohortImportIntegrationTest {
         assertEquals("1997-01-06", jdbc.queryForObject("SELECT CAST(date_of_birth AS VARCHAR) FROM student_profiles p JOIN m_user u ON u.user_id=p.user_id WHERE u.email=?",
                 String.class, run + "c@learners.test"));
 
-        var contract = jdbc.queryForMap("SELECT * FROM training_contracts WHERE student_id=?", student);
-        assertEquals("ACTIVE", contract.get("status"));
-        assertEquals(0, new BigDecimal("14200000").compareTo((BigDecimal) contract.get("tuition_due")));
-        assertNotNull(contract.get("signature_approved_at"));
-        assertNotNull(contract.get("class_id"));
-        assertEquals(2, jdbc.queryForObject("SELECT COUNT(*) FROM financial_transactions WHERE contract_id=? AND status='CONFIRMED'", Integer.class, contract.get("id")));
-        assertEquals("PROFILE_CREATED", jdbc.queryForObject("SELECT f.status FROM consultation_followups f WHERE f.consultation_id=?", String.class, contract.get("consultation_id")));
+        assertEquals(0, jdbc.queryForObject("SELECT COUNT(*) FROM training_contracts WHERE student_id=?", Integer.class, student));
+        assertEquals("PROFILE_CREATED", jdbc.queryForObject("""
+                SELECT status FROM consultation_followups WHERE profile_student_id=?
+                """, String.class, student));
         var enrollment = jdbc.queryForMap("SELECT * FROM training_enrollments WHERE student_id=?", student);
         assertEquals("ACTIVE", enrollment.get("status"));
         assertEquals("CONFIRMED", enrollment.get("assignment_status"));
-        assertEquals(contract.get("class_id"), enrollment.get("class_id"));
+        assertNull(enrollment.get("contract_id"));
         var loan = jdbc.queryForMap("SELECT l.*,a.status AS asset_status,r.status AS request_status FROM equipment_loans l JOIN equipment_assets a ON a.id=l.asset_id JOIN equipment_requests r ON r.id=l.request_id WHERE l.student_id=?", student);
         assertEquals("ACTIVE", loan.get("return_status"));
         assertEquals("ASSIGNED", loan.get("asset_status"));
         assertEquals("DELIVERED", loan.get("request_status"));
 
-        var classroom = jdbc.queryForMap("SELECT cl.*,u.role_id AS lecturer_role FROM training_classes cl JOIN m_user u ON u.user_id=cl.lecturer_id WHERE cl.id=?", contract.get("class_id"));
+        var classroom = jdbc.queryForMap("SELECT cl.*,u.role_id AS lecturer_role FROM training_classes cl JOIN m_user u ON u.user_id=cl.lecturer_id WHERE cl.id=?", enrollment.get("class_id"));
         assertEquals(2, ((Number) classroom.get("lecturer_role")).intValue());
         assertEquals(2, ((Number) classroom.get("capacity")).intValue());
         assertTrue(((Number) classroom.get("total_sessions")).intValue() > 40);
@@ -161,7 +157,7 @@ class CohortImportIntegrationTest {
 
     private CohortImportService.Options options(Path file, List<User> staff, LocalDate startsOn, int classSize, boolean dryRun) {
         String group = "KIT-" + staff.get(0).email.substring(0, 6);
-        return new CohortImportService.Options(file, "12312345", startsOn, classSize, staff.get(0).email, staff.get(1).email, staff.get(2).email,
+        return new CohortImportService.Options(file, "12312345", startsOn, classSize, staff.get(0).email, staff.get(1).email,
                 group, "import.test", dryRun);
     }
 
@@ -173,7 +169,7 @@ class CohortImportIntegrationTest {
         }
         jdbc.update("INSERT INTO m_equipment_group(id,code,name,name_key,status) VALUES (?,?,?,?,'ACTIVE')",
                 UUID.randomUUID(), "KIT-" + run, "Bộ kít " + run, "bộ kít " + run);
-        return List.of(user("MANAGER", run + "-manager"), user("ACCOUNTANT", run + "-accountant"), user("IT_SUPPORT", run + "-it"));
+        return List.of(user("MANAGER", run + "-manager"), user("IT_SUPPORT", run + "-it"));
     }
 
     private User user(String role, String name) {

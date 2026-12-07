@@ -1,42 +1,46 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {admissionDashboardCodes,admissionEnrollmentTab,admissionHome,admissionMenuActive} from '../src/screens/admissionDashboard.js';
-import {canScreen,screenNavigation,screens} from '../src/screens/access.js';
-import {actionForms} from '../src/screens/definitions.js';
+import {admissionListQuery,admissionMenuActive,admissionTab} from '../src/screens/admissionDashboard.js';
+import {admissionPath,canScreen,dashboardLink,screenNavigation,screenRoute} from '../src/screens/access.js';
 
-test('the HR menu has two independently granted admission dashboards',()=>{
+test('the HR menu adds appointments using the permission from the admissions list',()=>{
  const user={role:'HR',roleId:7};
- const navigation=screenNavigation(user,admissionDashboardCodes);
- assert.deepEqual(navigation.map(item=>item.label),['Tư vấn & tiếp nhận hồ sơ','Hoàn tất thủ tục nhập học']);
- assert.deepEqual(screenNavigation(user,['ListAdmissionApplication']).map(item=>item.code),['ListAdmissionApplication']);
- assert.deepEqual(screenNavigation(user,['ListAdmissionEnrollment']).map(item=>item.code),['ListAdmissionEnrollment']);
- for(const role of ['ADMIN','MANAGER','STUDENT','ACCOUNTANT','LECTURER','IT_SUPPORT'])assert.equal(canScreen('ListAdmissionEnrollment',{role},['ListAdmissionEnrollment']),false);
+ const grants=['ListAdmissionApplication','ListAdmissionEnrollment','AdmissionContractSigning'];
+ assert.deepEqual(screenNavigation(user,grants).map(item=>item.path),['/screens/ListAdmissionApplication','/screens/ListAdmissionApplication?tab=appointments','/screens/ListAdmissionApplication?tab=cancelled']);
+ assert.equal(screenNavigation(user,grants)[2].label,'Hồ sơ hủy');
+ for(const code of grants.slice(1))assert.equal(canScreen(code,user,grants),false);
+ assert.equal(admissionMenuActive('ListAdmissionApplicationDetail','appointments','appointments'),true);
+ assert.equal(admissionMenuActive('AdmissionConsultation','follow-up','intake'),true);
+ assert.equal(admissionMenuActive('ListAdmissionApplication','appointments','intake'),false);
+ assert.equal(admissionMenuActive('FaceEnrollment','appointments','appointments'),false);
+ assert.equal(admissionMenuActive('ListAdmissionApplicationDetail','cancelled','cancelled'),true);
+ assert.equal(admissionMenuActive('ListAdmissionApplication','cancelled','intake'),false);
+ assert.equal(admissionTab(new URLSearchParams('tab=cancelled')),'cancelled');
+ assert.equal(dashboardLink(user,{taskKey:'appointments'},grants),'/screens/ListAdmissionApplication?tab=appointments');
+ assert.equal(dashboardLink(user,{taskKey:'contacted'},grants),'/screens/ListAdmissionApplication?tab=follow-up');
+ assert.equal(admissionTab(new URLSearchParams('tab=invalid')),'intake');
+ assert.equal(admissionPath('ListAdmissionApplicationDetail','appointments','1','documents'),'/screens/ListAdmissionApplicationDetail/1?tab=appointments&view=documents');
 });
-test('detail navigation uses the current completeness after additions or removals',()=>{
- assert.equal(admissionHome({status:'PROFILE_PENDING',documentStatus:'DOCUMENTS_COMPLETE'}),'ListAdmissionEnrollment');
- assert.equal(admissionHome({status:'PROFILE_CREATED',documentStatus:'DOCUMENTS_INCOMPLETE'}),'ListAdmissionApplication');
- assert.equal(admissionHome({status:'NEW'}),'ListAdmissionApplication');
- assert.equal(admissionHome({forwardedAt:'2026-11-18T01:00:00Z',documentStatus:'DOCUMENTS_INCOMPLETE'}),'ListAdmissionEnrollment');
+
+test('dedicated lists send an explicit status that the admissions API can filter before pagination',()=>{
+ const filters={q:'Hồ sơ',status:'NEW',page:2};
+ const query=admissionListQuery('appointments',filters);
+ assert.deepEqual(Object.fromEntries(query),{tab:'appointments',q:'Hồ sơ',status:'DOCUMENT_APPOINTMENT',page:'2'});
+ assert.equal(admissionListQuery('follow-up',filters).get('status'),'NEEDS_COUNSELING');
+ assert.equal(admissionListQuery('intake',filters).get('status'),'NEW');
+ assert.equal(admissionListQuery('cancelled',filters).get('status'),'NOT_PROCEEDING');
 });
-test('admission details offer standalone email editing without a consultation action',()=>{
- assert.deepEqual(screens.ListAdmissionApplicationDetail.actions,[]);
- const [email]=actionForms['update-email'];
- assert.equal(email.key,'email');
- assert.equal(email.type,'email');
- assert.equal(email.required,true);
-});
-test('enrollment pages default to the waiting list and use explicit forwarded URLs',()=>{
- assert.equal(admissionEnrollmentTab(), 'waiting');
- assert.equal(admissionEnrollmentTab('?tab=forwarded'),'forwarded');
- assert.equal(admissionEnrollmentTab('?tab=waiting'),'waiting');
- assert.equal(admissionEnrollmentTab('?tab=untrusted'),'waiting');
-});
-test('only one dashboard menu entry is active and detail pages keep their origin',()=>{
- assert.equal(admissionMenuActive('ListAdmissionApplication','ListAdmissionApplication'),true);
- assert.equal(admissionMenuActive('ListAdmissionApplication','ListAdmissionEnrollment'),false);
- assert.equal(admissionMenuActive('ListAdmissionEnrollment','ListAdmissionApplication'),false);
- assert.equal(admissionMenuActive('ListAdmissionEnrollment','ListAdmissionEnrollment'),true);
- assert.equal(admissionMenuActive('ListAdmissionApplicationDetail','ListAdmissionEnrollment','?from=ListAdmissionEnrollment'),true);
- assert.equal(admissionMenuActive('ListAdmissionApplicationDetail','ListAdmissionApplication','?from=ListAdmissionEnrollment'),false);
- assert.equal(admissionMenuActive('AdmissionConsultation','ListAdmissionApplication','?from=untrusted'),true);
+
+test('student account provisioning has its own admissions menu and requires both dossier grants',()=>{
+ const user={role:'HR',roleId:7};
+ const grants=['ListAdmissionApplication','ListAdmissionApplicationDetail','AdmissionConsultation','FaceEnrollment'];
+ const code='AdmissionStudentAccounts',path='/screens/'+code;
+ assert.deepEqual(screenNavigation(user,grants).map(item=>item.path),[
+  '/screens/ListAdmissionApplication','/screens/ListAdmissionApplication?tab=appointments','/screens/ListAdmissionApplication?tab=cancelled',path,'/screens/FaceEnrollment'
+ ]);
+ assert.equal(screenRoute(path)?.screen.code,code);
+ assert.equal(screenRoute(path+'/1'),null);
+ for(const grant of ['ListAdmissionApplicationDetail','AdmissionConsultation'])
+  assert.equal(canScreen(code,user,grants.filter(entry=>entry!==grant)),false);
+ assert.equal(canScreen(code,{role:'MANAGER',roleId:6},grants),false);
 });

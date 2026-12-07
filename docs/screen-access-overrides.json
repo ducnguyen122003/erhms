@@ -87,5 +87,33 @@
   "ListAdmissionApplication": {
     "title": "Tư vấn & tiếp nhận hồ sơ",
     "description": "Tư vấn người quan tâm khóa học, hẹn nộp và bổ sung các giấy tờ còn thiếu."
+  },
+  "ListTrainingClosure": {
+    "roles": [
+      "MANAGER"
+    ],
+    "actions": "Quản lý học viên rà soát kết quả học tập, thiết bị và hồ sơ trước khi đóng.",
+    "scope": "Học viên, khóa / lớp, lịch, xếp lớp và hồ sơ hoàn tất được phân công quản lý."
+  },
+  "TrainingClosureDetail": {
+    "roles": [
+      "MANAGER"
+    ],
+    "actions": "Quản lý học viên tổng hợp điều kiện đóng hồ sơ.",
+    "scope": "Học viên, khóa / lớp, lịch, xếp lớp và hồ sơ hoàn tất được phân công quản lý."
+  },
+  "TrainingClosureDetail_Ready": {
+    "roles": [
+      "MANAGER"
+    ],
+    "actions": "Quản lý sinh viên đóng hồ sơ khi đủ điều kiện học tập và đã thu hồi thiết bị.",
+    "scope": "Học viên, khóa / lớp, lịch, xếp lớp và hồ sơ hoàn tất được phân công quản lý."
+  },
+  "TrainingClosureDetail_Withdrawal": {
+    "roles": [
+      "MANAGER"
+    ],
+    "actions": "Quản lý học viên đóng hồ sơ nghỉ giữa chừng.",
+    "scope": "Học viên, khóa / lớp, lịch, xếp lớp và hồ sơ hoàn tất được phân công quản lý."
   }
 }

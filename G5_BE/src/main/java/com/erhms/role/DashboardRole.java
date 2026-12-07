@@ -4,7 +4,7 @@ import java.util.Optional;
 
 /** Fixed role IDs shared by authentication, dashboard and business authorization. */
 public enum DashboardRole {
-    ADMIN(1, "admin"), LECTURER(2, "lecturer"), STUDENT(3, "student"), ACCOUNTANT(4, "accountant"),
+    ADMIN(1, "admin"), LECTURER(2, "lecturer"), STUDENT(3, "student"),
     IT_SUPPORT(5, "it-support"), MANAGER(6, "manager"), HR(7, "hr");
 
     private final long id;

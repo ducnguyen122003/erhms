@@ -24,6 +24,7 @@ import java.io.ByteArrayInputStream;
 import java.time.LocalDate;
 import java.time.OffsetDateTime;
 import java.time.ZoneId;
+import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -116,6 +117,37 @@ class EquipmentInitialRequestsIntegrationTest {
                 .andExpect(status().isOk()).andExpect(jsonPath("$.total").value(1))
                 .andExpect(jsonPath("$.items[0].studentCode").value(StudentCode.fromId(retry.id)))
                 .andExpect(jsonPath("$.items[0].name").value(retry.fullName));
+    }
+
+    @Test
+    void thePurposeOfUseIsOptionalButALostDeviceMustStillBeDescribed() throws Exception {
+        User first = student("An", classId, "ACTIVE");
+        User second = student("Bình", classId, "ACTIVE");
+        var withoutPurpose = new LinkedHashMap<>(input(classId, List.of(first.id)));
+        withoutPurpose.remove("description");
+        submit(lecturer, withoutPurpose).andExpect(status().isOk()).andExpect(jsonPath("$.createdCount").value(1));
+        var blank = new LinkedHashMap<>(input(classId, List.of(second.id)));
+        blank.put("description", "   ");
+        submit(lecturer, blank).andExpect(status().isOk());
+        assertEquals(2, jdbc.queryForObject("""
+                SELECT COUNT(*) FROM equipment_requests WHERE class_id=? AND request_type='INITIAL' AND description IS NULL
+                """, Integer.class, classId));
+
+        // A lost device is reported through the same field, which stays required there.
+        UUID asset = UUID.randomUUID(), loan = UUID.randomUUID();
+        jdbc.update("INSERT INTO equipment_assets(id,code,name,status,equipment_group_id) VALUES (?,?,'Thiết bị đang mượn','ASSIGNED',?)",
+                asset, asset.toString(), equipmentType);
+        jdbc.update("INSERT INTO equipment_loans(id,asset_id,student_id,class_id,received_at,return_status) VALUES (?,?,?,?,?,'ACTIVE')",
+                loan, asset, first.id, classId, OffsetDateTime.now().minusDays(1));
+        var lost = new LinkedHashMap<String, Object>(Map.of("requestType", "LOST_REPLACEMENT", "classId", classId.toString(), "studentId", first.id,
+                "previousLoanId", loan.toString(), "title", "Báo mất thiết bị", "neededOn", LocalDate.now(ZoneId.of("Asia/Ho_Chi_Minh")).toString()));
+        mvc.perform(asActor(post(SCREENS + "AddEquipmentRequest"), lecturer).with(csrf()).contentType("application/json")
+                .content(json.writeValueAsString(lost))).andExpect(status().isBadRequest()).andExpect(jsonPath("$.fields.description").exists());
+        lost.put("description", "Mất trong giờ thực hành");
+        mvc.perform(asActor(post(SCREENS + "AddEquipmentRequest"), lecturer).with(csrf()).contentType("application/json")
+                .content(json.writeValueAsString(lost))).andExpect(status().isOk());
+        assertEquals("Mất trong giờ thực hành", jdbc.queryForObject(
+                "SELECT description FROM equipment_requests WHERE previous_loan_id=?", String.class, loan));
     }
 
     @Test
@@ -583,6 +615,8 @@ class EquipmentInitialRequestsIntegrationTest {
         activateContract(first);
         activateContract(second);
         String firstReceipt = handover(firstRequest, first, firstAsset, 1);
+        // The handover form no longer asks for a signed receipt file.
+        assertNull(jdbc.queryForObject("SELECT receipt_evidence FROM equipment_loans WHERE id=?", String.class, UUID.fromString(firstReceipt)));
         mvc.perform(asActor(get(folder + "/learners").param("stage", "DELIVERED"), it)).andExpect(status().isOk())
                 .andExpect(jsonPath("$.total").value(1))
                 .andExpect(jsonPath("$.items[0].studentId").value(first.id))
@@ -597,6 +631,53 @@ class EquipmentInitialRequestsIntegrationTest {
                 .andExpect(jsonPath("$.record.classId").value(classId.toString()))
                 .andExpect(jsonPath("$.record.assetId").value(secondAsset.toString()));
         assertEquals("PREPARING", jdbc.queryForObject("SELECT status FROM equipment_requests WHERE id=?", String.class, thirdRequest));
+    }
+
+    @Test
+    void supportAcceptsOnlyTheSelectedRequestsOfAFolderWithinTheStockForThem() throws Exception {
+        User first = student("An", classId, "ACTIVE");
+        User second = student("Bình", classId, "ACTIVE");
+        User third = student("Chi", classId, "ACTIVE");
+        User other = student("Duy", otherClassId, "ACTIVE");
+        UUID firstRequest = folderRequest(classId, first, equipmentType, "NEW", "Yêu cầu 1");
+        UUID secondRequest = folderRequest(classId, second, equipmentType, "NEW", "Yêu cầu 2");
+        UUID thirdRequest = folderRequest(classId, third, equipmentType, "NEW", "Yêu cầu 3");
+        UUID foreign = folderRequest(otherClassId, other, equipmentType, "NEW", "Yêu cầu lớp khác");
+        asset(equipmentType, "AVAILABLE");
+        asset(equipmentType, "AVAILABLE");
+
+        // The whole folder needs 3 devices but the stock has 2: a selection of 2 can still be accepted.
+        mvc.perform(asActor(get(FOLDERS + "/" + classId), it)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.inventory.canAccept").value(false))
+                .andExpect(jsonPath("$.inventory.stock[0].required").value(3))
+                .andExpect(jsonPath("$.inventory.stock[0].available").value(2));
+        acceptSelected(it, classId, firstRequest, secondRequest, thirdRequest).andExpect(status().isConflict());
+        acceptSelected(it, classId, firstRequest, foreign).andExpect(status().isConflict());
+        acceptSelected(lecturer, classId, firstRequest).andExpect(status().isForbidden());
+        acceptSelected(it, classId).andExpect(status().isBadRequest());
+        assertEquals(4, jdbc.queryForObject("SELECT COUNT(*) FROM equipment_requests WHERE status='NEW'", Integer.class));
+
+        acceptSelected(it, classId, firstRequest, thirdRequest).andExpect(status().isOk())
+                .andExpect(jsonPath("$.acceptedCount").value(2))
+                .andExpect(jsonPath("$.notice").value("Đã tiếp nhận 2 yêu cầu đã chọn."));
+        for (UUID accepted : List.of(firstRequest, thirdRequest))
+            assertEquals("PREPARING", jdbc.queryForObject("SELECT status FROM equipment_requests WHERE id=?", String.class, accepted));
+        assertEquals("NEW", jdbc.queryForObject("SELECT status FROM equipment_requests WHERE id=?", String.class, secondRequest));
+        assertEquals("NEW", jdbc.queryForObject("SELECT status FROM equipment_requests WHERE id=?", String.class, foreign));
+        // An already accepted request cannot be accepted twice.
+        acceptSelected(it, classId, firstRequest).andExpect(status().isConflict());
+        mvc.perform(asActor(get(FOLDERS + "/" + classId), it)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.folder.pending").value(1))
+                .andExpect(jsonPath("$.inventory.stock[0].available").value(0));
+    }
+
+    private ResultActions acceptSelected(User actor, UUID folder, UUID... requests) throws Exception {
+        var selected = new ArrayList<Map<String, Object>>();
+        for (UUID request : requests)
+            selected.add(Map.of("id", request.toString(), "version",
+                    jdbc.queryForObject("SELECT version FROM equipment_requests WHERE id=?", Long.class, request)));
+        return mvc.perform(asActor(post(FOLDERS + "/" + folder + "/accept-requests"), actor).with(csrf()).contentType("application/json")
+                .content(json.writeValueAsString(Map.of("requests", selected))));
     }
 
     @Test
@@ -743,7 +824,7 @@ class EquipmentInitialRequestsIntegrationTest {
     private String handover(UUID requestId, User learner, UUID asset, int version) throws Exception {
         OffsetDateTime now = OffsetDateTime.now(ZoneId.of("Asia/Ho_Chi_Minh"));
         var input = Map.of("version", version, "assets", List.of(Map.of("id", asset)), "equipmentChecked", true,
-                "studentChecked", true, "signedBy", learner.fullName, "receiptEvidence", "Biên bản đã ký",
+                "studentChecked", true, "signedBy", learner.fullName,
                 "receivedAt", now.toString(), "returnDueAt", now.plusDays(1).toString());
         return body(mvc.perform(asActor(post(SCREENS + "AssetHandover/" + requestId), it).with(csrf())
                 .contentType("application/json").content(json.writeValueAsString(input))).andExpect(status().isOk())).path("id").asText();

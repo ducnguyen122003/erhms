@@ -3,7 +3,9 @@
     "code": "CourseSchedules",
     "fe": "FE-09",
     "title": "Cấu hình lịch học theo khóa",
-    "roles": ["ADMIN"],
+    "roles": [
+      "ADMIN"
+    ],
     "proposedRoles": [],
     "public": false,
     "scope": "Bốn khóa đào tạo cố định và kế hoạch lịch học riêng từng năm của trung tâm.",
@@ -15,17 +17,6 @@
     "target": "ClassDetail",
     "edit": "EditClass",
     "sections": []
-  },
-  {
-    "code": "AdmissionContractSigning",
-    "fe": "FE-07-TS",
-    "title": "In & ký hợp đồng",
-    "roles": ["HR"],
-    "public": false,
-    "scope": "Hợp đồng QLHV gửi cho tuyển sinh phụ trách in và lấy chữ ký.",
-    "kind": "list",
-    "functionCode": "AdmissionContractSigning",
-    "description": "In bản hợp đồng đã nhận, lấy chữ ký học viên và tải bản scan để QLHV xác nhận."
   },
   {
     "code": "Dashboard_Admin",
@@ -70,24 +61,7 @@
     ],
     "proposedRoles": [],
     "public": false,
-    "scope": "Hồ sơ, lịch, điểm, chuyên cần, hợp đồng thanh toán và thiết bị của chính mình.",
-    "actions": "Chỉ dashboard của đúng role. Không dùng việc chọn dashboard để đổi quyền truy cập.",
-    "variant": "Dashboard riêng của vai trò",
-    "kind": "dashboard",
-    "functionCode": "DASHBOARD",
-    "description": "",
-    "sections": []
-  },
-  {
-    "code": "Dashboard_Accountant",
-    "fe": "FE-21",
-    "title": "Dashboard Accountant",
-    "roles": [
-      "ACCOUNTANT"
-    ],
-    "proposedRoles": [],
-    "public": false,
-    "scope": "Hợp đồng, giao dịch, học phí, cọc và hồ sơ bồi thường / quyết toán theo phân công.",
+    "scope": "Hồ sơ, lịch, điểm, chuyên cần và thiết bị của chính mình.",
     "actions": "Chỉ dashboard của đúng role. Không dùng việc chọn dashboard để đổi quyền truy cập.",
     "variant": "Dashboard riêng của vai trò",
     "kind": "dashboard",
@@ -138,7 +112,7 @@
     ],
     "proposedRoles": [],
     "public": false,
-    "scope": "Đăng ký tư vấn, hợp đồng và trạng thái học phí của hồ sơ được phân công phụ trách.",
+    "scope": "Đăng ký tư vấn và hồ sơ được phân công phụ trách.",
     "actions": "Chỉ dashboard của đúng role. Không dùng việc chọn dashboard để đổi quyền truy cập.",
     "variant": "Dashboard riêng của vai trò",
     "kind": "dashboard",
@@ -154,7 +128,6 @@
       "ADMIN",
       "LECTURER",
       "STUDENT",
-      "ACCOUNTANT",
       "IT_SUPPORT",
       "MANAGER",
       "HR"
@@ -177,7 +150,6 @@
       "ADMIN",
       "LECTURER",
       "STUDENT",
-      "ACCOUNTANT",
       "IT_SUPPORT",
       "MANAGER",
       "HR"
@@ -200,7 +172,6 @@
       "ADMIN",
       "LECTURER",
       "STUDENT",
-      "ACCOUNTANT",
       "IT_SUPPORT",
       "MANAGER",
       "HR"
@@ -223,7 +194,6 @@
       "ADMIN",
       "LECTURER",
       "STUDENT",
-      "ACCOUNTANT",
       "IT_SUPPORT",
       "MANAGER",
       "HR"
@@ -246,7 +216,6 @@
       "ADMIN",
       "LECTURER",
       "STUDENT",
-      "ACCOUNTANT",
       "IT_SUPPORT",
       "MANAGER",
       "HR"
@@ -326,7 +295,6 @@
       "ADMIN",
       "LECTURER",
       "STUDENT",
-      "ACCOUNTANT",
       "IT_SUPPORT",
       "MANAGER",
       "HR"
@@ -440,7 +408,7 @@
     "proposedRoles": [],
     "public": false,
     "scope": "Tài khoản, role, cấu hình và nhật ký hệ thống; thông tin cá nhân của bản thân.",
-    "actions": "Admin cấu hình quyền kỹ thuật. Quyền quản trị không tự tạo quyền xác nhận các nghiệp vụ của Kế toán, IT hoặc Quản lý sinh viên.",
+    "actions": "Admin cấu hình quyền kỹ thuật. Quyền quản trị không tự tạo quyền xử lý nghiệp vụ của IT hoặc Quản lý sinh viên.",
     "variant": "Tab phân quyền của quản trị tài khoản",
     "kind": "permissions",
     "functionCode": "ROLE_PERMISSIONS",
@@ -549,7 +517,6 @@
       "ADMIN",
       "LECTURER",
       "STUDENT",
-      "ACCOUNTANT",
       "IT_SUPPORT",
       "MANAGER",
       "HR"
@@ -572,7 +539,6 @@
       "ADMIN",
       "LECTURER",
       "STUDENT",
-      "ACCOUNTANT",
       "IT_SUPPORT",
       "MANAGER",
       "HR"
@@ -595,7 +561,6 @@
       "ADMIN",
       "LECTURER",
       "STUDENT",
-      "ACCOUNTANT",
       "IT_SUPPORT",
       "MANAGER",
       "HR"
@@ -618,7 +583,6 @@
       "ADMIN",
       "LECTURER",
       "STUDENT",
-      "ACCOUNTANT",
       "IT_SUPPORT",
       "MANAGER",
       "HR"
@@ -641,7 +605,6 @@
       "ADMIN",
       "LECTURER",
       "STUDENT",
-      "ACCOUNTANT",
       "IT_SUPPORT",
       "MANAGER",
       "HR"
@@ -664,7 +627,6 @@
       "ADMIN",
       "LECTURER",
       "STUDENT",
-      "ACCOUNTANT",
       "IT_SUPPORT",
       "MANAGER",
       "HR"
@@ -687,7 +649,6 @@
       "ADMIN",
       "LECTURER",
       "STUDENT",
-      "ACCOUNTANT",
       "IT_SUPPORT",
       "MANAGER",
       "HR"
@@ -710,7 +671,6 @@
       "ADMIN",
       "LECTURER",
       "STUDENT",
-      "ACCOUNTANT",
       "IT_SUPPORT",
       "MANAGER",
       "HR"
@@ -733,7 +693,6 @@
       "ADMIN",
       "LECTURER",
       "STUDENT",
-      "ACCOUNTANT",
       "IT_SUPPORT",
       "MANAGER",
       "HR"
@@ -757,7 +716,7 @@
     ],
     "proposedRoles": [],
     "public": false,
-    "scope": "Đăng ký tư vấn, hợp đồng và trạng thái học phí của hồ sơ được phân công phụ trách.",
+    "scope": "Đăng ký tư vấn và hồ sơ được phân công phụ trách.",
     "actions": "Tiếp nhận, lọc và mở hồ sơ đăng ký.",
     "variant": "Màn hình chính",
     "kind": "list",
@@ -778,23 +737,6 @@
     "sections": []
   },
   {
-    "code": "ListAdmissionEnrollment",
-    "fe": "FE-04A",
-    "title": "Hoàn tất thủ tục nhập học",
-    "roles": [
-      "HR"
-    ],
-    "proposedRoles": [],
-    "public": false,
-    "scope": "Hai trang chờ chuyển và đã chuyển học vụ; chỉ tuyển sinh được phân công chuyển hồ sơ đủ giấy tờ sang quản lý học vụ.",
-    "actions": [],
-    "variant": "Dashboard hoàn tất thủ tục nhập học",
-    "kind": "list",
-    "functionCode": "ListAdmissionEnrollment",
-    "description": "Tuyển sinh duyệt chuyển hồ sơ đã đủ giấy tờ và theo dõi quá trình học vụ xử lý.",
-    "sections": []
-  },
-  {
     "code": "ListAdmissionApplicationDetail",
     "fe": "FE-04",
     "title": "Chi tiết đăng ký tư vấn",
@@ -803,16 +745,15 @@
     ],
     "proposedRoles": [],
     "public": false,
-    "scope": "Đăng ký tư vấn, hợp đồng và trạng thái học phí của hồ sơ được phân công phụ trách.",
+    "scope": "Đăng ký tư vấn và hồ sơ được phân công phụ trách.",
     "actions": [],
     "variant": "Màn hình chính",
     "kind": "detail",
     "functionCode": "ListAdmissionApplicationDetail",
-    "description": "Ghi nhận tư vấn và tiếp nhận giấy tờ của học viên.",
+    "description": "Xem thông tin đăng ký và lịch sử tư vấn.",
     "tabs": [
       "Thông tin đăng ký",
-      "Lịch sử xử lý",
-      "Tài liệu"
+      "Lịch sử xử lý"
     ],
     "back": "ListAdmissionApplication",
     "sections": []
@@ -826,7 +767,7 @@
     ],
     "proposedRoles": [],
     "public": false,
-    "scope": "Đăng ký tư vấn, hợp đồng và trạng thái học phí của hồ sơ được phân công phụ trách.",
+    "scope": "Đăng ký tư vấn và hồ sơ được phân công phụ trách.",
     "actions": "Lưu kết quả Cần tư vấn thêm, Hẹn nộp hồ sơ hoặc Không tiếp tục đăng ký.",
     "variant": "Popup ghi nhận tư vấn mở từ chi tiết đăng ký",
     "kind": "form",
@@ -884,7 +825,6 @@
     "headers": [
       "HỌC VIÊN / MÃ",
       "LỚP / KHÓA",
-      "HỢP ĐỒNG",
       "TRẠNG THÁI",
       "THAO TÁC"
     ],
@@ -909,21 +849,16 @@
       [
         "Sửa hồ sơ",
         "EditStudentProfile"
-      ],
-      [
-        "Xem hợp đồng",
-        "TrainingContractDetail"
       ]
     ],
     "variant": "Màn hình chính",
     "kind": "detail",
     "functionCode": "StudentProfileDetail",
-    "description": "Thông tin tuyển sinh, đào tạo, học phí và thiết bị của học viên.",
+    "description": "Thông tin cá nhân, lớp học và thiết bị của học viên.",
     "tabs": [
       "Tổng quan",
-      "Hợp đồng",
       "Học tập",
-      "Thiết bị & tài chính"
+      "Thiết bị"
     ],
     "back": "ListStudent",
     "sections": []
@@ -1006,7 +941,6 @@
       "ADMIN",
       "LECTURER",
       "STUDENT",
-      "ACCOUNTANT",
       "IT_SUPPORT",
       "MANAGER",
       "HR"
@@ -1029,7 +963,6 @@
       "ADMIN",
       "LECTURER",
       "STUDENT",
-      "ACCOUNTANT",
       "IT_SUPPORT",
       "MANAGER",
       "HR"
@@ -1100,283 +1033,6 @@
           },
           {
             "label": "Nội dung thông báo *",
-            "type": "textarea"
-          }
-        ]
-      }
-    ]
-  },
-  {
-    "code": "ListTrainingContract",
-    "fe": "FE-07",
-    "title": "Hợp đồng đào tạo",
-    "roles": [
-      "ACCOUNTANT",
-      "MANAGER"
-    ],
-    "proposedRoles": [],
-    "public": false,
-    "scope": "Manager theo hợp đồng và khóa học được phân công; Kế toán theo hồ sơ đã bàn giao.",
-    "actions": "Manager quản lý hợp đồng đào tạo; Kế toán xem hợp đồng đã bàn giao để đối chiếu.",
-    "variant": "Màn hình chính",
-    "kind": "list",
-    "functionCode": "ListTrainingContract",
-    "description": "Quản lý hợp đồng, minh chứng ký và bàn giao hồ sơ đào tạo.",
-    "headers": [
-      "HỢP ĐỒNG / HỌC VIÊN",
-      "KHÓA ĐÀO TẠO",
-      "HỌC PHÍ",
-      "TRẠNG THÁI",
-      "THAO TÁC"
-    ],
-    "action": [
-      "Tạo hợp đồng",
-      "AddTrainingContract"
-    ],
-    "target": "TrainingContractDetail",
-    "edit": "EditTrainingContract",
-    "filter": [
-      "Tất cả trạng thái",
-      "Tất cả khóa học"
-    ],
-    "sections": []
-  },
-  {
-    "code": "AddTrainingContract",
-    "fe": "FE-07",
-    "title": "Tạo hợp đồng đào tạo",
-    "roles": [
-      "MANAGER"
-    ],
-    "proposedRoles": [],
-    "public": false,
-    "scope": "Manager theo hợp đồng và khóa học được phân công; Kế toán theo hồ sơ đã bàn giao.",
-    "actions": "Manager lập hợp đồng từ hồ sơ đã nhận bằng email học viên, sau đó mới cấp tài khoản và gắn hợp đồng theo email.",
-    "variant": "Màn hình chính",
-    "kind": "form",
-    "functionCode": "AddTrainingContract",
-    "description": "Lập hợp đồng từ hồ sơ đã tư vấn và đủ thông tin.",
-    "notes": [
-      "Học phí và tiền cọc được ghi thành khoản riêng.",
-      "Kiểm tra điều khoản và thông tin người học trước khi trình ký."
-    ],
-    "back": "ListTrainingContract",
-    "save": "Lưu bản nháp",
-    "sections": [
-      {
-        "title": "Người học & chương trình",
-        "fields": [
-          {
-            "label": "Hồ sơ đăng ký *",
-            "type": "select"
-          },
-          {
-            "label": "Khóa học *",
-            "type": "select"
-          },
-          {
-            "label": "Thời lượng",
-            "type": "readonly"
-          },
-          {
-            "label": "Ngày bắt đầu dự kiến *",
-            "type": "text"
-          }
-        ]
-      },
-      {
-        "title": "Điều khoản tài chính",
-        "fields": [
-          {
-            "label": "Học phí hợp đồng *",
-            "type": "text"
-          },
-          {
-            "label": "Cọc thiết bị theo thỏa thuận",
-            "type": "text"
-          },
-          {
-            "label": "Hạn thanh toán *",
-            "type": "text"
-          },
-          {
-            "label": "Lịch thanh toán",
-            "type": "select"
-          }
-        ]
-      },
-      {
-        "title": "Điều khoản & xác nhận",
-        "fields": [
-          {
-            "label": "Điều khoản đào tạo *",
-            "type": "textarea"
-          }
-        ]
-      }
-    ]
-  },
-  {
-    "code": "EditTrainingContract",
-    "fe": "FE-07",
-    "title": "Chỉnh sửa hợp đồng đào tạo",
-    "roles": [
-      "MANAGER"
-    ],
-    "proposedRoles": [],
-    "public": false,
-    "scope": "Manager theo hợp đồng và khóa học được phân công; Kế toán theo hồ sơ đã bàn giao.",
-    "actions": "Manager sửa hợp đồng nháp trong phạm vi quản lý.",
-    "variant": "Màn hình chính",
-    "kind": "form",
-    "functionCode": "EditTrainingContract",
-    "description": "Chỉnh sửa hợp đồng đang ở trạng thái cho phép cập nhật.",
-    "notes": [
-      "Chỉ sửa bản nháp hoặc hồ sơ được yêu cầu chỉnh sửa.",
-      "Hợp đồng đã ký cần quy trình điều chỉnh và minh chứng tương ứng."
-    ],
-    "back": "TrainingContractDetail",
-    "save": "Lưu thay đổi",
-    "sections": [
-      {
-        "title": "Người học & chương trình",
-        "fields": [
-          {
-            "label": "Hồ sơ đăng ký *",
-            "type": "select"
-          },
-          {
-            "label": "Khóa học *",
-            "type": "select"
-          },
-          {
-            "label": "Thời lượng",
-            "type": "readonly"
-          },
-          {
-            "label": "Ngày bắt đầu dự kiến *",
-            "type": "text"
-          }
-        ]
-      },
-      {
-        "title": "Điều khoản tài chính",
-        "fields": [
-          {
-            "label": "Học phí hợp đồng *",
-            "type": "text"
-          },
-          {
-            "label": "Cọc thiết bị theo thỏa thuận",
-            "type": "text"
-          },
-          {
-            "label": "Hạn thanh toán *",
-            "type": "text"
-          },
-          {
-            "label": "Lịch thanh toán",
-            "type": "select"
-          }
-        ]
-      },
-      {
-        "title": "Điều khoản & xác nhận",
-        "fields": [
-          {
-            "label": "Điều khoản đào tạo *",
-            "type": "textarea"
-          }
-        ]
-      }
-    ]
-  },
-  {
-    "code": "TrainingContractDetail",
-    "fe": "FE-07",
-    "title": "Chi tiết hợp đồng đào tạo",
-    "roles": [
-      "ACCOUNTANT",
-      "MANAGER"
-    ],
-    "proposedRoles": [],
-    "public": false,
-    "scope": "Manager theo hợp đồng và khóa học được phân công; Kế toán theo hồ sơ đã bàn giao.",
-    "actions": [
-      [
-        "Kiểm tra bản scan & xác nhận",
-        "ContractSignature"
-      ],
-      [
-        "Sửa bản nháp",
-        "EditTrainingContract"
-      ]
-    ],
-    "variant": "Màn hình chính",
-    "kind": "detail",
-    "functionCode": "TrainingContractDetail",
-    "description": "Rà soát nội dung, minh chứng ký và trạng thái bàn giao.",
-    "tabs": [
-      "Nội dung hợp đồng",
-      "Minh chứng ký",
-      "Thanh toán",
-      "Lịch sử bàn giao"
-    ],
-    "back": "ListTrainingContract",
-    "sections": []
-  },
-  {
-    "code": "ContractSignature",
-    "fe": "FE-07",
-    "title": "Xác nhận hợp đồng đã ký",
-    "roles": [
-      "MANAGER"
-    ],
-    "proposedRoles": [],
-    "public": false,
-    "scope": "Manager theo hợp đồng và khóa học được phân công; Kế toán theo hồ sơ đã bàn giao.",
-    "actions": "QLHV kiểm tra bản scan tuyển sinh gửi; xác nhận hoặc yêu cầu bổ sung trước khi cấp tài khoản.",
-    "variant": "Tab ký và bàn giao của TrainingContractDetail",
-    "kind": "form",
-    "functionCode": "ContractSignature",
-    "description": "Đối chiếu bản scan với hợp đồng đã gửi trước khi xác nhận và cấp tài khoản học viên.",
-    "notes": [
-      "Tuyển sinh tải bản scan đã ký lên để QLHV kiểm tra.",
-      "Trạng thái thanh toán do kế toán xác nhận."
-    ],
-    "back": "TrainingContractDetail",
-    "save": "Lưu kết quả kiểm tra",
-    "sections": [
-      {
-        "title": "Thông tin ký hợp đồng",
-        "fields": [
-          {
-            "label": "Hợp đồng",
-            "type": "readonly"
-          },
-          {
-            "label": "Ngày ký *",
-            "type": "text"
-          },
-          {
-            "label": "Hình thức ký *",
-            "type": "select"
-          },
-          {
-            "label": "Minh chứng ký *",
-            "type": "upload"
-          }
-        ]
-      },
-      {
-        "title": "Bàn giao",
-        "fields": [
-          {
-            "label": "Bộ phận tiếp nhận",
-            "type": "readonly"
-          },
-          {
-            "label": "Ghi chú bàn giao",
             "type": "textarea"
           }
         ]
@@ -1493,7 +1149,7 @@
     "functionCode": "EditCourse",
     "description": "Cập nhật thông tin chương trình trong phạm vi được phép.",
     "notes": [
-      "Lưu ý các hợp đồng và lớp đã sử dụng chương trình.",
+      "Lưu ý các lớp đã sử dụng chương trình.",
       "Mọi thay đổi cần được kiểm tra tác động trước khi lưu."
     ],
     "back": "CourseDetail",
@@ -1584,11 +1240,11 @@
     "proposedRoles": [],
     "public": false,
     "scope": "Kế hoạch lớp dùng chung của trung tâm; hồ sơ học viên được quản lý theo phân công riêng.",
-    "actions": "Học vụ tạo lớp theo kế hoạch năm, theo dõi danh sách đã xếp và xử lý hồ sơ chưa được xếp tự động.",
+    "actions": "Học vụ tạo lớp và xem giảng viên, danh sách học viên cùng lịch học.",
     "variant": "Màn hình chính",
     "kind": "list",
     "functionCode": "ListClass",
-    "description": "Xem lớp, giảng viên và lịch học theo năm. Khi kế toán xác nhận đủ học phí, học viên được xếp vào lớp ghi trên hợp đồng.",
+    "description": "Xem lớp, giảng viên và lịch học theo năm.",
     "headers": [
       "LỚP / KHÓA",
       "GIẢNG VIÊN",
@@ -1640,6 +1296,53 @@
       "Lịch học"
     ],
     "back": "ListClass",
+    "sections": []
+  },
+  {
+    "code": "ListClassProgress",
+    "fe": "FE-09A",
+    "title": "Theo dõi lớp học",
+    "roles": [
+      "MANAGER"
+    ],
+    "proposedRoles": [],
+    "public": false,
+    "scope": "Kế hoạch lớp dùng chung của trung tâm; chỉ hiện học viên thuộc phạm vi quản lý.",
+    "actions": "Quản lý học viên chọn lớp để xem thông tin lớp, điểm danh và điểm số của học viên. Màn chỉ để xem, không tạo hay sửa lớp.",
+    "variant": "Màn hình chính",
+    "kind": "list",
+    "functionCode": "ListClassProgress",
+    "description": "Chọn lớp để xem thông tin lớp, điểm danh và điểm số của từng học viên.",
+    "headers": [
+      "LỚP / KHÓA",
+      "GIẢNG VIÊN",
+      "SĨ SỐ",
+      "TRẠNG THÁI",
+      "THAO TÁC"
+    ],
+    "target": "ClassProgressDetail",
+    "filter": [
+      "Tất cả năm kế hoạch",
+      "Tất cả trạng thái"
+    ],
+    "sections": []
+  },
+  {
+    "code": "ClassProgressDetail",
+    "fe": "FE-09A",
+    "title": "Thông tin lớp & học viên",
+    "roles": [
+      "MANAGER"
+    ],
+    "proposedRoles": [],
+    "public": false,
+    "scope": "Kế hoạch lớp dùng chung của trung tâm; chỉ hiện học viên thuộc phạm vi quản lý.",
+    "actions": "Xem thông tin lớp, tỷ lệ có mặt và điểm đã công bố của từng học viên; mở chi tiết từng học viên.",
+    "variant": "Màn hình chính",
+    "kind": "detail",
+    "functionCode": "ClassProgressDetail",
+    "description": "Thông tin lớp, điểm danh và điểm số của học viên trong lớp.",
+    "back": "ListClassProgress",
     "sections": []
   },
   {
@@ -1724,67 +1427,6 @@
     ]
   },
   {
-    "code": "AutoAssignmentReview",
-    "fe": "FE-09",
-    "title": "Kiểm tra kết quả xếp lớp",
-    "roles": [
-      "MANAGER"
-    ],
-    "proposedRoles": [],
-    "public": false,
-    "scope": "Học viên, khóa / lớp, lịch, xếp lớp và hồ sơ hoàn tất được phân công quản lý.",
-    "actions": "Quản lý học viên kiểm tra kết quả xếp lớp sau khi kế toán xác nhận đủ học phí theo hợp đồng.",
-    "variant": "Tab kết quả xếp lớp trong FE-09",
-    "kind": "list",
-    "functionCode": "AutoAssignmentReview",
-    "description": "Rà soát học viên đã được xếp lớp và phân công giảng viên.",
-    "headers": [
-      "HỌC VIÊN / HỢP ĐỒNG",
-      "LỚP ĐỀ XUẤT",
-      "GIẢNG VIÊN",
-      "KẾT QUẢ",
-      "THAO TÁC"
-    ],
-    "target": "AutoAssignmentDetail",
-    "filter": [
-      "Tất cả khóa học",
-      "Tất cả kết quả"
-    ],
-    "sections": []
-  },
-  {
-    "code": "AutoAssignmentDetail",
-    "fe": "FE-09",
-    "title": "Rà soát phương án xếp lớp",
-    "roles": [
-      "MANAGER"
-    ],
-    "proposedRoles": [],
-    "public": false,
-    "scope": "Học viên, khóa / lớp, lịch, xếp lớp và hồ sơ hoàn tất được phân công quản lý.",
-    "actions": [
-      [
-        "Xác nhận đã kiểm tra",
-        "ListClass"
-      ],
-      [
-        "Điều chỉnh phương án",
-        "EditClass"
-      ]
-    ],
-    "variant": "Chi tiết của tab kết quả xếp lớp",
-    "kind": "detail",
-    "functionCode": "AutoAssignmentDetail",
-    "description": "Kiểm tra phương án trước khi xác nhận rà soát hoặc điều chỉnh.",
-    "tabs": [
-      "Kết quả đề xuất",
-      "Điều kiện kiểm tra",
-      "Lịch sử"
-    ],
-    "back": "AutoAssignmentReview",
-    "sections": []
-  },
-  {
     "code": "TimeTable_Manager",
     "fe": "FE-10",
     "title": "Thời khóa biểu đào tạo",
@@ -1828,7 +1470,7 @@
     ],
     "proposedRoles": [],
     "public": false,
-    "scope": "Hồ sơ, lịch, điểm, chuyên cần, hợp đồng thanh toán và thiết bị của chính mình.",
+    "scope": "Hồ sơ, lịch, điểm, chuyên cần và thiết bị của chính mình.",
     "actions": "Student chỉ xem lịch của lớp mình đang theo học; không điều chỉnh lịch.",
     "variant": "Biến thể theo vai trò của TimeTable",
     "kind": "timetable",
@@ -2032,7 +1674,7 @@
     ],
     "proposedRoles": [],
     "public": false,
-    "scope": "Hồ sơ, lịch, điểm, chuyên cần, hợp đồng thanh toán và thiết bị của chính mình.",
+    "scope": "Hồ sơ, lịch, điểm, chuyên cần và thiết bị của chính mình.",
     "actions": "Student chỉ đọc điểm danh của bản thân; không có chức năng gửi đơn xin nghỉ học.",
     "variant": "Biến thể đọc của ListAttendance cho Student",
     "kind": "student_attendance",
@@ -2067,26 +1709,12 @@
     ],
     "proposedRoles": [],
     "public": false,
-    "scope": "Hồ sơ, lịch, điểm, chuyên cần, hợp đồng thanh toán và thiết bị của chính mình.",
+    "scope": "Hồ sơ, lịch, điểm, chuyên cần và thiết bị của chính mình.",
     "actions": "Student chỉ đọc các đầu điểm của bản thân đã được công bố; không xem bảng điểm cả lớp.",
     "variant": "Biến thể đọc của ClassGradebook cho Student",
     "kind": "results",
     "functionCode": "StudentResults",
     "description": "Các đầu điểm đã được giảng viên công bố.",
-    "sections": []
-  },
-  {
-    "code": "StudentRetake",
-    "fe": "FE-12",
-    "title": "Đăng ký học lại",
-    "roles": ["STUDENT"],
-    "proposedRoles": [],
-    "public": false,
-    "scope": "Phiếu mời học lại của học viên đang đăng nhập.",
-    "actions": "Chọn lớp và đăng ký học lại với 70% học phí gốc.",
-    "kind": "student_retake",
-    "functionCode": "StudentRetake",
-    "description": "Đăng ký lớp học lại sau khi hoàn tất trả thiết bị.",
     "sections": []
   },
   {
@@ -2264,7 +1892,9 @@
     "code": "ListOtherEquipmentRequests_IT",
     "fe": "FE-13B",
     "title": "Yêu cầu khác",
-    "roles": ["IT_SUPPORT"],
+    "roles": [
+      "IT_SUPPORT"
+    ],
     "public": false,
     "kind": "list",
     "functionCode": "ListEquipmentRequest_IT",
@@ -2274,7 +1904,9 @@
     "code": "EquipmentHandoverDashboard",
     "fe": "FE-13C",
     "title": "Bàn giao thiết bị",
-    "roles": ["IT_SUPPORT"],
+    "roles": [
+      "IT_SUPPORT"
+    ],
     "public": false,
     "kind": "list",
     "functionCode": "ListEquipmentRequest_IT",
@@ -2303,264 +1935,18 @@
     "fe": "FE-13",
     "title": "Biên bản bàn giao thiết bị",
     "roles": [
-      "ACCOUNTANT",
       "IT_SUPPORT",
       "MANAGER"
     ],
     "proposedRoles": [],
     "public": false,
     "scope": "Tài sản, yêu cầu từ Lecturer, bàn giao, thu hồi, bảo trì và sự cố được bộ phận IT xử lý. Role xem chéo chỉ đọc dữ liệu liên quan nhiệm vụ; ẩn các nút thay đổi của role chủ trì.",
-    "actions": "IT ghi nhận biên bản và minh chứng. Kế toán / Quản lý sinh viên chỉ xem biên bản liên quan hồ sơ mình xử lý. Student dùng StudentAssetReceipt.",
+    "actions": "IT ghi nhận biên bản và minh chứng. Quản lý sinh viên xem biên bản trong hồ sơ phụ trách.",
     "variant": "Biên bản / xác nhận trong EquipmentRequestDetail",
     "kind": "receipt",
     "functionCode": "AssetHandover_Receipt",
     "description": "Lưu hiện trạng, phụ kiện và minh chứng nhận thiết bị.",
     "back": "AssetHandover",
-    "sections": []
-  },
-  {
-    "code": "ListTuitionManagement",
-    "fe": "FE-14",
-    "title": "Học phí theo hợp đồng",
-    "roles": [
-      "ACCOUNTANT"
-    ],
-    "proposedRoles": [],
-    "public": false,
-    "scope": "Hợp đồng, giao dịch, học phí, cọc và hồ sơ bồi thường / quyết toán theo phân công.",
-    "actions": "Kế toán theo dõi nghĩa vụ học phí gắn với hợp đồng. Tuyển dụng / Quản lý sinh viên dùng màn PaymentStatus_Admissions để xem trạng thái.",
-    "variant": "Màn hình chính",
-    "kind": "list",
-    "functionCode": "ListTuitionManagement",
-    "description": "Theo dõi nghĩa vụ học phí và số tiền còn phải thu.",
-    "headers": [
-      "HỢP ĐỒNG / HỌC VIÊN",
-      "HỌC PHÍ",
-      "ĐÃ XÁC NHẬN",
-      "CÒN PHẢI THU",
-      "THAO TÁC"
-    ],
-    "target": "TuitionDetail",
-    "filter": [
-      "Tất cả khóa học",
-      "Tình trạng học phí"
-    ],
-    "sections": []
-  },
-  {
-    "code": "TuitionDetail",
-    "fe": "FE-14",
-    "title": "Chi tiết nghĩa vụ học phí",
-    "roles": [
-      "ACCOUNTANT"
-    ],
-    "proposedRoles": [],
-    "public": false,
-    "scope": "Hợp đồng, giao dịch, học phí, cọc và hồ sơ bồi thường / quyết toán theo phân công.",
-    "actions": "Kế toán đối chiếu nghĩa vụ theo hợp đồng; không có hóa đơn học phí. Student dùng TuitionDetail_Student.",
-    "variant": "Màn hình chính",
-    "kind": "tuition",
-    "functionCode": "TuitionDetail",
-    "description": "Theo dõi và xử lý dữ liệu mới nhất trong phạm vi được phân công.",
-    "back": "ListTuitionManagement",
-    "sections": []
-  },
-  {
-    "code": "TuitionDetail_Student",
-    "fe": "FE-14",
-    "title": "Nộp tiền & thanh toán",
-    "roles": [
-      "STUDENT"
-    ],
-    "proposedRoles": [],
-    "public": false,
-    "scope": "Hồ sơ, lịch, điểm, chuyên cần, hợp đồng thanh toán và thiết bị của chính mình.",
-    "actions": "Học viên xem khoản phải nộp, chuyển khoản theo nội dung bắt buộc và gửi bill cho kế toán đối chiếu; kế toán xác nhận khoản đã thu.",
-    "variant": "Thanh toán và gửi bill theo hợp đồng của học viên",
-    "kind": "tuition",
-    "functionCode": "TuitionDetail_Student",
-    "description": "Chuyển khoản học phí, cọc theo hợp đồng và gửi bill để kế toán đối chiếu sao kê.",
-    "back": "StudentProfileDetail_Student",
-    "sections": []
-  },
-  {
-    "code": "PaymentStatus_Admissions",
-    "fe": "FE-14",
-    "title": "Theo dõi trạng thái học phí",
-    "roles": [
-      "MANAGER",
-      "HR"
-    ],
-    "proposedRoles": [],
-    "public": false,
-    "scope": "Đăng ký tư vấn, hợp đồng và trạng thái học phí của hồ sơ được phân công phụ trách. Role xem chéo chỉ đọc dữ liệu liên quan nhiệm vụ; ẩn các nút thay đổi của role chủ trì.",
-    "actions": "Tuyển dụng và Quản lý sinh viên chỉ xem trạng thái học phí phục vụ tư vấn / xếp lớp; không xác nhận, sửa hoặc xóa giao dịch.",
-    "variant": "Biến thể chỉ xem của FE-14 cho Tuyển dụng",
-    "kind": "list",
-    "functionCode": "PaymentStatus_Admissions",
-    "description": "Xem kết quả xác nhận của kế toán để phối hợp với người học.",
-    "headers": [
-      "HỢP ĐỒNG / NGƯỜI HỌC",
-      "HỌC PHÍ",
-      "ĐÃ XÁC NHẬN",
-      "TRẠNG THÁI",
-      "THAO TÁC"
-    ],
-    "target": "TrainingContractDetail",
-    "filter": [
-      "Tất cả trạng thái",
-      "Tất cả khóa học"
-    ],
-    "sections": []
-  },
-  {
-    "code": "ListPayment",
-    "fe": "FE-15",
-    "title": "Giao dịch ngân hàng & thanh toán",
-    "roles": [
-      "ACCOUNTANT"
-    ],
-    "proposedRoles": [],
-    "public": false,
-    "scope": "Hợp đồng, giao dịch, học phí, cọc và hồ sơ bồi thường / quyết toán theo phân công.",
-    "actions": "Kế toán xem, lọc và mở giao dịch để đối soát. Các role khác không được xem danh sách giao dịch ngân hàng toàn trung tâm.",
-    "variant": "Màn hình chính",
-    "kind": "list",
-    "functionCode": "ListPayment",
-    "description": "Đối soát giao dịch với hợp đồng và mục đích thanh toán.",
-    "headers": [
-      "GIAO DỊCH / THAM CHIẾU",
-      "NGƯỜI CHUYỂN",
-      "SỐ TIỀN",
-      "TRẠNG THÁI",
-      "THAO TÁC"
-    ],
-    "target": "PaymentDetail",
-    "filter": [
-      "Tất cả loại khoản thu",
-      "Tất cả trạng thái"
-    ],
-    "sections": []
-  },
-  {
-    "code": "PaymentDetail",
-    "fe": "FE-15",
-    "title": "Đối soát & xác nhận giao dịch",
-    "roles": [
-      "ACCOUNTANT"
-    ],
-    "proposedRoles": [],
-    "public": false,
-    "scope": "Hợp đồng, giao dịch, học phí, cọc và hồ sơ bồi thường / quyết toán theo phân công.",
-    "actions": "Kế toán đối soát và xác nhận khoản thu. Khi học phí được xác nhận đủ, học viên được xếp vào lớp ghi trên hợp đồng.",
-    "variant": "Màn hình chính",
-    "kind": "payment",
-    "functionCode": "PaymentDetail",
-    "description": "Kiểm tra thông tin ngân hàng với nghĩa vụ theo hợp đồng.",
-    "back": "ListPayment",
-    "sections": []
-  },
-  {
-    "code": "PaymentDetail_Mismatch",
-    "fe": "FE-15",
-    "title": "Xử lý giao dịch sai lệch",
-    "roles": [
-      "ACCOUNTANT"
-    ],
-    "proposedRoles": [],
-    "public": false,
-    "scope": "Hợp đồng, giao dịch, học phí, cọc và hồ sơ bồi thường / quyết toán theo phân công.",
-    "actions": "Kế toán ghi nhận / làm rõ sai lệch; không xác nhận khi thông tin chưa đáp ứng điều kiện đối soát.",
-    "variant": "Trạng thái sai lệch trong PaymentDetail",
-    "kind": "payment",
-    "functionCode": "PaymentDetail_Mismatch",
-    "description": "Giao dịch chỉ được xác nhận sau khi đối chiếu đầy đủ.",
-    "back": "ListPayment",
-    "sections": []
-  },
-  {
-    "code": "PaymentDetail_Duplicate",
-    "fe": "FE-15",
-    "title": "Giao dịch đã được ghi nhận",
-    "roles": [
-      "ACCOUNTANT"
-    ],
-    "proposedRoles": [],
-    "public": false,
-    "scope": "Hợp đồng, giao dịch, học phí, cọc và hồ sơ bồi thường / quyết toán theo phân công.",
-    "actions": "Kế toán xem bản ghi gốc; không tạo lần thu thứ hai cho tín hiệu ngân hàng trùng.",
-    "variant": "Trạng thái chống ghi nhận trùng của PaymentDetail",
-    "kind": "payment",
-    "functionCode": "PaymentDetail_Duplicate",
-    "description": "Tín hiệu ngân hàng trùng được đối chiếu với giao dịch gốc.",
-    "back": "ListPayment",
-    "sections": []
-  },
-  {
-    "code": "PaymentInstruction",
-    "fe": "FE-15",
-    "title": "Hướng dẫn thanh toán",
-    "roles": [
-      "STUDENT",
-      "ACCOUNTANT",
-      "HR"
-    ],
-    "proposedRoles": [],
-    "public": false,
-    "scope": "Hợp đồng, giao dịch, học phí, cọc và hồ sơ bồi thường / quyết toán theo phân công. Role xem chéo chỉ đọc dữ liệu liên quan nhiệm vụ; ẩn các nút thay đổi của role chủ trì.",
-    "actions": "Kế toán tạo và lưu / gửi hướng dẫn. Tuyển dụng chỉ xem / chuyển tiếp hồ sơ phụ trách; Student chỉ xem hướng dẫn của hợp đồng bản thân.",
-    "variant": "Thao tác tạo hướng dẫn trong TuitionDetail / PaymentDetail",
-    "kind": "payment_instruction",
-    "functionCode": "PaymentInstruction",
-    "description": "Tạo thông tin chuyển khoản đúng mục đích và hợp đồng.",
-    "back": "TuitionDetail",
-    "sections": []
-  },
-  {
-    "code": "DepositList",
-    "fe": "FE-15",
-    "title": "Thu & hoàn tiền cọc thiết bị",
-    "roles": [
-      "ACCOUNTANT"
-    ],
-    "proposedRoles": [],
-    "public": false,
-    "scope": "Hợp đồng, giao dịch, học phí, cọc và hồ sơ bồi thường / quyết toán theo phân công.",
-    "actions": "Chỉ Kế toán quản lý thu / hoàn cọc. IT xem trạng thái điều kiện cọc trong luồng bàn giao, không mở sổ cọc toàn trung tâm.",
-    "variant": "Tab tiền cọc trong FE-15",
-    "kind": "list",
-    "functionCode": "DepositList",
-    "description": "Quản lý cọc độc lập với học phí và theo từng học viên.",
-    "headers": [
-      "HỌC VIÊN / HỢP ĐỒNG",
-      "CỌC ĐÃ THU",
-      "BỒI THƯỜNG DUYỆT",
-      "TRẠNG THÁI",
-      "THAO TÁC"
-    ],
-    "target": "DepositRefund",
-    "filter": [
-      "Tất cả trạng thái",
-      "Tất cả lớp"
-    ],
-    "sections": []
-  },
-  {
-    "code": "DepositRefund",
-    "fe": "FE-15",
-    "title": "Quyết toán & hoàn tiền cọc",
-    "roles": [
-      "ACCOUNTANT"
-    ],
-    "proposedRoles": [],
-    "public": false,
-    "scope": "Hợp đồng, giao dịch, học phí, cọc và hồ sơ bồi thường / quyết toán theo phân công.",
-    "actions": "Chỉ Kế toán ghi nhận hoàn / khấu trừ được duyệt; cần kết quả thu hồi, xác nhận khoản bồi thường và minh chứng giao dịch.",
-    "variant": "Thao tác hoàn cọc / khấu trừ được duyệt trong FE-15",
-    "kind": "refund",
-    "functionCode": "DepositRefund",
-    "description": "Đối chiếu số tiền và thông tin nhận cọc, sau đó xác nhận đã hoàn tiền cho học viên.",
-    "back": "DepositList",
     "sections": []
   },
   {
@@ -2753,12 +2139,10 @@
     "roles": [
       "IT_SUPPORT"
     ],
-    "proposedRoles": [
-      "ACCOUNTANT"
-    ],
+    "proposedRoles": [],
     "public": false,
     "scope": "Tài sản, yêu cầu từ Lecturer, bàn giao, thu hồi, bảo trì và sự cố được bộ phận IT xử lý.",
-    "actions": "IT xem lịch sử cấp phát. ĐX cho Kế toán chỉ xem các lượt liên quan hồ sơ cần quyết toán / bồi thường.",
+    "actions": "IT xem lịch sử cấp phát.",
     "variant": "Màn hình chính",
     "kind": "list",
     "functionCode": "HistoryAssetAssignment",
@@ -2853,7 +2237,7 @@
     ],
     "proposedRoles": [],
     "public": false,
-    "scope": "Hồ sơ, lịch, điểm, chuyên cần, hợp đồng thanh toán và thiết bị của chính mình.",
+    "scope": "Hồ sơ, lịch, điểm, chuyên cần và thiết bị của chính mình.",
     "actions": [
       [
         "Xem biên bản",
@@ -2880,7 +2264,7 @@
     ],
     "proposedRoles": [],
     "public": false,
-    "scope": "Hồ sơ, lịch, điểm, chuyên cần, hợp đồng thanh toán và thiết bị của chính mình.",
+    "scope": "Hồ sơ, lịch, điểm, chuyên cần và thiết bị của chính mình.",
     "actions": "Student chỉ xem / tải biên bản đã ký của bản thân; không tạo hoặc sửa biên bản bàn giao của IT.",
     "variant": "Biến thể chỉ xem biên bản cho Student",
     "kind": "receipt",
@@ -2894,14 +2278,13 @@
     "fe": "FE-17",
     "title": "Trả & thu hồi thiết bị",
     "roles": [
-      "ACCOUNTANT",
       "IT_SUPPORT",
       "MANAGER"
     ],
     "proposedRoles": [],
     "public": false,
     "scope": "Tài sản, yêu cầu từ Lecturer, bàn giao, thu hồi, bảo trì và sự cố được bộ phận IT xử lý. Role xem chéo chỉ đọc dữ liệu liên quan nhiệm vụ; ẩn các nút thay đổi của role chủ trì.",
-    "actions": "IT xử lý thu hồi. Kế toán và Quản lý sinh viên chỉ xem hồ sơ liên quan quyết toán / hoàn tất; không xác nhận nhận thiết bị thay IT.",
+    "actions": "IT xử lý thu hồi. Quản lý sinh viên theo dõi hồ sơ phụ trách.",
     "variant": "Màn hình chính",
     "kind": "list",
     "functionCode": "ListAssetRecovery",
@@ -2925,14 +2308,13 @@
     "fe": "FE-17",
     "title": "Kiểm tra & xác nhận trả thiết bị",
     "roles": [
-      "ACCOUNTANT",
       "IT_SUPPORT",
       "MANAGER"
     ],
     "proposedRoles": [],
     "public": false,
     "scope": "Tài sản, yêu cầu từ Lecturer, bàn giao, thu hồi, bảo trì và sự cố được bộ phận IT xử lý. Role xem chéo chỉ đọc dữ liệu liên quan nhiệm vụ; ẩn các nút thay đổi của role chủ trì.",
-    "actions": "IT kiểm tra thực nhận và xác nhận trả. Kế toán / Quản lý sinh viên chỉ xem kết quả, hiện trạng và minh chứng trong hồ sơ được giao.",
+    "actions": "IT kiểm tra thực nhận và xác nhận trả. Quản lý sinh viên xem kết quả trong hồ sơ được giao.",
     "variant": "Màn hình chính",
     "kind": "recovery",
     "functionCode": "ListAssetDetail",
@@ -2945,7 +2327,6 @@
     "fe": "FE-17",
     "title": "Theo dõi thu hồi khi nghỉ học",
     "roles": [
-      "ACCOUNTANT",
       "IT_SUPPORT",
       "MANAGER"
     ],
@@ -2973,9 +2354,8 @@
   {
     "code": "ListAssetIncident",
     "fe": "FE-18",
-    "title": "Hỏng mất & bồi thường thiết bị",
+    "title": "H?ng m?t thi?t b?",
     "roles": [
-      "ACCOUNTANT",
       "IT_SUPPORT"
     ],
     "proposedRoles": [
@@ -2983,11 +2363,11 @@
     ],
     "public": false,
     "scope": "Tài sản, yêu cầu từ Lecturer, bàn giao, thu hồi, bảo trì và sự cố được bộ phận IT xử lý. Role xem chéo chỉ đọc dữ liệu liên quan nhiệm vụ; ẩn các nút thay đổi của role chủ trì.",
-    "actions": "IT quản lý sự cố; Kế toán chỉ xem hồ sơ cần quyết toán. ĐX cho Quản lý sinh viên chỉ xem sự cố liên quan hồ sơ đào tạo mình quản lý.",
+    "actions": "IT quản lý sự cố. Quản lý sinh viên xem sự cố liên quan hồ sơ mình quản lý.",
     "variant": "Màn hình chính",
     "kind": "list",
     "functionCode": "ListAssetIncident",
-    "description": "IT ghi nhận hiện trạng; kế toán xử lý nghĩa vụ tài chính liên quan.",
+    "description": "IT ghi nhận thiết bị hỏng hoặc mất và theo dõi tình trạng xử lý.",
     "headers": [
       "SỰ CỐ / THIẾT BỊ",
       "HỌC VIÊN",
@@ -3007,7 +2387,6 @@
     "fe": "FE-18",
     "title": "Đánh giá sự cố thiết bị",
     "roles": [
-      "ACCOUNTANT",
       "IT_SUPPORT"
     ],
     "proposedRoles": [
@@ -3015,7 +2394,7 @@
     ],
     "public": false,
     "scope": "Tài sản, yêu cầu từ Lecturer, bàn giao, thu hồi, bảo trì và sự cố được bộ phận IT xử lý. Role xem chéo chỉ đọc dữ liệu liên quan nhiệm vụ; ẩn các nút thay đổi của role chủ trì.",
-    "actions": "IT ghi nhận hiện trạng, nguyên nhân và đề xuất trách nhiệm / mức xử lý. Kế toán chỉ xem căn cứ kỹ thuật; quyết toán ở biến thể của Kế toán. Quyền xem của Quản lý sinh viên là ĐX.",
+    "actions": "IT ghi nhận hiện trạng, nguyên nhân và đánh giá kỹ thuật.",
     "variant": "Màn hình chính",
     "kind": "incident",
     "functionCode": "AssetIncidentDetail",
@@ -3024,36 +2403,16 @@
     "sections": []
   },
   {
-    "code": "AssetIncidentDetail_Accountant",
-    "fe": "FE-18",
-    "title": "Quyết toán bồi thường thiết bị",
-    "roles": [
-      "ACCOUNTANT"
-    ],
-    "proposedRoles": [],
-    "public": false,
-    "scope": "Hợp đồng, giao dịch, học phí, cọc và hồ sơ bồi thường / quyết toán theo phân công.",
-    "actions": "Kế toán xử lý khoản tài chính được phê duyệt; không thay IT chỉnh sửa hiện trạng và đánh giá kỹ thuật.",
-    "variant": "Biến thể theo vai trò của AssetIncidentDetail",
-    "kind": "incident",
-    "functionCode": "AssetIncidentDetail_Accountant",
-    "description": "Xử lý khoản được phê duyệt và theo dõi kết quả thanh toán.",
-    "back": "DepositList",
-    "sections": []
-  },
-  {
     "code": "ListTrainingClosure",
     "fe": "FE-19",
     "title": "Hoàn tất đào tạo & đóng hồ sơ",
     "roles": [
-      "ACCOUNTANT",
-      "IT_SUPPORT",
       "MANAGER"
     ],
     "proposedRoles": [],
     "public": false,
-    "scope": "Học viên, khóa / lớp, lịch, xếp lớp và hồ sơ hoàn tất được phân công quản lý. Role xem chéo chỉ đọc dữ liệu liên quan nhiệm vụ; ẩn các nút thay đổi của role chủ trì.",
-    "actions": "Quản lý sinh viên rà soát hồ sơ. IT chỉ xem phần thiết bị; Kế toán chỉ xem phần tài chính trong hồ sơ liên quan nhiệm vụ.",
+    "scope": "Học viên, khóa / lớp, lịch, xếp lớp và hồ sơ hoàn tất được phân công quản lý.",
+    "actions": "Quản lý học viên rà soát kết quả học tập, thiết bị và hồ sơ trước khi đóng.",
     "variant": "Màn hình chính",
     "kind": "list",
     "functionCode": "ListTrainingClosure",
@@ -3077,14 +2436,12 @@
     "fe": "FE-19",
     "title": "Kiểm tra điều kiện đóng hồ sơ",
     "roles": [
-      "ACCOUNTANT",
-      "IT_SUPPORT",
       "MANAGER"
     ],
     "proposedRoles": [],
     "public": false,
-    "scope": "Học viên, khóa / lớp, lịch, xếp lớp và hồ sơ hoàn tất được phân công quản lý. Role xem chéo chỉ đọc dữ liệu liên quan nhiệm vụ; ẩn các nút thay đổi của role chủ trì.",
-    "actions": "Quản lý sinh viên tổng hợp điều kiện. IT / Kế toán chỉ xem phần trách nhiệm và xác nhận tại luồng chuyên môn; không đóng hồ sơ.",
+    "scope": "Học viên, khóa / lớp, lịch, xếp lớp và hồ sơ hoàn tất được phân công quản lý.",
+    "actions": "Quản lý học viên tổng hợp điều kiện đóng hồ sơ.",
     "variant": "Màn hình chính",
     "kind": "closure",
     "functionCode": "TrainingClosureDetail",
@@ -3097,14 +2454,12 @@
     "fe": "FE-19",
     "title": "Hồ sơ đủ điều kiện hoàn tất",
     "roles": [
-      "ACCOUNTANT",
-      "IT_SUPPORT",
       "MANAGER"
     ],
     "proposedRoles": [],
     "public": false,
-    "scope": "Học viên, khóa / lớp, lịch, xếp lớp và hồ sơ hoàn tất được phân công quản lý. Role xem chéo chỉ đọc dữ liệu liên quan nhiệm vụ; ẩn các nút thay đổi của role chủ trì.",
-    "actions": "Chỉ Quản lý sinh viên xác nhận đóng khi đủ điều kiện học tập, thiết bị và tài chính. IT / Kế toán chỉ xem phần nhiệm vụ đã xác nhận.",
+    "scope": "Học viên, khóa / lớp, lịch, xếp lớp và hồ sơ hoàn tất được phân công quản lý.",
+    "actions": "Quản lý sinh viên đóng hồ sơ khi đủ điều kiện học tập và đã thu hồi thiết bị.",
     "variant": "Trạng thái đủ điều kiện của TrainingClosureDetail",
     "kind": "closure",
     "functionCode": "TrainingClosureDetail_Ready",
@@ -3117,14 +2472,12 @@
     "fe": "FE-19",
     "title": "Kết thúc hồ sơ do nghỉ học",
     "roles": [
-      "ACCOUNTANT",
-      "IT_SUPPORT",
       "MANAGER"
     ],
     "proposedRoles": [],
     "public": false,
-    "scope": "Học viên, khóa / lớp, lịch, xếp lớp và hồ sơ hoàn tất được phân công quản lý. Role xem chéo chỉ đọc dữ liệu liên quan nhiệm vụ; ẩn các nút thay đổi của role chủ trì.",
-    "actions": "Quản lý sinh viên điều phối kết thúc do nghỉ học, không ghi nhận hoàn thành khóa. IT / Kế toán theo dõi thu hồi và quyết toán liên quan.",
+    "scope": "Học viên, khóa / lớp, lịch, xếp lớp và hồ sơ hoàn tất được phân công quản lý.",
+    "actions": "Quản lý học viên đóng hồ sơ nghỉ giữa chừng.",
     "variant": "Trạng thái nghỉ giữa chừng của TrainingClosureDetail",
     "kind": "closure",
     "functionCode": "TrainingClosureDetail_Withdrawal",
@@ -3146,10 +2499,10 @@
     "variant": "Thao tác ghi nhận nghỉ học trong FE-19",
     "kind": "form",
     "functionCode": "RecordWithdrawal",
-    "description": "Ghi rõ quyết định và kích hoạt các bước thu hồi, quyết toán.",
+    "description": "Ghi nhận nghỉ giữa chừng và chuyển thiết bị đang mượn sang chờ thu hồi.",
     "notes": [
       "Hệ thống khởi tạo theo dõi thu hồi thiết bị khi có tài sản đang giữ.",
-      "Chỉ kết thúc thủ tục khi IT và kế toán xác nhận kết quả."
+      "Hoàn tất thủ tục sau khi IT thu hồi đủ thiết bị."
     ],
     "back": "TrainingClosureDetail_Withdrawal",
     "save": "Ghi nhận nghỉ học",
@@ -3216,23 +2569,6 @@
     "sections": []
   },
   {
-    "code": "Reports_Accountant",
-    "fe": "FE-21",
-    "title": "Báo cáo học phí & thanh toán",
-    "roles": [
-      "ACCOUNTANT"
-    ],
-    "proposedRoles": [],
-    "public": false,
-    "scope": "Hợp đồng, giao dịch, học phí, cọc và hồ sơ bồi thường / quyết toán theo phân công.",
-    "actions": "Chỉ báo cáo theo phạm vi role; không có quyền xem dữ liệu chi tiết ngoài phân công.",
-    "variant": "Biến thể theo vai trò của Reports",
-    "kind": "report",
-    "functionCode": "Reports_Accountant",
-    "description": "Lọc theo kỳ và phạm vi dữ liệu được cấp quyền.",
-    "sections": []
-  },
-  {
     "code": "Reports_IT_Support",
     "fe": "FE-21",
     "title": "Báo cáo thiết bị & thu hồi",
@@ -3275,7 +2611,7 @@
     ],
     "proposedRoles": [],
     "public": false,
-    "scope": "Đăng ký tư vấn, hợp đồng và trạng thái học phí của hồ sơ được phân công phụ trách.",
+    "scope": "Đăng ký tư vấn và hồ sơ được phân công phụ trách.",
     "actions": "Chỉ báo cáo theo phạm vi role; không có quyền xem dữ liệu chi tiết ngoài phân công.",
     "variant": "Biến thể theo vai trò của Reports",
     "kind": "report",
@@ -3357,15 +2693,11 @@
     ],
     "proposedRoles": [],
     "public": false,
-    "scope": "Hồ sơ, lịch, điểm, chuyên cần, hợp đồng thanh toán và thiết bị của chính mình.",
+    "scope": "Hồ sơ, lịch, điểm, chuyên cần và thiết bị của chính mình.",
     "actions": [
       [
         "Cập nhật liên hệ",
         "UserProfile"
-      ],
-      [
-        "Xem học phí",
-        "TuitionDetail_Student"
       ]
     ],
     "variant": "Biến thể chỉ xem của StudentProfileDetail cho Student",
@@ -3375,7 +2707,6 @@
     "tabs": [
       "Thông tin cá nhân",
       "Khóa học",
-      "Hợp đồng",
       "Thông tin liên hệ"
     ],
     "sections": []
@@ -3653,20 +2984,6 @@
     "sections": []
   },
   {
-    "code": "StudentDepositRefund",
-    "fe": "FE-15",
-    "title": "Hoàn tiền cọc",
-    "roles": ["STUDENT"],
-    "proposedRoles": [],
-    "public": false,
-    "scope": "Tiền cọc của các hợp đồng thuộc tài khoản học viên.",
-    "actions": "Chọn chuyển khoản hoặc nhận tiền mặt, gửi thông tin cho kế toán và xem kết quả hoàn cọc.",
-    "kind": "detail",
-    "functionCode": "StudentDepositRefund",
-    "description": "Chọn hình thức nhận lại tiền cọc thiết bị.",
-    "sections": []
-  },
-  {
     "code": "StudentCertificates",
     "fe": "FE-12A",
     "title": "Chứng chỉ",
@@ -3691,7 +3008,6 @@
       "ADMIN",
       "LECTURER",
       "STUDENT",
-      "ACCOUNTANT",
       "IT_SUPPORT",
       "MANAGER",
       "HR"

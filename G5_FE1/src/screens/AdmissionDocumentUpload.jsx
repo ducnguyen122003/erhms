@@ -5,10 +5,11 @@ import {AdminDialog,AdminMessage} from '../admin/AdminUI';
 import {useUnsavedChanges} from './ScreenForm';
 import {ProfileDocumentStatus} from './ProfileDocuments';
 import {isLegacyType,uploadDocumentTypes,documentGroups,emptyDocumentUploads,uploadedFileCount,validateDocumentUploads,pdfSelectionError} from './admissionDocuments';
+import FilePreview from './FilePreview';
 import './admission-documents.css';
 
 export default function AdmissionDocumentUpload({record,busy,error,errors={},onSave,onLogout,initialDocuments=[],editing=false,onCancel}){
- const [uploads,setUploads]=useState(()=>emptyDocumentUploads(initialDocuments)),[activeCode,setActiveCode]=useState(null),[note,setNote]=useState(''),[uploading,setUploading]=useState(false),[submitting,setSubmitting]=useState(false),[progress,setProgress]=useState(''),[uploadError,setUploadError]=useState(''),[validation,setValidation]=useState({});
+ const [uploads,setUploads]=useState(()=>emptyDocumentUploads(initialDocuments)),[activeCode,setActiveCode]=useState(null),[note,setNote]=useState(''),[uploading,setUploading]=useState(false),[submitting,setSubmitting]=useState(false),[progress,setProgress]=useState(''),[uploadError,setUploadError]=useState(''),[validation,setValidation]=useState({}),[preview,setPreview]=useState(null);
  const dirty=useUnsavedChanges(),pending=useRef(false),mounted=useRef(false),request=useRef(null);
  const locked=busy||uploading||submitting,groups=documentGroups(uploads),items=uploadDocumentTypes(uploads),activeItem=items.find(item=>item.code===activeCode),activeFiles=uploads[activeCode]?.files||[];
  useEffect(()=>{mounted.current=true;return()=>{mounted.current=false;request.current?.abort();};},[]);
@@ -60,20 +61,21 @@ export default function AdmissionDocumentUpload({record,busy,error,errors={},onS
       {issue&&<p className="field-error admission-document-item-error" id={'document-error-'+item.code} role="alert">{issue}</p>}
      </div>;
     })}</fieldset>
-    <fieldset disabled={locked} className="admission-document-note"><label className="admin-field">Ghi chú gửi quản lý<textarea rows={3} maxLength={1800} value={note} onChange={event=>{dirty.current=true;setNote(event.target.value);}}/></label></fieldset>
-    <div className="admission-document-submit"><p className="admission-document-progress" role="status">Đã tải {groups.length} loại giấy tờ · {uploadedFileCount(uploads)} tệp PDF</p><div>{editing&&<button type="button" className="admin-secondary" disabled={locked} onClick={()=>{if(!dirty.current||window.confirm('Bỏ các thay đổi hồ sơ chưa lưu?')){dirty.current=false;onCancel?.();}}}>Hủy chỉnh sửa</button>}<button type="submit" disabled={locked}><Check size={15}/>{uploading?'Đang tải tệp…':busy||submitting?'Đang lưu…':editing?'Lưu thay đổi hồ sơ':'Gửi hồ sơ'}</button></div></div>
+    <fieldset disabled={locked} className="admission-document-note"><label className="admin-field">Ghi chú hồ sơ<textarea rows={3} maxLength={1800} value={note} onChange={event=>{dirty.current=true;setNote(event.target.value);}}/></label></fieldset>
+    <div className="admission-document-submit"><p className="admission-document-progress" role="status">Đã tải {groups.length} loại giấy tờ · {uploadedFileCount(uploads)} tệp PDF</p><div>{editing&&<button type="button" className="admin-secondary" disabled={locked} onClick={()=>{if(!dirty.current||window.confirm('Bỏ các thay đổi hồ sơ chưa lưu?')){dirty.current=false;onCancel?.();}}}>Hủy chỉnh sửa</button>}<button type="submit" disabled={locked}><Check size={15}/>{uploading?'Đang tải tệp…':busy||submitting?'Đang lưu…':editing?'Lưu thay đổi hồ sơ':'Lưu hồ sơ'}</button></div></div>
    </form>
   </section>
   {activeItem&&<AdminDialog title={'Tải PDF · '+activeItem.label} busy={locked} onClose={()=>setActiveCode(null)}><div className="admin-dialog-body admission-document-item-dialog" aria-busy={locked}>
-   <p className="admin-muted">{isLegacyType(activeCode)?'Giấy tờ cũ được giữ nguyên. Tải giấy tờ mới vào các mục tương ứng trong danh sách hồ sơ.':`Tải một hoặc nhiều file PDF cho ${activeItem.label}. Mỗi tệp tối đa 2 MB.`}</p>
+   <p className="admin-muted">{isLegacyType(activeCode)?'Giấy tờ cũ được giữ nguyên. Tải giấy tờ mới vào các mục tương ứng trong danh sách hồ sơ.':`Tải một hoặc nhiều file PDF cho ${activeItem.label}. Mỗi tệp tối đa 2 MB. Bấm vào tên tệp để xem lại nội dung.`}</p>
    <AdminMessage error={uploadError||itemIssue(activeCode)}/>
    <fieldset disabled={locked} className="admission-document-files">
     {!isLegacyType(activeCode)&&<label className="admission-document-upload-button"><Upload size={15}/>Chọn file PDF<input type="file" multiple accept=".pdf,application/pdf" aria-label={'Tải file PDF cho '+activeItem.label} onChange={event=>upload(event,activeCode)} data-initial-focus/></label>}
     {!activeFiles.length&&<p className="admin-muted">Chưa có tệp. Chọn ít nhất một PDF cho mục này.</p>}
-    <ul>{activeFiles.map(file=><li key={file.id}><a href={'/api/workspace/files/'+file.id} download><FileText size={14}/>{file.filename}</a><button type="button" className="icon-btn" onClick={()=>remove(activeCode,file.id)} aria-label={'Bỏ tệp '+file.filename}><X size={15}/></button></li>)}</ul>
+    <ul>{activeFiles.map(file=><li key={file.id}><button type="button" className="file-preview-open" onClick={()=>setPreview(file)} aria-label={'Xem lại tệp '+file.filename} title="Bấm để xem lại nội dung tệp"><FileText size={14}/>{file.filename}</button><button type="button" className="icon-btn" onClick={()=>remove(activeCode,file.id)} aria-label={'Bỏ tệp '+file.filename}><X size={15}/></button></li>)}</ul>
    </fieldset>
    <p className="admission-document-progress" role="status">{progress||`${activeFiles.length} tệp PDF cho ${activeItem.label}`}</p>
    <div className="admin-dialog-actions"><button type="button" disabled={locked} onClick={()=>setActiveCode(null)}><Check size={15}/>Xong</button></div>
   </div></AdminDialog>}
+  {preview&&<FilePreview file={preview} onClose={()=>setPreview(null)} onLogout={onLogout}/>}
  </>;
 }

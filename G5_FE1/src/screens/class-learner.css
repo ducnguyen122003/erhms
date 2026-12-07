@@ -1,0 +1,59 @@
+.class-learner-card {
+ margin-top: 20px;
+}
+.class-learner-sections {
+ padding: 0 24px 16px;
+}
+.class-learner-sections button {
+ font-size: 13px;
+}
+.class-learner-content {
+ padding: 0 24px 24px;
+}
+.class-learner-content .admin-table th,
+.class-learner-content .admin-table td {
+ padding: 12px;
+}
+.class-learner-note {
+ white-space: pre-wrap;
+ overflow-wrap: anywhere;
+}
+@media (max-width: 600px) {
+ .class-learner-sections,
+ .class-learner-content {
+  padding-inline: 16px;
+ }
+}
+.class-roster .admin-stats {
+ grid-template-columns: repeat(auto-fit, minmax(130px, 1fr));
+ gap: 12px;
+ margin: 4px 0 14px;
+}
+.class-roster .admin-stats article {
+ padding: 14px 16px;
+}
+.class-roster .admin-stats strong {
+ font-size: 22px;
+}
+.screen-related.class-roster .admin-table {
+ min-width: 600px;
+}
+.screen-related.class-roster .admin-table th,
+.screen-related.class-roster .admin-table td {
+ padding-inline: 10px;
+}
+.class-roster .admin-table td:last-child {
+ width: auto;
+}
+.class-roster abbr {
+ text-decoration: none;
+}
+.class-roster .admin-table td small .admin-badge {
+ margin-top: 2px;
+}
+.class-learner-content .class-learner-subheading {
+ margin-top: 22px;
+}
+.class-learner-content .admin-table td small {
+ display: block;
+}

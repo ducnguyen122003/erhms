@@ -6,8 +6,8 @@ import com.erhms.user.repository.UserRepository;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.nio.charset.StandardCharsets;
+import java.time.OffsetDateTime;
 import java.util.*;
-import java.util.concurrent.*;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -16,6 +16,7 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.web.servlet.*;
+import org.springframework.transaction.annotation.Transactional;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.*;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
@@ -30,27 +31,17 @@ class ClassManagementIntegrationTest {
     @Autowired ObjectMapper json;
     @Autowired UserRepository users;
     @Autowired RoleRepository roles;
-    User admin,manager,otherManager,lecturer,student;
+    User admin,manager,lecturer;
     UUID course,room;
 
     @BeforeEach void setup() {
-        admin=account("ADMIN");manager=account("MANAGER");otherManager=account("MANAGER");lecturer=account("LECTURER");
-        course=course(manager);student=paidStudent(manager);room=UUID.randomUUID();
+        admin=account("ADMIN");manager=account("MANAGER");lecturer=account("LECTURER");
+        course=course(manager);room=UUID.randomUUID();
         jdbc.update("INSERT INTO m_classroom(id,code,name,name_key) VALUES (?,?,?,?)",room,room.toString(),"Phòng "+room,"phòng "+room);
     }
     User account(String role) {
         User value=new User();value.email=UUID.randomUUID()+"@class.test";value.fullName="Học viên "+UUID.randomUUID();
         value.passwordHash="unused-test-hash";value.role=roles.findByCode(role).orElseThrow();return users.saveAndFlush(value);
-    }
-    User managedStudent(User owner) {
-        User value=account("STUDENT");jdbc.update("INSERT INTO student_profiles(user_id,manager_id) VALUES (?,?)",value.id,owner.id);return value;
-    }
-    User paidStudent(User owner) {User value=managedStudent(owner);paidContract(value,owner,course,1000);return value;}
-    UUID paidContract(User learner,User owner,UUID courseId,int amount) {
-        UUID id=UUID.randomUUID();
-        jdbc.update("INSERT INTO training_contracts(id,code,student_id,course_id,manager_id,starts_on,status,tuition_due,handed_over_at) VALUES (?,?,?,?,?,'2027-01-04','ACTIVE',1000,CURRENT_TIMESTAMP)",id,id.toString(),learner.id,courseId,owner.id);
-        if(amount>0)jdbc.update("INSERT INTO financial_transactions(id,contract_id,kind,amount,status,confirmed_at) VALUES (?,?,'TUITION',?,'CONFIRMED',CURRENT_TIMESTAMP)",UUID.randomUUID(),id,amount);
-        return id;
     }
     UUID course(User owner) {
         UUID id=UUID.randomUUID();
@@ -69,63 +60,135 @@ class ClassManagementIntegrationTest {
     String createClass(Map<String,Object> input)throws Exception {UUID id=UUID.randomUUID();jdbc.update("INSERT INTO training_classes(id,code,name,course_id,manager_id,lecturer_id,capacity,starts_on,ends_on,status,total_sessions) VALUES (?,?,'Lớp legacy',?,?,?,?,?,? ,'PLANNED',12)",id,id.toString(),course,manager.id,lecturer.id,input.get("capacity"),input.get("startsOn"),input.get("endsOn"));return id.toString();}
     String createClass()throws Exception {return createClass(classInput());}
     long version(String id)throws Exception {return view(manager,"ClassDetail",id).path("record").path("version").asLong();}
-    ResultActions enroll(User actor,String id,long version,User...students)throws Exception {
-        return write(actor,"ClassDetail",id+"/actions/add-students",values("version",version,"students",Arrays.stream(students).map(s->Map.of("id",s.id)).toList()));
-    }
-    int enrollmentCount(String id) {return jdbc.queryForObject("SELECT COUNT(*) FROM training_enrollments WHERE class_id=?",Integer.class,UUID.fromString(id));}
-    Set<Long> eligible(String id)throws Exception {
-        Set<Long> ids=new HashSet<>();for(JsonNode item:view(manager,"ClassDetail",id).path("related").path("unassignedStudents"))ids.add(item.path("id").asLong());return ids;
-    }
     Map<String,Object> session(String id) {return values("classId",id,"title","Buổi thực hành","startsAt","2027-01-04T08:00:00+07:00","endsAt","2027-01-04T10:00:00+07:00","classroomId",room.toString(),"changeNote","Lập lịch lớp");}
 
-    @Test void eligibleStudentsAreScopedActiveAndUnassignedAndAppearInTheRosterAfterAdding()throws Exception {
-        String target=createClass(),other=createClass();User foreign=paidStudent(otherManager),disabled=paidStudent(manager),assigned=paidStudent(manager);
-        jdbc.update("UPDATE m_user SET account_enabled=FALSE WHERE user_id=?",disabled.id);
-        enroll(manager,other,version(other),assigned).andExpect(status().isOk());
-        assertEquals(Set.of(student.id),eligible(target));
-        enroll(manager,target,version(target),student).andExpect(status().isOk());
-        JsonNode detail=view(manager,"ClassDetail",target);
-        assertEquals(1,detail.path("record").path("studentCount").asInt());assertEquals(student.id,detail.path("related").path("students").get(0).path("studentId").asLong());
-        assertTrue(eligible(target).isEmpty());assertFalse(eligible(other).contains(student.id));
-        enroll(manager,other,version(other),foreign).andExpect(status().is4xxClientError());
-        enroll(manager,other,version(other),disabled).andExpect(status().is4xxClientError());
-        enroll(otherManager,target,version(target),foreign).andExpect(status().isNotFound());
-        enroll(lecturer,target,version(target),foreign).andExpect(status().isForbidden());
-        write(admin,"TimeTable_EditSession",null,session(target)).andExpect(status().isOk());
-        assertEquals(1,view(student,"TimeTable_Student",null).path("total").asInt());
-        assertEquals(1,view(lecturer,"ClassDetail_Lecturer",target).path("related").path("students").size());
+    @Test
+    @Transactional
+    void everyManagerTracksAdmissionLearnersOfASharedClassNobodyManages() throws Exception {
+        UUID classId=UUID.fromString(createClass());
+        jdbc.update("""
+                UPDATE training_classes SET course_id=?,plan_fixed=TRUE,status='ACTIVE',plan_year=2027,manager_id=NULL,
+                    weekdays='1',start_time=TIME '08:00',end_time=TIME '10:00',classroom_id=? WHERE id=?
+                """,UUID.fromString("64000000-0000-0000-0000-000000000001"),room,classId);
+        User admitted=account("STUDENT"), owned=account("STUDENT"), otherManager=account("MANAGER");
+        // Admissions creates the learner profile without an individual manager.
+        jdbc.update("INSERT INTO student_profiles(user_id,manager_id) VALUES (?,NULL)",admitted.id);
+        jdbc.update("INSERT INTO student_profiles(user_id,manager_id) VALUES (?,?)",owned.id,otherManager.id);
+        for(User learner:List.of(admitted,owned))
+            jdbc.update("INSERT INTO training_enrollments(id,class_id,student_id,status) VALUES (?,?,?,'ACTIVE')",UUID.randomUUID(),classId,learner.id);
+        UUID session=UUID.randomUUID();var yesterday=OffsetDateTime.now().minusDays(1);
+        jdbc.update("INSERT INTO training_sessions(id,class_id,title,starts_at,ends_at,attendance_finalized) VALUES (?,?,?,?,?,TRUE)",session,classId,"Buổi đã học",yesterday,yesterday.plusHours(1));
+        jdbc.update("INSERT INTO training_attendance(id,session_id,student_id,status) VALUES (?,?,?,'PRESENT')",UUID.randomUUID(),session,admitted.id);
+
+        String admittedRow="$.related.students[?(@.studentId == "+admitted.id+")]";
+        read(manager,"ClassProgressDetail",classId.toString()).andExpect(status().isOk())
+                .andExpect(jsonPath("$.related.students.length()").value(1))
+                .andExpect(jsonPath(admittedRow+".attendedSessions").value(1))
+                .andExpect(jsonPath(admittedRow+".finalizedSessions").value(1));
+        mvc.perform(get("/api/workspace/classes/"+classId+"/students/"+admitted.id).with(user(manager.email).roles("MANAGER")))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.record.email").value(admitted.email));
+        // A learner another manager owns stays private to that manager.
+        mvc.perform(get("/api/workspace/classes/"+classId+"/students/"+owned.id).with(user(manager.email).roles("MANAGER")))
+                .andExpect(status().isNotFound());
+        read(otherManager,"ClassProgressDetail",classId.toString()).andExpect(status().isOk())
+                .andExpect(jsonPath("$.related.students.length()").value(2));
     }
 
-    @Test void enrollmentRejectsOverCapacityDuplicatesAndStaleRequestsAtomically()throws Exception {
-        var input=classInput();input.put("capacity",1);String target=createClass(input);User second=paidStudent(manager);
-        enroll(manager,target,0,student,second).andExpect(status().is4xxClientError());assertEquals(0,enrollmentCount(target));
-        enroll(manager,target,0,student,student).andExpect(status().isBadRequest());assertEquals(0,enrollmentCount(target));
-        enroll(manager,target,0).andExpect(status().isBadRequest());
-        enroll(manager,target,0,student).andExpect(status().isOk());
-        enroll(manager,target,0,second).andExpect(status().isConflict());
-        enroll(manager,target,version(target),second).andExpect(status().is4xxClientError());
-        assertEquals(1,enrollmentCount(target));
-        String other=createClass();enroll(manager,other,0,student).andExpect(status().is4xxClientError());assertEquals(0,enrollmentCount(other));
-    }
+    @Test
+    @Transactional
+    void assignedManagerSeesTheClassRosterAndOnlyItsPublishedScoresAndAttendance() throws Exception {
+        UUID classId=UUID.fromString(createClass()), otherClassId=UUID.fromString(createClass());
+        User learner=account("STUDENT"), outsider=account("STUDENT"), otherManager=account("MANAGER");
+        UUID fixedCourse=UUID.fromString("64000000-0000-0000-0000-000000000001");
+        jdbc.update("""
+                UPDATE training_classes SET course_id=?,plan_fixed=TRUE,status='ACTIVE',plan_year=2027,
+                    weekdays='1',start_time=TIME '08:00',end_time=TIME '10:00',classroom_id=? WHERE id=?
+                """,fixedCourse,room,classId);
+        jdbc.update("UPDATE training_classes SET status='COMPLETED' WHERE id=?",otherClassId);
+        jdbc.update("INSERT INTO student_profiles(user_id,address) VALUES (?,?)",learner.id,"Hà Nội");
+        UUID enrollment=UUID.randomUUID(), otherEnrollment=UUID.randomUUID();
+        jdbc.update("INSERT INTO training_enrollments(id,class_id,student_id,status) VALUES (?,?,?,'ACTIVE')",enrollment,classId,learner.id);
+        jdbc.update("INSERT INTO training_enrollments(id,class_id,student_id,status) VALUES (?,?,?,'ACTIVE')",otherEnrollment,otherClassId,learner.id);
+        var yesterday=OffsetDateTime.now().minusDays(1);
+        jdbc.update("INSERT INTO training_grades(id,enrollment_id,title,score,published_at) VALUES (?,?,?,0,?)",
+                UUID.randomUUID(),enrollment,"Điểm kiểm tra lần 1",yesterday);
+        jdbc.update("INSERT INTO training_grades(id,enrollment_id,title,score) VALUES (?,?,?,8)",
+                UUID.randomUUID(),enrollment,"Điểm kiểm tra lần 2");
+        jdbc.update("INSERT INTO training_grades(id,enrollment_id,title,score,published_at) VALUES (?,?,?,9,?)",
+                UUID.randomUUID(),otherEnrollment,"Điểm kiểm tra cuối kỳ",yesterday);
+        UUID marked=UUID.randomUUID(), upcoming=UUID.randomUUID(), otherSession=UUID.randomUUID();
+        jdbc.update("INSERT INTO training_sessions(id,class_id,title,starts_at,ends_at,attendance_finalized) VALUES (?,?,?,?,?,TRUE)",
+                marked,classId,"Buổi đã học",yesterday,yesterday.plusHours(1));
+        jdbc.update("INSERT INTO training_sessions(id,class_id,title,starts_at,ends_at) VALUES (?,?,?,?,?)",
+                upcoming,classId,"Buổi sắp tới",yesterday.plusDays(2),yesterday.plusDays(2).plusHours(1));
+        jdbc.update("INSERT INTO training_sessions(id,class_id,title,starts_at,ends_at) VALUES (?,?,?,?,?)",
+                otherSession,otherClassId,"Buổi lớp khác",yesterday,yesterday.plusHours(1));
+        jdbc.update("INSERT INTO training_attendance(id,session_id,student_id,status) VALUES (?,?,?,'PRESENT')",
+                UUID.randomUUID(),marked,learner.id);
+        jdbc.update("INSERT INTO training_attendance(id,session_id,student_id,status) VALUES (?,?,?,'ABSENT')",
+                UUID.randomUUID(),otherSession,learner.id);
 
-    @Test void anInvalidStudentRollsBackTheWholeEnrollmentBatch()throws Exception {
-        String target=createClass();User foreign=managedStudent(otherManager);
-        enroll(manager,target,0,student,foreign).andExpect(status().is4xxClientError());assertEquals(0,enrollmentCount(target));
-        assertTrue(eligible(target).contains(student.id));
-        jdbc.update("UPDATE training_classes SET status='COMPLETED' WHERE id=?",UUID.fromString(target));
-        enroll(manager,target,0,student).andExpect(status().isConflict());assertEquals(0,enrollmentCount(target));
-    }
-
-    @Test void simultaneousEnrollmentsCannotExceedCapacity()throws Exception {
-        var input=classInput();input.put("capacity",1);String target=createClass(input);User second=paidStudent(manager);
-        List<Integer> statuses=race(()->enroll(manager,target,0,student).andReturn().getResponse().getStatus(),()->enroll(manager,target,0,second).andReturn().getResponse().getStatus());
-        assertEquals(1,statuses.stream().filter(s->s==200).count());assertTrue(statuses.stream().allMatch(s->s==200||s==409));assertEquals(1,enrollmentCount(target));
-    }
-
-    @Test void simultaneousEnrollmentsCannotPlaceOneStudentInTwoClasses()throws Exception {
-        String first=createClass(),second=createClass();
-        List<Integer> statuses=race(()->enroll(manager,first,0,student).andReturn().getResponse().getStatus(),()->enroll(manager,second,0,student).andReturn().getResponse().getStatus());
-        assertEquals(1,statuses.stream().filter(s->s==200).count());assertTrue(statuses.stream().allMatch(s->s==200||s==400||s==409));assertEquals(1,enrollmentCount(first)+enrollmentCount(second));
+        mvc.perform(get(path("ListClass",null)).param("status","ACTIVE").with(user(manager.email).roles("MANAGER")))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.items[?(@.id == '"+classId+"')]").isNotEmpty())
+                .andExpect(jsonPath("$.items[?(@.id == '"+otherClassId+"')]").isEmpty());
+        read(manager,"ClassDetail",classId.toString()).andExpect(status().isOk())
+                .andExpect(jsonPath("$.record.lecturerName").value(lecturer.fullName))
+                .andExpect(jsonPath("$.related.students[0].studentId").value(learner.id.intValue()));
+        User graded=account("STUDENT");UUID gradedEnrollment=UUID.randomUUID();
+        jdbc.update("INSERT INTO training_enrollments(id,class_id,student_id,status) VALUES (?,?,?,'ACTIVE')",gradedEnrollment,classId,graded.id);
+        jdbc.update("INSERT INTO training_attendance(id,session_id,student_id,status) VALUES (?,?,?,'ABSENT')",UUID.randomUUID(),marked,graded.id);
+        for(var score:List.of(Map.entry("Điểm kiểm tra lần 1",6),Map.entry("Điểm kiểm tra lần 2",7),Map.entry("Điểm kiểm tra cuối kỳ",8)))
+            jdbc.update("INSERT INTO training_grades(id,enrollment_id,title,score,published_at) VALUES (?,?,?,?,?)",
+                    UUID.randomUUID(),gradedEnrollment,score.getKey(),score.getValue(),yesterday);
+        String learnerRow="$.related.students[?(@.studentId == "+learner.id+")]",gradedRow="$.related.students[?(@.studentId == "+graded.id+")]";
+        // Class management keeps a plain roster; attendance and scores are on the separate tracking screen.
+        read(manager,"ClassDetail",classId.toString()).andExpect(status().isOk())
+                .andExpect(jsonPath("$.related.students.length()").value(2))
+                .andExpect(jsonPath("$.related.students[0].totalScore").doesNotExist());
+        mvc.perform(get(path("ListClassProgress",null)).param("status","ACTIVE").with(user(manager.email).roles("MANAGER")))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.items[?(@.id == '"+classId+"')]").isNotEmpty())
+                .andExpect(jsonPath("$.canWrite").value(false));
+        read(lecturer,"ClassProgressDetail",classId.toString()).andExpect(status().isForbidden());
+        read(manager,"ClassProgressDetail",classId.toString()).andExpect(status().isOk())
+                .andExpect(jsonPath("$.canWrite").value(false))
+                .andExpect(jsonPath("$.related.students.length()").value(2))
+                .andExpect(jsonPath(learnerRow+".totalSessions").value(2))
+                .andExpect(jsonPath(learnerRow+".finalizedSessions").value(1))
+                .andExpect(jsonPath(learnerRow+".attendedSessions").value(1))
+                .andExpect(jsonPath(learnerRow+".absentSessions").value(0))
+                .andExpect(jsonPath(learnerRow+".attendanceRate").value(100.0))
+                .andExpect(jsonPath(learnerRow+".firstTestScore").value(0.0))
+                // Unpublished scores and scores from the learner's other class stay hidden.
+                .andExpect(jsonPath(learnerRow+".secondTestScore").value(org.hamcrest.Matchers.contains((Object)null)))
+                .andExpect(jsonPath(learnerRow+".finalTestScore").value(org.hamcrest.Matchers.contains((Object)null)))
+                .andExpect(jsonPath(learnerRow+".totalScore").value(org.hamcrest.Matchers.contains((Object)null)))
+                .andExpect(jsonPath(gradedRow+".attendedSessions").value(0))
+                .andExpect(jsonPath(gradedRow+".absentSessions").value(1))
+                .andExpect(jsonPath(gradedRow+".attendanceRate").value(0.0))
+                .andExpect(jsonPath(gradedRow+".finalTestScore").value(8.0))
+                .andExpect(jsonPath(gradedRow+".totalScore").value(7.1));
+        read(otherManager,"ClassDetail",classId.toString()).andExpect(status().isOk())
+                .andExpect(jsonPath("$.related.students").isEmpty());
+        String endpoint="/api/workspace/classes/"+classId+"/students/";
+        mvc.perform(get(endpoint+learner.id).with(user(manager.email).roles("MANAGER")))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.record.address").value("Hà Nội"))
+                .andExpect(jsonPath("$.classRecord.lecturerName").value(lecturer.fullName))
+                .andExpect(jsonPath("$.grades.length()").value(1)).andExpect(jsonPath("$.grades[0].score").value(0))
+                .andExpect(jsonPath("$.grades[0].weight").value(30))
+                .andExpect(jsonPath("$.attendance.length()").value(2))
+                .andExpect(jsonPath("$.attendance[0].status").value("PRESENT"))
+                .andExpect(jsonPath("$.attendance[1].id").value(upcoming.toString()))
+                .andExpect(jsonPath("$.attendance[1].status").isEmpty())
+                .andExpect(jsonPath("$.academicDetails.attendedSessions").value(1));
+        mvc.perform(get(endpoint+outsider.id).with(user(manager.email).roles("MANAGER"))).andExpect(status().isNotFound());
+        mvc.perform(get(endpoint+learner.id).with(user(otherManager.email).roles("MANAGER"))).andExpect(status().isNotFound());
+        mvc.perform(get(endpoint+learner.id).with(user(lecturer.email).roles("LECTURER"))).andExpect(status().isForbidden());
+        jdbc.update("DELETE FROM role_function WHERE role_id=6 AND function_code='ClassProgressDetail'");
+        mvc.perform(get(endpoint+learner.id).with(user(manager.email).roles("MANAGER"))).andExpect(status().isForbidden());
+        jdbc.update("INSERT INTO role_function(role_id,function_code) VALUES (6,'ClassProgressDetail')");
+        mvc.perform(get(endpoint+learner.id).with(user(manager.email).roles("MANAGER"))).andExpect(status().isOk());
+        jdbc.update("DELETE FROM role_function WHERE role_id=6 AND function_code='StudentProfileDetail'");
+        mvc.perform(get(endpoint+learner.id).with(user(manager.email).roles("MANAGER"))).andExpect(status().isForbidden());
     }
 
     @Test void sessionsRespectClassDatesAndRoomTeacherConflicts()throws Exception {
@@ -139,35 +202,5 @@ class ClassManagementIntegrationTest {
         write(admin,"EditClass",target,edit).andExpect(status().isBadRequest());
         jdbc.update("UPDATE training_classes SET status='CANCELLED' WHERE id=?",UUID.fromString(target));
         write(admin,"TimeTable_EditSession",null,session(target)).andExpect(status().isConflict());
-    }
-
-    @Test void aPaidLegacyContractWithoutAClassStillAllowsManualPlacement()throws Exception {
-        String target=createClass();User learner=managedStudent(manager);UUID contract=UUID.randomUUID();User accountant=account("ACCOUNTANT");
-        jdbc.update("INSERT INTO training_contracts(id,code,student_id,course_id,manager_id,accountant_id,starts_on,status,tuition_due,handed_over_at) VALUES (?,?,?,?,?,?,'2027-01-04','SIGNED',0,CURRENT_TIMESTAMP)",contract,contract.toString(),learner.id,course,manager.id,accountant.id);
-        assertFalse(eligible(target).contains(learner.id));
-        write(accountant,"TuitionDetail",contract+"/actions/activate-zero",values("version",0,"changeNote","Xác nhận miễn học phí")).andExpect(status().isOk());
-        assertEquals(0,jdbc.queryForObject("SELECT COUNT(*) FROM training_enrollments WHERE student_id=?",Integer.class,learner.id));
-        assertTrue(eligible(target).contains(learner.id));enroll(manager,target,0,learner).andExpect(status().isOk());
-        assertEquals(1,jdbc.queryForObject("SELECT COUNT(*) FROM training_enrollments WHERE student_id=? AND class_id=? AND contract_id=?",Integer.class,learner.id,UUID.fromString(target),contract));
-        assertEquals(1,jdbc.queryForObject("SELECT COUNT(*) FROM training_classes WHERE course_id=?",Integer.class,course));
-    }
-
-    @Test void onlyConfirmedFullTuitionForTheSameCourseQualifiesAndIsRecheckedOnSave()throws Exception {
-        String target=createClass();User unpaid=managedStudent(manager),partial=managedStudent(manager),wrongCourse=managedStudent(manager),pending=managedStudent(manager);
-        paidContract(unpaid,manager,course,0);paidContract(partial,manager,course,500);paidContract(wrongCourse,manager,course(manager),1000);
-        UUID pendingContract=paidContract(pending,manager,course,1000);
-        jdbc.update("UPDATE financial_transactions SET status='PENDING' WHERE contract_id=?",pendingContract);
-        assertEquals(Set.of(student.id),eligible(target));
-        for(User invalid:List.of(unpaid,partial,wrongCourse,pending))enroll(manager,target,0,invalid).andExpect(status().is4xxClientError());
-        jdbc.update("UPDATE financial_transactions SET status='MISMATCH' WHERE contract_id IN (SELECT id FROM training_contracts WHERE student_id=?)",student.id);
-        enroll(manager,target,0,student).andExpect(status().is4xxClientError());assertEquals(0,enrollmentCount(target));
-    }
-
-    private <T> List<T> race(Callable<T> first,Callable<T> second)throws Exception {
-        var executor=Executors.newFixedThreadPool(2);var ready=new CountDownLatch(2);var start=new CountDownLatch(1);
-        try {
-            List<Future<T>> results=new ArrayList<>();for(Callable<T> operation:List.of(first,second))results.add(executor.submit(()->{ready.countDown();assertTrue(start.await(10,TimeUnit.SECONDS));return operation.call();}));
-            assertTrue(ready.await(10,TimeUnit.SECONDS));start.countDown();return List.of(results.get(0).get(30,TimeUnit.SECONDS),results.get(1).get(30,TimeUnit.SECONDS));
-        } finally {executor.shutdownNow();}
     }
 }

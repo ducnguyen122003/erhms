@@ -35,6 +35,7 @@ import static org.springframework.security.test.web.servlet.request.SecurityMock
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 
 @SpringBootTest(properties = "spring.datasource.url=jdbc:h2:mem:erhms_dashboard_test;MODE=PostgreSQL;DB_CLOSE_DELAY=-1")
 @AutoConfigureMockMvc
@@ -55,7 +56,7 @@ class DashboardIntegrationTest {
     @Autowired JdbcTemplate jdbc;
 
     @ParameterizedTest
-    @CsvSource({"ADMIN,admin", "LECTURER,lecturer", "STUDENT,student", "ACCOUNTANT,accountant",
+    @CsvSource({"ADMIN,admin", "LECTURER,lecturer", "STUDENT,student",
             "IT_SUPPORT,it-support", "MANAGER,manager", "HR,hr"})
     void loginReturnsOnlyTheUsersOwnDashboard(String role, String slug) throws Exception {
         User account = account(role);
@@ -70,7 +71,7 @@ class DashboardIntegrationTest {
         assertContract(dashboard);
         assertEquals(role, dashboard(session, "/api/dashboard/" + slug).path("role").asText());
         for (String other : ROLES) {
-            if (!role.equals(other)) {
+            if (!role.equals(other) && !other.equals("ACCOUNTANT")) {
                 mvc.perform(get("/api/dashboard/" + slug(other)).session(session))
                         .andExpect(status().isForbidden());
             }
@@ -248,7 +249,6 @@ class DashboardIntegrationTest {
         JsonNode studentDashboard = dashboard(login(student.email), "/api/dashboard");
         assertStat(studentDashboard, "attendance", 100);
         assertStat(studentDashboard, "grade", 8);
-        assertStat(studentDashboard, "tuition", 600_000);
         assertStat(studentDashboard, "equipment", 1);
         String studentPanels = studentDashboard.path("panels").toString();
         assertTrue(studentPanels.contains("Own upcoming lesson"));
@@ -262,45 +262,6 @@ class DashboardIntegrationTest {
         JsonNode otherDashboard = dashboard(login(otherStudent.email), "/api/dashboard");
         assertStat(otherDashboard, "attendance", 0);
         assertStat(otherDashboard, "grade", 2);
-        assertStat(otherDashboard, "tuition", 3_400_000);
-    }
-
-    @Test
-    void studentAmountDueIncludesOnlyUnpaidTuitionAndDepositOnEffectiveContracts() throws Exception {
-        User student = account("STUDENT");
-        MockHttpSession session = login(student.email);
-        UUID partial = contract("DUE-PARTIAL", student, "ACTIVE", 1_000, 200);
-        transaction(partial, "TUITION", 600, "CONFIRMED");
-        transaction(partial, "DEPOSIT", 50, "CONFIRMED");
-        transaction(partial, "TUITION", 400, "PENDING");
-        transaction(partial, "DEPOSIT", 150, "PENDING");
-        transaction(partial, "TUITION", 400, "MISMATCH");
-        transaction(partial, "DEPOSIT", 150, "MISMATCH");
-        for (String state : List.of("DRAFT", "CANCELLED", "COMPLETED")) {
-            contract("DUE-" + state, student, state, 9_000, 900);
-        }
-        JsonNode initial = dashboard(session, "/api/dashboard/student");
-        assertStat(initial, "tuition", 550);
-        for (JsonNode stat : initial.path("stats")) {
-            if ("tuition".equals(stat.path("key").asText())) {
-                assertEquals("Số tiền phải nộp", stat.path("label").asText());
-            }
-        }
-
-        UUID tuitionOverpaid = contract("DUE-TUITION-OVERPAID", student, "SIGNED", 1_000, 200);
-        transaction(tuitionOverpaid, "TUITION", 1_100, "CONFIRMED");
-        UUID depositOverpaid = contract("DUE-DEPOSIT-OVERPAID", student, "ACTIVE", 1_000, 200);
-        transaction(depositOverpaid, "DEPOSIT", 300, "CONFIRMED");
-        UUID fullyOverpaid = contract("DUE-FULLY-OVERPAID", student, "ACTIVE", 1_000, 200);
-        transaction(fullyOverpaid, "TUITION", 5_000, "CONFIRMED");
-        transaction(fullyOverpaid, "DEPOSIT", 1_000, "CONFIRMED");
-        assertStat(dashboard(session, "/api/dashboard/student"), "tuition", 1_750);
-
-        transaction(partial, "TUITION", 400, "CONFIRMED");
-        transaction(partial, "DEPOSIT", 150, "CONFIRMED");
-        transaction(tuitionOverpaid, "DEPOSIT", 200, "CONFIRMED");
-        transaction(depositOverpaid, "TUITION", 1_000, "CONFIRMED");
-        assertStat(dashboard(session, "/api/dashboard/student"), "tuition", 0);
     }
 
     @Test
@@ -315,7 +276,7 @@ class DashboardIntegrationTest {
         assertStat(dashboard, "accounts", jdbc.queryForObject("SELECT COUNT(*) FROM m_user", Long.class));
         assertStat(dashboard, "enabled", jdbc.queryForObject(
                 "SELECT COUNT(*) FROM m_user WHERE account_enabled = TRUE AND account_locked = FALSE", Long.class));
-        assertStat(dashboard, "roles", 7);
+        assertStat(dashboard, "roles", 6);
         assertStat(dashboard, "locked", 1);
         long activeAccountsInChart = 0;
         for (JsonNode point : dashboard.path("chart").path("points")) activeAccountsInChart += point.path("value").asLong();
@@ -324,34 +285,10 @@ class DashboardIntegrationTest {
     }
 
     @Test
-    void accountantTotalsUseConfirmedPaymentsAndOutstandingOperationalRecords() throws Exception {
+    void retiredAccountantCannotStartASession() throws Exception {
         User accountant = account("ACCOUNTANT");
-        User student = account("STUDENT");
-        UUID active = contract("FINANCE-ACTIVE", student, "ACTIVE", 1_000_000, 200_000);
-        contract("FINANCE-DRAFT", student, "DRAFT", 9_000_000, 0);
-        contract("FINANCE-CANCELLED", student, "CANCELLED", 9_000_000, 0);
-        transaction(active, "TUITION", 600_000, "CONFIRMED");
-        transaction(active, "TUITION", 500_000, "PENDING");
-        transaction(active, "TUITION", 100_000, "MISMATCH");
-        insert("financial_transactions", "contract_id", active, "kind", "TUITION", "amount", 100_000,
-                "status", "CONFIRMED", "created_at", OffsetDateTime.now(ZoneId.of("Asia/Ho_Chi_Minh")).minusMonths(1));
-        transaction(active, "DEPOSIT", 200_000, "CONFIRMED");
-        transaction(active, "REFUND", 50_000, "CONFIRMED");
-        transaction(active, "DEPOSIT", 900_000, "PENDING");
-        UUID asset = insert("equipment_assets", "code", "DAMAGED-ASSET", "name", "Damaged equipment",
-                "status", "MAINTENANCE");
-        jdbc.update("UPDATE training_contracts SET accountant_id=?,handed_over_at=CURRENT_TIMESTAMP WHERE id=?",accountant.id,active);
-        UUID loan=insert("equipment_loans","asset_id",asset,"student_id",student.id,"contract_id",active);
-        insert("equipment_incidents", "asset_id", asset, "reported_by", accountant.id,
-                "description", "Unpaid damage", "status", "OPEN", "compensation_due", 30_000,"loan_id",loan);
-        insert("equipment_incidents", "asset_id", asset, "reported_by", accountant.id,
-                "description", "Resolved damage", "status", "RESOLVED", "compensation_due", 40_000,"loan_id",loan);
-
-        JsonNode dashboard = dashboard(login(accountant.email), "/api/dashboard");
-        assertStat(dashboard, "tuition", 600_000);
-        assertStat(dashboard, "deposits", 150_000);
-        assertStat(dashboard, "receivables", 300_000);
-        assertStat(dashboard, "compensation", 30_000);
+        mvc.perform(post("/api/auth/login").with(csrf()).param("username",accountant.email).param("password",PASSWORD))
+                .andExpect(status().isForbidden()).andExpect(jsonPath("$.code").value("INVALID_ROLE"));
     }
 
     @Test
@@ -377,7 +314,6 @@ class DashboardIntegrationTest {
         assertStat(dashboard, "registrations", 2);
         assertStat(dashboard, "consulting", 2);
         assertStat(dashboard, "contacted", 1);
-        assertStat(dashboard, "contracted", 0);
         String registrationRows = dashboard.path("panels").toString();
         assertTrue(registrationRows.contains("Current registration one"));
         assertTrue(registrationRows.contains("Current registration two"));
@@ -469,6 +405,40 @@ class DashboardIntegrationTest {
     private UUID datedClass(String code, User lecturer, LocalDate startsOn, String status) {
         return insert("training_classes", "code", code, "name", code + " name", "lecturer_id", lecturer.id,
                 "starts_on", startsOn, "status", status, "total_sessions", 4);
+    }
+
+    @Test
+    void managerDashboardShowsOnlyActiveClassesAndTheirLearners() throws Exception {
+        User manager=account("MANAGER"), otherManager=account("MANAGER","other");
+        User lecturer=account("LECTURER"), student=account("STUDENT");
+        var today=LocalDate.now(ZoneId.of("Asia/Ho_Chi_Minh"));
+        UUID active=datedClass("MANAGER-ACTIVE",lecturer,today.minusDays(2),"ACTIVE");
+        UUID activeEmpty=datedClass("MANAGER-EMPTY",lecturer,today.minusDays(1),"ACTIVE");
+        UUID upcoming=datedClass("MANAGER-UPCOMING",lecturer,today.plusDays(2),"PLANNED");
+        UUID outside=datedClass("OTHER-MANAGER-ACTIVE",lecturer,today.minusDays(1),"ACTIVE");
+        jdbc.update("UPDATE training_classes SET manager_id=? WHERE id IN (?,?,?)",manager.id,active,activeEmpty,upcoming);
+        jdbc.update("UPDATE training_classes SET manager_id=? WHERE id=?",otherManager.id,outside);
+        enrollment(active,student);
+        enrollment(upcoming,account("STUDENT","upcoming"));
+        enrollment(outside,account("STUDENT","outside"));
+
+        var dashboard=dashboard(login(manager.email),"/api/dashboard/manager");
+        assertStat(dashboard,"classes",2);
+        assertStat(dashboard,"students",1);
+        assertEquals(2,dashboard.path("stats").size());
+        assertTrue(dashboard.path("tasks").isEmpty());
+        assertTrue(dashboard.path("highlights").isEmpty());
+        assertFalse(dashboard.has("chart"));
+        assertEquals(1,dashboard.path("panels").size());
+        var panel=dashboard.path("panels").get(0);
+        assertEquals("classes",panel.path("key").asText());
+        assertEquals(2,panel.path("rows").size());
+        for(var row:panel.path("rows")) {
+            boolean populated=active.toString().equals(row.path("id").asText());
+            assertTrue(populated||activeEmpty.toString().equals(row.path("id").asText()));
+            assertEquals(lecturer.fullName,row.path("cells").get(2).asText());
+            assertEquals(populated?"1":"0",row.path("cells").get(3).asText());
+        }
     }
 
     private UUID trainingClass(String code, User lecturer) {
@@ -580,7 +550,9 @@ class DashboardIntegrationTest {
             assertTrue(panel.path("rows").isArray());
             for (JsonNode row : panel.path("rows")) assertTrue(row.path("cells").isArray());
         }
-        assertTrue(dashboard.path("chart").isObject());
-        assertTrue(dashboard.path("chart").path("points").isArray());
+        if (!dashboard.path("role").asText().equals("MANAGER")) {
+            assertTrue(dashboard.path("chart").isObject());
+            assertTrue(dashboard.path("chart").path("points").isArray());
+        }
     }
 }

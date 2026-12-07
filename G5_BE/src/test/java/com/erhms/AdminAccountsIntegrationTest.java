@@ -57,8 +57,8 @@ class AdminAccountsIntegrationTest {
     @BeforeEach
     void setup() {
         unique = UUID.randomUUID().toString();
-        administrator = seed("admin-" + unique + "@accounts.test", "Quản trị viên", Role.ADMIN);
-        target = seed("target-" + unique + "@accounts.test", "Nguyễn Văn An", Role.STUDENT);
+        administrator = seed("admin-" + unique + "@gmail.com", "Quản trị viên", Role.ADMIN);
+        target = seed("target-" + unique + "@gmail.com", "Nguyễn Văn An", Role.STUDENT);
     }
 
     @Test
@@ -109,16 +109,16 @@ class AdminAccountsIntegrationTest {
     }
 
     @Test
-    void rolesReturnOnlyTheSevenFixedDatabaseIdAndCodePairsInOrder() throws Exception {
+    void rolesExcludeTheRetiredAccountantAndUnsupportedRoles() throws Exception {
         var extra = new Role("UNSUPPORTED_" + unique.substring(0, 12), "Vai trò ngoài danh sách");
         extra = roles.saveAndFlush(extra);
         try {
             var result = mvc.perform(get("/api/admin/roles").with(user(administrator.email).roles("ADMIN")))
-                    .andExpect(status().isOk()).andExpect(jsonPath("$.length()").value(7)).andReturn();
+                    .andExpect(status().isOk()).andExpect(jsonPath("$.length()").value(6)).andReturn();
             JsonNode found = body(result.getResponse().getContentAsString(StandardCharsets.UTF_8));
-            String[] codes = {Role.ADMIN, Role.LECTURER, Role.STUDENT, Role.ACCOUNTANT, Role.IT_SUPPORT, Role.MANAGER, Role.HR};
+            String[] codes = {Role.ADMIN, Role.LECTURER, Role.STUDENT, Role.IT_SUPPORT, Role.MANAGER, Role.HR};
             for (int index = 0; index < codes.length; index++) {
-                assertEquals(index + 1, found.get(index).get("id").asLong());
+                assertEquals(List.of(1L, 2L, 3L, 5L, 6L, 7L).get(index), found.get(index).get("id").asLong());
                 assertEquals(codes[index], found.get(index).get("code").asText());
                 assertFalse(found.get(index).get("name").asText().isBlank());
             }
@@ -130,10 +130,10 @@ class AdminAccountsIntegrationTest {
     @Test
     void createsAnAccountWithNormalizedFieldsAndTheSuppliedBcryptPasswordWithoutExposingSecrets() throws Exception {
         var payload = input();
-        payload.put("email", "  Created-" + unique.toUpperCase(Locale.ROOT) + "@ACCOUNTS.TEST  ");
+        payload.put("email", "  Created-" + unique.toUpperCase(Locale.ROOT) + "@GMAIL.COM  ");
         payload.put("fullName", "  Lê Thị Hương  ");
         payload.put("phone", " +84 (912) 345-678 ");
-        payload.put("roleId", 4);
+        payload.put("roleId", 5);
         payload.put("id", target.id);
         payload.put("password", "ChosenPassword@2026");
         payload.put("confirmPassword", "ChosenPassword@2026");
@@ -141,10 +141,10 @@ class AdminAccountsIntegrationTest {
         payload.put("accountEnabled", false);
         payload.put("accountLocked", true);
         var response = createAs(administrator, payload).andExpect(status().isCreated())
-                .andExpect(jsonPath("$.email").value("created-" + unique + "@accounts.test"))
+                .andExpect(jsonPath("$.email").value("created-" + unique + "@gmail.com"))
                 .andExpect(jsonPath("$.fullName").value("Lê Thị Hương"))
                 .andExpect(jsonPath("$.phone").value("+84912345678"))
-                .andExpect(jsonPath("$.roleId").value(4)).andExpect(jsonPath("$.role").value(Role.ACCOUNTANT))
+                .andExpect(jsonPath("$.roleId").value(5)).andExpect(jsonPath("$.role").value(Role.IT_SUPPORT))
                 .andExpect(jsonPath("$.accountEnabled").value(true)).andExpect(jsonPath("$.accountLocked").value(false))
                 .andExpect(jsonPath("$.password").doesNotHaveJsonPath())
                 .andExpect(jsonPath("$.confirmPassword").doesNotHaveJsonPath())
@@ -163,7 +163,7 @@ class AdminAccountsIntegrationTest {
         assertEquals("AdminAccountInput[REDACTED]", dto.toString());
         assertFalse(json.writeValueAsString(dto).contains("ChosenPassword@2026"));
         var second = input();
-        second.put("email", "second-" + unique + "@accounts.test");
+        second.put("email", "second-" + unique + "@gmail.com");
         createAs(administrator, second).andExpect(status().isCreated());
         assertNotEquals(created.passwordHash, users.findByEmail(second.get("email").toString()).orElseThrow().passwordHash);
     }
@@ -175,7 +175,7 @@ class AdminAccountsIntegrationTest {
         users.saveAndFlush(target);
         String originalHash = target.passwordHash;
         var payload = input();
-        payload.put("email", "updated-" + unique + "@accounts.test");
+        payload.put("email", "updated-" + unique + "@gmail.com");
         payload.put("roleId", 2);
         payload.put("passwordHash", "attacker-hash");
         payload.remove("password");
@@ -212,7 +212,7 @@ class AdminAccountsIntegrationTest {
     @Test
     void normalizedNewAccountsCanLogInWithTrimmedMixedCaseEmail() throws Exception {
         var payload = input();
-        payload.put("email", "  Created-" + unique.toUpperCase(Locale.ROOT) + "@ACCOUNTS.TEST  ");
+        payload.put("email", "  Created-" + unique.toUpperCase(Locale.ROOT) + "@GMAIL.COM  ");
         payload.put("roleId", 7);
         var response = createAs(administrator, payload).andExpect(status().isCreated()).andReturn();
         long id = body(response.getResponse().getContentAsString(StandardCharsets.UTF_8)).get("id").asLong();
@@ -286,7 +286,7 @@ class AdminAccountsIntegrationTest {
             createAs(administrator, payload).andExpect(status().isBadRequest()).andExpect(jsonPath("$.fields.roleId").exists());
             editAs(administrator, target.id, payload).andExpect(status().isBadRequest());
             mvc.perform(get("/api/admin/roles").with(user(administrator.email).roles("ADMIN")))
-                    .andExpect(status().isOk()).andExpect(jsonPath("$.length()").value(6));
+                    .andExpect(status().isOk()).andExpect(jsonPath("$.length()").value(5));
         } finally {
             role.code = originalCode;
             roles.saveAndFlush(role);
@@ -320,8 +320,8 @@ class AdminAccountsIntegrationTest {
 
     @Test
     void pagesInStableDescendingIdOrderAndFiltersByRole() throws Exception {
-        var second = seed("second-" + unique + "@accounts.test", "Page " + unique, Role.STUDENT);
-        var third = seed("third-" + unique + "@accounts.test", "Page " + unique, Role.HR);
+        var second = seed("second-" + unique + "@gmail.com", "Page " + unique, Role.STUDENT);
+        var third = seed("third-" + unique + "@gmail.com", "Page " + unique, Role.HR);
         target.fullName = "Page " + unique;
         users.saveAndFlush(target);
         mvc.perform(get(API).param("q", "Page " + unique).param("size", "2")
@@ -382,7 +382,7 @@ class AdminAccountsIntegrationTest {
         assertFalse(users.existsByEmailIgnoreCase(input().get("email").toString()));
         // Eight supplementary Unicode characters count as eight characters, not sixteen UTF-16 units.
         var unicode = input();
-        unicode.put("email", "unicode-" + unique + "@accounts.test");
+        unicode.put("email", "unicode-" + unique + "@gmail.com");
         unicode.put("password", "😀".repeat(8));
         unicode.put("confirmPassword", "😀".repeat(8));
         createAs(administrator, unicode).andExpect(status().isCreated());
@@ -737,54 +737,189 @@ class AdminAccountsIntegrationTest {
     }
 
     @Test
-    void everyBusinessReferencePreventsDeletionAndPreservesTheAccountAndRelatedRow() throws Exception {
-        UUID classId = UUID.randomUUID(), sessionId = UUID.randomUUID(), assetId = UUID.randomUUID();
-        UUID requestId = UUID.randomUUID(), consultationId = UUID.randomUUID();
-        jdbc.update("INSERT INTO training_classes(id,code,name,lecturer_id,status) VALUES (?,?,?,?,'ACTIVE')",
-                classId, unique, "Lớp kiểm tra xóa", administrator.id);
-        jdbc.update("INSERT INTO training_sessions(id,class_id,title,starts_at,ends_at) VALUES (?,?,?,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP + INTERVAL '1' HOUR)",
-                sessionId, classId, "Buổi học");
-        jdbc.update("INSERT INTO equipment_assets(id,code,name,status) VALUES (?,?,?,'AVAILABLE')", assetId, unique, "Thiết bị");
-        jdbc.update("""
-                INSERT INTO recruitment_requests(id,created_by,title,quantity,shift,skills,location,needed_by,status,created_at,updated_at)
-                VALUES (?,?,'Yêu cầu',1,'DAY','Kỹ năng','Địa điểm',CURRENT_DATE,'DRAFT',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)
-                """, requestId, administrator.id);
-        jdbc.update("""
-                INSERT INTO consultation_registrations(id,full_name,phone,contact_time,program_name,created_date)
-                VALUES (?,'Người đăng ký','0912345678','any','Điện công nghiệp',CURRENT_TIMESTAMP)
-                """, consultationId);
-        var references = List.of(
-                new RelatedRow("recruitment_requests", """
-                        INSERT INTO recruitment_requests(id,created_by,title,quantity,shift,skills,location,needed_by,status,created_at,updated_at)
-                        VALUES (?,?,'Yêu cầu',1,'DAY','Kỹ năng','Địa điểm',CURRENT_DATE,'DRAFT',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)
-                        """, new Object[]{target.id}),
-                new RelatedRow("request_events", "INSERT INTO request_events(id,actor_id,request_id,action,occurred_at) VALUES (?,?,?,'CREATED',CURRENT_TIMESTAMP)", new Object[]{target.id, requestId}),
-                new RelatedRow("training_classes", "INSERT INTO training_classes(id,lecturer_id,code,name,status) VALUES (?,?,?,'Lớp giảng dạy','ACTIVE')", new Object[]{target.id, "class-" + unique.substring(0, 20)}),
-                new RelatedRow("training_enrollments", "INSERT INTO training_enrollments(id,student_id,class_id,status) VALUES (?,?,?,'ACTIVE')", new Object[]{target.id, classId}),
-                new RelatedRow("training_attendance", "INSERT INTO training_attendance(id,student_id,session_id,status) VALUES (?,?,?,'PRESENT')", new Object[]{target.id, sessionId}),
-                new RelatedRow("training_contracts", "INSERT INTO training_contracts(id,student_id,code,status) VALUES (?,?,?,'ACTIVE')", new Object[]{target.id, "contract-" + unique.substring(0, 20)}),
-                new RelatedRow("equipment_requests", "INSERT INTO equipment_requests(id,requested_by,title,quantity,status) VALUES (?,?,'Yêu cầu thiết bị',1,'NEW')", new Object[]{target.id}),
-                new RelatedRow("equipment_loans", "INSERT INTO equipment_loans(id,student_id,asset_id) VALUES (?,?,?)", new Object[]{target.id, assetId}),
-                new RelatedRow("equipment_incidents", "INSERT INTO equipment_incidents(id,reported_by,asset_id,description,status) VALUES (?,?,?,'Sự cố','OPEN')", new Object[]{target.id, assetId}),
-                new RelatedRow("consultation_followups", "INSERT INTO consultation_followups(id,assigned_to,consultation_id) VALUES (?,?,?)", new Object[]{target.id, consultationId}));
-        for (RelatedRow row : references) {
-            UUID id = UUID.randomUUID();
-            var values = new java.util.ArrayList<Object>();
-            values.add(id);
-            values.addAll(List.of(row.arguments));
-            jdbc.update(row.insert, values.toArray());
-            try {
-                deleteAs(administrator, target.id).andExpect(status().isConflict())
-                        .andExpect(jsonPath("$.message", org.hamcrest.Matchers.containsString("tài khoản đang có dữ liệu liên quan")));
-                assertEquals(1L, jdbc.queryForObject("SELECT COUNT(*) FROM " + row.table + " WHERE id=?", Long.class, id));
-                assertEquals(target.passwordHash, users.findById(target.id).orElseThrow().passwordHash);
-            } finally {
-                jdbc.update("DELETE FROM " + row.table + " WHERE id=?", id);
-            }
+    void deletesAStudentAndTheirRecordsWithoutDeletingSharedRecords() throws Exception {
+        var classmate = seed("classmate-" + unique + "@gmail.com", "Học viên cùng lớp", Role.STUDENT);
+        var lecturer = seed("lecturer-" + unique + "@gmail.com", "Giảng viên", Role.LECTURER);
+        UUID classId = insertRow("INSERT INTO training_classes(id,code,name,lecturer_id,status) VALUES (?,?,?,?,'ACTIVE')",
+                unique, "Lớp kiểm tra xóa", lecturer.id);
+        UUID sessionId = insertRow("""
+                INSERT INTO training_sessions(id,class_id,title,starts_at,ends_at)
+                VALUES (?,?,'Buổi học',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP + INTERVAL '1' HOUR)
+                """, classId);
+        UUID consultationId = insertConsultation("old-" + target.email);
+        UUID emailOnlyConsultation = insertConsultation(target.email.toUpperCase(Locale.ROOT));
+        UUID classmateConsultation = insertConsultation(target.email);
+        UUID followupId = insertRow("""
+                INSERT INTO consultation_followups(id,consultation_id,assigned_to,profile_student_id,status)
+                VALUES (?,?,?,?,'PROFILE_CREATED')
+                """, consultationId, administrator.id, target.id);
+        UUID classmateFollowup = insertRow("""
+                INSERT INTO consultation_followups(id,consultation_id,assigned_to,profile_student_id,status)
+                VALUES (?,?,?,?,'PROFILE_CREATED')
+                """, classmateConsultation, administrator.id, classmate.id);
+        UUID documentFile = insertFile(administrator.id);
+        UUID documentId = insertDocument(consultationId, documentFile, administrator.id);
+        UUID sharedFile = insertFile(administrator.id);
+        UUID sharedDocumentLink = insertDocument(consultationId, sharedFile, administrator.id);
+        UUID classmateDocument = insertDocument(classmateConsultation, sharedFile, administrator.id);
+        UUID contractId = insertRow("""
+                INSERT INTO training_contracts(id,student_id,consultation_id,code,status) VALUES (?,?,?,?,'ACTIVE')
+                """, target.id, consultationId, unique);
+        UUID legacyContract = insertRow("""
+                INSERT INTO training_contracts(id,student_email,applicant_name,code,status) VALUES (?,?,?,?,'DRAFT')
+                """, target.email, target.fullName, "d-" + unique);
+        UUID enrollmentId = insertRow("""
+                INSERT INTO training_enrollments(id,student_id,class_id,contract_id,status) VALUES (?,?,?,?,'ACTIVE')
+                """, target.id, classId, contractId);
+        UUID gradeId = insertRow("INSERT INTO training_grades(id,enrollment_id,title,score) VALUES (?,?,'Kiểm tra',8)", enrollmentId);
+        UUID attendanceId = insertAttendance(sessionId, target.id);
+        UUID classmateEnrollment = insertRow("INSERT INTO training_enrollments(id,student_id,class_id,status) VALUES (?,?,?,'ACTIVE')",
+                classmate.id, classId);
+        UUID classmateAttendance = insertAttendance(sessionId, classmate.id);
+        jdbc.update("INSERT INTO student_profiles(user_id) VALUES (?)", target.id);
+        UUID faceSample = insertFaceSample(target.id, administrator.id);
+        UUID assetId = insertRow("INSERT INTO equipment_assets(id,code,name,status) VALUES (?,?,'Thiết bị hỏng','MAINTENANCE')", unique);
+        UUID loanId = insertRow("INSERT INTO equipment_loans(id,student_id,asset_id,contract_id) VALUES (?,?,?,?)", target.id, assetId, contractId);
+        UUID requestId = insertRow("""
+                INSERT INTO equipment_requests(id,requested_by,student_id,previous_loan_id,title,quantity,status)
+                VALUES (?,?,?,?,'Yêu cầu đổi thiết bị',1,'PREPARING')
+                """, lecturer.id, target.id, loanId);
+        UUID incidentId = insertRow("""
+                INSERT INTO equipment_incidents(id,reported_by,asset_id,loan_id,replacement_request_id,description,status)
+                VALUES (?,?,?,?,?,'Thiết bị hỏng','OPEN')
+                """, administrator.id, assetId, loanId, requestId);
+        UUID assignedAsset = insertRow("INSERT INTO equipment_assets(id,code,name,status) VALUES (?,?,'Thiết bị mượn','ASSIGNED')",
+                "a-" + unique);
+        UUID activeLoan = insertRow("INSERT INTO equipment_loans(id,student_id,asset_id) VALUES (?,?,?)", target.id, assignedAsset);
+        UUID notificationId = insertRow("""
+                INSERT INTO user_notifications(id,recipient_id,sender_id,title,content)
+                VALUES (?,?,?,'Thiết bị','Thông báo')
+                """, target.id, lecturer.id);
+        UUID admissionNotification = insertRow("""
+                INSERT INTO user_notifications(id,recipient_id,title,content,target_screen,target_id)
+                VALUES (?,?,'Hồ sơ','Học viên đã đăng ký','ListAdmissionApplicationDetail',?)
+                """, administrator.id, consultationId.toString());
+
+        deleteAs(administrator, target.id).andExpect(status().isNoContent());
+
+        assertFalse(users.existsById(target.id));
+        assertTrue(users.existsById(classmate.id));
+        assertEquals(0L, jdbc.queryForObject("SELECT COUNT(*) FROM student_profiles WHERE user_id=?", Long.class, target.id));
+        for (var row : Map.ofEntries(
+                Map.entry("consultation_registrations", List.of(consultationId, emailOnlyConsultation)),
+                Map.entry("consultation_followups", List.of(followupId)),
+                Map.entry("admission_profile_documents", List.of(documentId, sharedDocumentLink)),
+                Map.entry("workflow_files", List.of(documentFile)),
+                Map.entry("training_contracts", List.of(contractId, legacyContract)),
+                Map.entry("training_enrollments", List.of(enrollmentId)),
+                Map.entry("training_grades", List.of(gradeId)),
+                Map.entry("training_attendance", List.of(attendanceId)),
+                Map.entry("face_samples", List.of(faceSample)),
+                Map.entry("equipment_loans", List.of(loanId, activeLoan)),
+                Map.entry("equipment_requests", List.of(requestId)),
+                Map.entry("equipment_incidents", List.of(incidentId)),
+                Map.entry("user_notifications", List.of(notificationId, admissionNotification))).entrySet()) {
+            for (UUID id : row.getValue()) assertRowCount(0, row.getKey(), id);
         }
+        assertRowCount(1, "training_classes", classId);
+        assertRowCount(1, "training_sessions", sessionId);
+        assertRowCount(1, "training_enrollments", classmateEnrollment);
+        assertRowCount(1, "training_attendance", classmateAttendance);
+        assertRowCount(1, "consultation_registrations", classmateConsultation);
+        assertRowCount(1, "consultation_followups", classmateFollowup);
+        assertRowCount(1, "admission_profile_documents", classmateDocument);
+        assertRowCount(1, "workflow_files", sharedFile);
+        assertEquals("MAINTENANCE", jdbc.queryForObject("SELECT status FROM equipment_assets WHERE id=?", String.class, assetId));
+        assertEquals("MAINTENANCE", jdbc.queryForObject("SELECT status FROM equipment_assets WHERE id=?", String.class, assignedAsset));
     }
 
-    private record RelatedRow(String table, String insert, Object[] arguments) {}
+    @Test
+    void deletingStaffClearsTheirAssignmentsAndAttributionOnOthersRecords() throws Exception {
+        var lecturer = seed("lecturer-" + unique + "@gmail.com", "Giảng viên", Role.LECTURER);
+        var recruiter = seed("recruiter-" + unique + "@gmail.com", "Tuyển sinh", Role.HR);
+        UUID classId = insertRow("INSERT INTO training_classes(id,code,name,lecturer_id,status) VALUES (?,?,?,?,'ACTIVE')",
+                unique, "Lớp kiểm tra xóa", lecturer.id);
+        UUID enrollmentId = insertRow("INSERT INTO training_enrollments(id,student_id,class_id,status) VALUES (?,?,?,'ACTIVE')",
+                target.id, classId);
+        UUID consultationId = insertConsultation(target.email);
+        UUID followupId = insertRow("""
+                INSERT INTO consultation_followups(id,consultation_id,assigned_to,profile_student_id,status)
+                VALUES (?,?,?,?,'PROFILE_CREATED')
+                """, consultationId, recruiter.id, target.id);
+        UUID documentFile = insertFile(recruiter.id);
+        UUID documentId = insertDocument(consultationId, documentFile, recruiter.id);
+        UUID orphanFile = insertFile(recruiter.id);
+        UUID faceSample = insertFaceSample(target.id, recruiter.id);
+
+        deleteAs(administrator, lecturer.id).andExpect(status().isNoContent());
+        deleteAs(administrator, recruiter.id).andExpect(status().isNoContent());
+
+        assertFalse(users.existsById(lecturer.id));
+        assertFalse(users.existsById(recruiter.id));
+        assertTrue(users.existsById(target.id));
+        assertRowCount(1, "training_enrollments", enrollmentId);
+        assertRowCount(1, "consultation_registrations", consultationId);
+        assertRowCount(0, "workflow_files", orphanFile);
+        assertNull(jdbc.queryForObject("SELECT lecturer_id FROM training_classes WHERE id=?", Long.class, classId));
+        assertNull(jdbc.queryForObject("SELECT assigned_to FROM consultation_followups WHERE id=?", Long.class, followupId));
+        assertNull(jdbc.queryForObject("SELECT submitted_by FROM admission_profile_documents WHERE id=?", Long.class, documentId));
+        assertNull(jdbc.queryForObject("SELECT uploaded_by FROM workflow_files WHERE id=?", Long.class, documentFile));
+        assertNull(jdbc.queryForObject("SELECT created_by FROM face_samples WHERE id=?", Long.class, faceSample));
+
+        var replacementRecruiter = seed("replacement-" + unique + "@gmail.com", "Tuyển sinh mới", Role.HR);
+        mvc.perform(get("/api/workspace/files/" + documentFile).with(user(replacementRecruiter.email).roles("HR")))
+                .andExpect(status().isOk()).andExpect(content().contentType("application/pdf"));
+        mvc.perform(get("/api/workspace/face/students/" + target.id).param("admissionId", consultationId.toString())
+                        .with(user(replacementRecruiter.email).roles("HR")))
+                .andExpect(status().isOk());
+        mvc.perform(get("/api/workspace/files/" + documentFile).with(user(target.email).roles("STUDENT")))
+                .andExpect(status().isNotFound());
+    }
+
+    private UUID insertRow(String sql, Object... values) {
+        UUID id = UUID.randomUUID();
+        Object[] args = new Object[values.length + 1];
+        args[0] = id;
+        System.arraycopy(values, 0, args, 1, values.length);
+        jdbc.update(sql, args);
+        return id;
+    }
+
+    private UUID insertConsultation(String email) {
+        return insertRow("""
+                INSERT INTO consultation_registrations(id,full_name,phone,email,contact_time,program_name,created_date)
+                VALUES (?,'Người đăng ký','0912345678',?,'any','Điện công nghiệp',CURRENT_TIMESTAMP)
+                """, email);
+    }
+
+    private UUID insertFile(long uploader) {
+        byte[] contents = "%PDF-1.7".getBytes(StandardCharsets.UTF_8);
+        return insertRow("""
+                INSERT INTO workflow_files(id,uploaded_by,filename,content_type,file_size,file_data)
+                VALUES (?,?,'document.pdf','application/pdf',?,?)
+                """, uploader, contents.length, contents);
+    }
+
+    private UUID insertDocument(UUID consultation, UUID file, long submitter) {
+        return insertRow("""
+                INSERT INTO admission_profile_documents(id,consultation_id,document_type,file_id,submitted_by)
+                VALUES (?,?,'IDENTITY_CARD',?,?)
+                """, consultation, file, submitter);
+    }
+
+    private UUID insertAttendance(UUID session, long learner) {
+        return insertRow("INSERT INTO training_attendance(id,session_id,student_id,status) VALUES (?,?,?,'PRESENT')",
+                session, learner);
+    }
+
+    private UUID insertFaceSample(long learner, long registrar) {
+        return insertRow("INSERT INTO face_samples(id,user_id,created_by,descriptor,photo,source) VALUES (?,?,?,?,?,'UPLOAD')",
+                learner, registrar, new byte[512], new byte[]{1});
+    }
+
+    private void assertRowCount(long expected, String table, UUID id) {
+        assertEquals(expected, jdbc.queryForObject("SELECT COUNT(*) FROM " + table + " WHERE id=?", Long.class, id), table);
+    }
 
     private void seedRecovery(User account, String code, String token) throws Exception {
         UUID challengeId = UUID.randomUUID();
@@ -816,7 +951,7 @@ class AdminAccountsIntegrationTest {
     }
 
     private Map<String, Object> input() {
-        return new HashMap<>(Map.of("fullName", "Updated Account", "email", "created-" + unique + "@accounts.test",
+        return new HashMap<>(Map.of("fullName", "Updated Account", "email", "created-" + unique + "@gmail.com",
                 "phone", "0912345678", "roleId", 1, "password", PASSWORD, "confirmPassword", PASSWORD));
     }
 

@@ -25,10 +25,6 @@ import org.springframework.transaction.annotation.Transactional;
 @Transactional(readOnly = true)
 public class DashboardService {
     private static final ZoneId ZONE = ZoneId.of("Asia/Ho_Chi_Minh");
-    private static final String PAID_TUITION = "(SELECT COALESCE(SUM(f.amount),0) FROM financial_transactions f WHERE f.contract_id=c.id AND f.kind='TUITION' AND f.status='CONFIRMED')";
-    private static final String OUTSTANDING = "GREATEST(c.tuition_due-" + PAID_TUITION + ",0)";
-    private static final String PAID_DEPOSIT = "(SELECT COALESCE(SUM(f.amount),0) FROM financial_transactions f WHERE f.contract_id=c.id AND f.kind='DEPOSIT' AND f.status='CONFIRMED')";
-    private static final String TOTAL_OUTSTANDING = "(" + OUTSTANDING + "+GREATEST(c.deposit_due-" + PAID_DEPOSIT + ",0))";
     private final DashboardRepository db;
     private final CurrentUser current;
     private final com.erhms.workspace.ScopedDashboards scoped;
@@ -49,7 +45,6 @@ public class DashboardService {
             case ADMIN -> admin(time);
             case LECTURER -> lecturer(user.id, time);
             case STUDENT -> student(user.id, time);
-            case ACCOUNTANT -> scoped.accountant(user);
             case IT_SUPPORT -> support(time);
             case MANAGER -> scoped.manager(user);
             case HR -> scoped.hr(user);
@@ -112,7 +107,6 @@ public class DashboardService {
         var attendance=recorded==0?BigDecimal.ZERO:BigDecimal.valueOf(present*100.0/recorded).setScale(1,RoundingMode.HALF_UP);
         var grade=a("SELECT AVG(g.score) FROM training_grades g JOIN training_enrollments e ON e.id=g.enrollment_id WHERE e.student_id=? AND g.published_at IS NOT NULL AND g.published_at<=? AND g.score IS NOT NULL",id,t.now());
         if (grade != null) grade=grade.setScale(1,RoundingMode.HALF_UP);
-        var amountDue=a("SELECT COALESCE(SUM("+TOTAL_OUTSTANDING+"),0) FROM training_contracts c WHERE c.student_id=? AND c.status IN ('SIGNED','ACTIVE')",id);
         long equipment=n("SELECT COUNT(*) FROM equipment_loans WHERE student_id=? AND returned_at IS NULL AND return_status<>'RETURNED'",id);
         String own="EXISTS (SELECT 1 FROM training_enrollments e WHERE e.class_id=c.id AND e.student_id=? AND e.status='ACTIVE')";
         var schedule=schedule("Lịch học hôm nay & sắp tới","Lịch học được cập nhật theo các lớp của bạn.",own,t,id);
@@ -123,13 +117,13 @@ public class DashboardService {
                 WHERE e.student_id=? AND g.published_at IS NOT NULL AND g.published_at<=? AND g.score IS NOT NULL
                 ORDER BY g.published_at DESC,g.id FETCH FIRST 6 ROWS ONLY
                 """,r->row(r,List.of(s(r,"title"),s(r,"code"),date(r,"published_at"),s(r,"score")),"Đã công bố","green",null),id,t.now());
-        var devices=panel("equipment","Thiết bị của tôi","Thông tin thiết bị đang được bàn giao cho bạn.",List.of("Thiết bị","Mã tài sản","Ngày nhận","Tiền cọc"),
+        var devices=panel("equipment","Thiết bị của tôi","Thông tin thiết bị đang được bàn giao cho bạn.",List.of("Thiết bị","Mã tài sản","Ngày nhận"),
                 """
-                SELECT l.id,a.name,a.code,l.received_at,l.deposit_amount,l.return_status FROM equipment_loans l
+                SELECT l.id,a.name,a.code,l.received_at,l.return_status FROM equipment_loans l
                 JOIN equipment_assets a ON a.id=l.asset_id
                 WHERE l.student_id=? AND l.returned_at IS NULL AND l.return_status<>'RETURNED'
                 ORDER BY l.received_at DESC,l.id FETCH FIRST 6 ROWS ONLY
-                """,r->row(r,List.of(s(r,"name"),s(r,"code"),date(r,"received_at"),money(r,"deposit_amount")),status(s(r,"return_status")),tone(s(r,"return_status")),null),id);
+                """,r->row(r,List.of(s(r,"name"),s(r,"code"),date(r,"received_at")),status(s(r,"return_status")),tone(s(r,"return_status")),null),id);
         long total=n("SELECT COALESCE(SUM(c.total_sessions),0) FROM training_classes c WHERE EXISTS (SELECT 1 FROM training_enrollments e WHERE e.class_id=c.id AND e.student_id=? AND e.status IN ('ACTIVE','COMPLETED')) AND c.status<>'CANCELLED'",id);
         long completed=n("SELECT COUNT(*) FROM training_sessions s JOIN training_classes c ON c.id=s.class_id WHERE s.ends_at<=? AND c.status<>'CANCELLED' AND EXISTS (SELECT 1 FROM training_enrollments e WHERE e.class_id=c.id AND e.student_id=? AND e.status IN ('ACTIVE','COMPLETED'))",t.now(),id);
         long absent=n("SELECT COUNT(*) FROM training_attendance a WHERE a.student_id=? AND a.status='ABSENT' AND EXISTS (SELECT 1 FROM training_sessions s JOIN training_enrollments e ON e.class_id=s.class_id WHERE s.id=a.session_id AND e.student_id=a.student_id)",id);
@@ -137,9 +131,9 @@ public class DashboardService {
         Object end=dates.get(0).get("end_date");
         long upcoming=n("SELECT COUNT(*) FROM training_sessions s JOIN training_classes c ON c.id=s.class_id WHERE c.status<>'CANCELLED' AND s.starts_at>=? AND s.starts_at<? AND "+own,t.day(),t.nextWeek(),id);
         return view(DashboardRole.STUDENT,t,
-                List.of(m("attendance","Chuyên cần",attendance,"%",recorded==0?"Chưa có dữ liệu điểm danh":present+" / "+recorded+" buổi đã điểm danh"),m("grade","Điểm trung bình tạm tính",grade,"/ 10",grade==null?"Chưa có điểm đã công bố":"Từ các đầu điểm đã công bố"),m("tuition","Số tiền phải nộp",amountDue,"đ","Gồm học phí và tiền cọc còn thiếu"),m("equipment","Thiết bị đang giữ",equipment,"","Đã được nhận bàn giao")),
+                List.of(m("attendance","Chuyên cần",attendance,"%",recorded==0?"Chưa có dữ liệu điểm danh":present+" / "+recorded+" buổi đã điểm danh"),m("grade","Điểm trung bình tạm tính",grade,"/ 10",grade==null?"Chưa có điểm đã công bố":"Từ các đầu điểm đã công bố"),m("equipment","Thiết bị đang giữ",equipment,"","Đã được nhận bàn giao")),
                 List.of(m("progress","Tiến độ",total==0?0:Math.min(100,Math.round(completed*100.0/total)),"%",completed+" / "+total+" buổi đã diễn ra"),m("upcoming","Buổi học sắp tới",upcoming,"buổi","Từ hôm nay đến cuối tuần"),m("absent","Vắng học",absent,"buổi","Theo điểm danh đã ghi nhận","amber")),
-                List.of(schedule,grades,devices),List.of(task("tuition","Theo dõi học phí","Hợp đồng còn dư nợ học phí",n("SELECT COUNT(*) FROM training_contracts c WHERE c.student_id=? AND c.status IN ('SIGNED','ACTIVE') AND "+OUTSTANDING+">0",id),"amber"),task("returns","Thiết bị đến hạn trả","Kiểm tra lịch thu hồi",n("SELECT COUNT(*) FROM equipment_loans WHERE student_id=? AND returned_at IS NULL AND return_status<>'RETURNED' AND return_due_at<=?",id,t.nextDay()),"amber")),
+                List.of(schedule,grades,devices),List.of(task("returns","Thiết bị đến hạn trả","Kiểm tra lịch thu hồi",n("SELECT COUNT(*) FROM equipment_loans WHERE student_id=? AND returned_at IS NULL AND return_status<>'RETURNED' AND return_due_at<=?",id,t.nextDay()),"amber")),
                 chart(t,"Lịch học trong tuần","Số buổi học trong các lớp đã xếp.","SELECT COUNT(*) FROM training_sessions s JOIN training_classes c ON c.id=s.class_id WHERE c.status<>'CANCELLED' AND "+own+" AND s.starts_at>=? AND s.starts_at<?",id),new Progress(completed,total,absent,end==null?null:end.toString()));
     }
 
@@ -156,7 +150,7 @@ public class DashboardService {
         var requests=panel("requests","Yêu cầu cấp thiết bị từ giảng viên","Kiểm tra tồn kho, chuẩn bị thiết bị và hẹn bàn giao.",List.of("Yêu cầu / người tạo","Lớp","Số lượng","Ngày tạo"),
                 """
                 SELECT r.id,r.title,u.full_name,c.code,r.quantity,r.status,r.created_at FROM equipment_requests r
-                JOIN m_user u ON u.user_id=r.requested_by LEFT JOIN training_classes c ON c.id=r.class_id
+                LEFT JOIN m_user u ON u.user_id=r.requested_by LEFT JOIN training_classes c ON c.id=r.class_id
                 WHERE r.status IN ('NEW','PREPARING','READY') ORDER BY r.created_at,r.id FETCH FIRST 6 ROWS ONLY
                 """,r->row(r,List.of(s(r,"title")+" · "+s(r,"full_name"),s(r,"code"),s(r,"quantity"),date(r,"created_at")),status(s(r,"status")),tone(s(r,"status")),null));
         var loans=panel("loans","Lịch bàn giao & thu hồi","Các thiết bị đang lưu hành, ưu tiên hạn thu hồi sắp tới.",List.of("Thiết bị","Học viên","Ngày bàn giao","Hạn trả"),

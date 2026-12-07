@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {contractPreparationReturnPath,contractQueueReturnPath,equipmentRequestFolderPath,otherEquipmentPath,screens} from '../src/screens/access.js';
+import {equipmentRequestFolderPath,otherEquipmentPath,screens} from '../src/screens/access.js';
 import {rolesById,dashboardPath} from '../src/roles.js';
 import {breadcrumbHome,breadcrumbLocation,initialBreadcrumbTrail,restoreBreadcrumbTrail,updateBreadcrumbTrail} from '../src/workspaceBreadcrumbs.js';
 
@@ -10,7 +10,7 @@ const grants=role=>[...new Set(Object.values(screens).filter(screen=>!screen.pub
 const paths=trail=>trail.map(item=>item.href);
 const manager=actor('MANAGER'),hr=actor('HR'),admin=actor('ADMIN');
 
-test('all seven roles get their own permitted dashboard and notification ancestors',()=>{
+test('all active roles get their own permitted dashboard and notification ancestors',()=>{
  for(const role of Object.values(rolesById)){
   const user=actor(role),functions=grants(role),target='/screens/ViewNotification/'+record;
   assert.equal(breadcrumbHome(user,functions),dashboardPath(user));
@@ -23,6 +23,15 @@ test('lecturer gradebooks return to the grade entry class list',()=>{
  assert.deepEqual(paths(trail),['/dashboard/lecturer',list,detail]);
  assert.deepEqual(trail.map(item=>item.label),['Dashboard','Nhập điểm','Bảng điểm lớp']);
  assert.deepEqual(paths(updateBreadcrumbTrail(trail,list,teacher,functions)),['/dashboard/lecturer',list]);
+});
+
+test('an enrolled learner page retains its exact class in the breadcrumb',()=>{
+ const target='/screens/ClassLearnerDetail/42?classId='+record;
+ assert.deepEqual(paths(initialBreadcrumbTrail(target,manager,grants('MANAGER'))),
+  ['/dashboard/manager','/screens/ListClassProgress','/screens/ClassProgressDetail/'+record,target]);
+ const invalid='/screens/ClassLearnerDetail/42?classId=12';
+ assert.deepEqual(paths(initialBreadcrumbTrail(invalid,manager,grants('MANAGER'))),
+  ['/dashboard/manager','/screens/ListClassProgress',invalid]);
 });
 
 test('the initial equipment screen has the request list as its breadcrumb parent',()=>{
@@ -51,55 +60,6 @@ test('admin account list, detail and edit have precise clickable parents and ret
  assert.deepEqual(paths(initialBreadcrumbTrail(edit,admin,functions)),['/dashboard/admin','/admin/users',detail,edit]);
 });
 
-test('manager retains the actual account-to-contract workflow rather than an unrelated hardcoded chain',()=>{
- const functions=grants('MANAGER'),list='/screens/ListStudentAccount?q=learner',create='/screens/AddTrainingContract?consultationId='+record,detail='/screens/TrainingContractDetail/'+other,review='/screens/ContractSignature/'+other;
- let trail=initialBreadcrumbTrail(list,manager,functions);
- const createTrail=updateBreadcrumbTrail(trail,create,manager,functions);
- assert.equal(contractQueueReturnPath(new URL(create,'https://workspace.invalid').searchParams,createTrail.at(-2).href),list);
- for(const path of [create,detail,review])trail=updateBreadcrumbTrail(trail,path,manager,functions);
- assert.deepEqual(paths(trail),['/dashboard/manager',list,create,detail,review]);
- assert.deepEqual(paths(updateBreadcrumbTrail(trail,detail,manager,functions,{trailIndex:3})),['/dashboard/manager',list,create,detail]);
- assert.deepEqual(paths(initialBreadcrumbTrail(review,manager,functions)),['/dashboard/manager','/screens/ListTrainingContract',detail,review]);
-});
-
-test('creating a contract from all student accounts returns to the same search and page',()=>{
- const functions=grants('MANAGER'),search='Học viên & email';
- const list='/screens/ListStudentAccount?'+new URLSearchParams({q:search,page:2});
- const params=new URLSearchParams({consultationId:record,returnStage:'ALL',returnQuery:search,returnPage:'2'});
- const create='/screens/AddTrainingContract?'+params;
- assert.equal(contractQueueReturnPath(params),list);
- assert.deepEqual(paths(initialBreadcrumbTrail(create,manager,functions)),['/dashboard/manager',list,create]);
- assert.equal(contractQueueReturnPath(new URLSearchParams(),'/screens/ListTrainingContract'),null);
- assert.equal(contractQueueReturnPath(new URLSearchParams({returnStage:'ALL',returnPage:'100001'})),'/screens/ListStudentAccount');
-});
-
-test('creating a contract from the contract intake tab returns to that tab with its queue filters',()=>{
- const search='Học viên & email',params=new URLSearchParams({returnContractQueue:'1',returnQuery:search,returnPage:2});
- const queue='/screens/ListTrainingContract?'+new URLSearchParams({tab:'preparation',q:search,page:2});
- const create='/screens/AddTrainingContract?'+params;
- assert.equal(contractPreparationReturnPath(params),queue);
- assert.deepEqual(paths(initialBreadcrumbTrail(create,manager,grants('MANAGER'))),['/dashboard/manager',queue,create]);
-});
-
-test('a contract opened from the filtered account queue retains that queue as its parent on reload',()=>{
- const functions=grants('MANAGER'),search='Học viên & email';
- const list='/screens/ListStudentAccount?'+new URLSearchParams({stage:'NEEDS_CONTRACT',q:search});
- const create='/screens/AddTrainingContract?'+new URLSearchParams({consultationId:record,returnStage:'NEEDS_CONTRACT',returnQuery:search});
- assert.deepEqual(paths(initialBreadcrumbTrail(create,manager,functions)),['/dashboard/manager',list,create]);
- assert.deepEqual(paths(initialBreadcrumbTrail(create,manager,functions.filter(code=>code!=='ListStudentAccount'))),['/dashboard/manager','/screens/ListTrainingContract',create]);
-});
-
-test('query-only admission tab changes replace one step and detail links retain the correct enrollment tab',()=>{
- const functions=grants('HR'),waiting='/screens/ListAdmissionEnrollment?tab=waiting',forwarded='/screens/ListAdmissionEnrollment?tab=forwarded',detail='/screens/ListAdmissionApplicationDetail/'+record+'?from=ListAdmissionEnrollment&tab=forwarded';
- let trail=initialBreadcrumbTrail(waiting,hr,functions);
- trail=updateBreadcrumbTrail(trail,forwarded,hr,functions);
- assert.deepEqual(paths(trail),['/dashboard/hr',forwarded]);
- trail=updateBreadcrumbTrail(trail,detail,hr,functions);
- assert.deepEqual(paths(trail),['/dashboard/hr',forwarded,detail]);
- assert.deepEqual(paths(initialBreadcrumbTrail(detail,hr,functions)),paths(trail));
- assert.deepEqual(paths(updateBreadcrumbTrail(trail,forwarded,hr,functions)),['/dashboard/hr',forwarded]);
-});
-
 test('workspace shortcuts start a new branch and notifications retain the archive as their parent',()=>{
  const functions=grants('HR'),detail='/screens/ListAdmissionApplicationDetail/'+record;
  const previous=initialBreadcrumbTrail(detail,hr,functions);
@@ -109,6 +69,29 @@ test('workspace shortcuts start a new branch and notifications retain the archiv
  const fromArchive=initialBreadcrumbTrail(archive,hr,functions);
  assert.deepEqual(paths(updateBreadcrumbTrail(fromArchive,notification,hr,functions)),['/dashboard/hr',archive,notification]);
  assert.deepEqual(paths(updateBreadcrumbTrail(previous,'/profile',hr,functions)),['/dashboard/hr','/profile']);
+});
+
+test('admission appointment documents and follow-up counselling retain their source queue on reload',()=>{
+ const functions=grants('HR');
+ const appointments='/screens/ListAdmissionApplication?tab=appointments';
+ const documents='/screens/ListAdmissionApplicationDetail/'+record+'?tab=appointments&view=documents';
+ const fromAppointments=initialBreadcrumbTrail(documents,hr,functions);
+ assert.deepEqual(paths(fromAppointments),['/dashboard/hr',appointments,documents]);
+ assert.equal(fromAppointments[1].label,'Hẹn nộp hồ sơ');
+ const followUp='/screens/ListAdmissionApplication?tab=follow-up';
+ const detail='/screens/ListAdmissionApplicationDetail/'+record+'?tab=follow-up';
+ const consultation='/screens/AdmissionConsultation/'+record+'?tab=follow-up';
+ assert.deepEqual(paths(initialBreadcrumbTrail(consultation,hr,functions)),['/dashboard/hr',followUp,detail,consultation]);
+});
+
+test('admissions account queue is the parent of its dossier and face registration links',()=>{
+ const functions=grants('HR'),queue='/screens/AdmissionStudentAccounts';
+ const detail='/screens/ListAdmissionApplicationDetail/'+record+'?returnTo=admission-accounts';
+ const face='/screens/FaceEnrollment/41?admissionId='+record+'&returnTo=admission-accounts';
+ assert.deepEqual(paths(initialBreadcrumbTrail(detail,hr,functions)),['/dashboard/hr',queue,detail]);
+ assert.deepEqual(paths(initialBreadcrumbTrail(face,hr,functions)),['/dashboard/hr',queue,face]);
+ assert.deepEqual(paths(initialBreadcrumbTrail(face,hr,functions.filter(grant=>grant!=='AdmissionConsultation'))),
+  ['/dashboard/hr','/screens/FaceEnrollment',face]);
 });
 
 test('restoring browser history or reload recovers exact URLs while recalculating untrusted labels',()=>{
@@ -124,18 +107,18 @@ test('restoring browser history or reload recovers exact URLs while recalculatin
 });
 
 test('permission revocation removes unavailable ancestors and cannot be bypassed by serialized history',()=>{
- const functions=grants('MANAGER'),detail='/screens/TrainingContractDetail/'+record;
+ const functions=grants('MANAGER'),detail='/screens/StudentProfileDetail/'+record;
  const prior=initialBreadcrumbTrail(detail,manager,functions);
- const reduced=functions.filter(code=>code!=='ListTrainingContract');
+ const reduced=functions.filter(code=>code!=='ListStudent');
  assert.deepEqual(paths(restoreBreadcrumbTrail(prior,detail,manager,reduced)),['/dashboard/manager',detail]);
- const revoked=reduced.filter(code=>code!=='TrainingContractDetail');
+ const revoked=reduced.filter(code=>code!=='StudentProfileDetail');
  const denied=restoreBreadcrumbTrail(prior,detail,manager,revoked);
  assert.deepEqual(paths(denied),['/dashboard/manager',detail]);assert.equal(denied.at(-1).label,'Không có quyền truy cập');
 });
 
 test('stale grants never expose another role dashboard or Admin navigation in breadcrumbs',()=>{
- const student=actor('STUDENT'),functions=[...grants('STUDENT'),'TrainingContractDetail','USER_ACCOUNTS'];
- for(const target of ['/dashboard/manager','/admin/users','/screens/TrainingContractDetail/'+record]){
+ const student=actor('STUDENT'),functions=[...grants('STUDENT'),'StudentProfileDetail','USER_ACCOUNTS'];
+ for(const target of ['/dashboard/manager','/admin/users','/screens/StudentProfileDetail/'+record]){
   const trail=initialBreadcrumbTrail(target,student,functions);
   assert.equal(trail[0].href,'/dashboard/student');assert.equal(trail.at(-1).label,'Không có quyền truy cập');
   assert.equal(trail.slice(0,-1).some(item=>item.href.startsWith('/admin/')||item.href==='/dashboard/manager'),false);
@@ -153,17 +136,15 @@ test('workspace locations preserve queries and fragments while rejecting unsafe 
 });
 
 test('leaving a forbidden page cannot turn its current-only label into a clickable ancestor',()=>{
- const student=actor('STUDENT'),functions=grants('STUDENT'),forbidden='/screens/TrainingContractDetail/'+record;
+ const student=actor('STUDENT'),functions=grants('STUDENT'),forbidden='/screens/StudentProfileDetail/'+record;
  const denied=initialBreadcrumbTrail(forbidden,student,functions);
  const next=updateBreadcrumbTrail(denied,'/screens/ViewNotification/'+other,student,functions);
  assert.deepEqual(paths(next),['/dashboard/student','/screens/ListNotification','/screens/ViewNotification/'+other]);
  assert.equal(next.some(item=>item.href===forbidden),false);
 });
 
-test('direct links never invent another entity ID for student contracts or equipment receipts',()=>{
- const student=actor('STUDENT'),studentTrail=initialBreadcrumbTrail('/screens/TuitionDetail_Student/'+record,student,grants('STUDENT'));
- assert.deepEqual(paths(studentTrail),['/dashboard/student','/screens/StudentProfileDetail_Student','/screens/TuitionDetail_Student/'+record]);
- assert.equal(studentTrail.some(item=>item.href==='/screens/StudentProfileDetail_Student/'+record),false);
+test('direct links never invent another entity ID for equipment receipts',()=>{
+
  const support=actor('IT_SUPPORT'),receipt=initialBreadcrumbTrail('/screens/AssetHandover_Receipt/'+record,support,grants('IT_SUPPORT'));
  assert.deepEqual(paths(receipt),['/dashboard/it-support','/screens/EquipmentHandoverDashboard','/screens/AssetHandover_Receipt/'+record]);
  assert.equal(receipt.some(item=>item.href==='/screens/AssetHandover/'+record),false);
@@ -203,15 +184,6 @@ test('other equipment requests return to their independent queue and filters',()
  assert.deepEqual(trail.slice(1,3).map(item=>item.label),['Tiếp nhận yêu cầu thiết bị','Yêu cầu khác']);
 });
 
-test('a learner opening a retake notice can return to their offers and continue to the new contract',()=>{
- const student=actor('STUDENT'),functions=grants('STUDENT');
- const offers='/screens/StudentRetake',detail=offers+'/'+record,tuition='/screens/TuitionDetail_Student/'+other;
- const fromResults=initialBreadcrumbTrail('/screens/StudentResults',student,functions);
- const offerTrail=updateBreadcrumbTrail(fromResults,detail,student,functions);
- assert.deepEqual(paths(offerTrail),['/dashboard/student',offers,detail]);
- assert.deepEqual(paths(updateBreadcrumbTrail(offerTrail,tuition,student,functions)),['/dashboard/student',offers,detail,tuition]);
-});
-
 test('class timetable editing returns to its actual class when a valid context is present',()=>{
  const functions=grants('ADMIN'),target='/screens/TimeTable_EditSession/'+record+'?returnClassId='+other;
  assert.deepEqual(paths(initialBreadcrumbTrail(target,admin,functions)),['/dashboard/admin','/screens/CourseSchedules','/screens/ClassDetail/'+other,target]);
@@ -235,8 +207,8 @@ test('accounts without Dashboard use the first accessible home and master-data p
  assert.deepEqual(paths(initialBreadcrumbTrail('/screens/EditClassroom/'+record,admin,grants('ADMIN'))),['/dashboard/admin','/screens/ListClassroom','/screens/EditClassroom/'+record]);
 });
 
-test('the signing queue detail has a distinct current title and a clickable queue parent',()=>{
- const functions=grants('HR'),detail='/screens/AdmissionContractSigning/'+record,trail=initialBreadcrumbTrail(detail,hr,functions);
- assert.deepEqual(paths(trail),['/dashboard/hr','/screens/AdmissionContractSigning',detail]);
- assert.equal(trail.at(-2).label,'In & ký hợp đồng');assert.equal(trail.at(-1).label,'Chi tiết hợp đồng cần ký');
+test('face scanning sits under the session attendance it was opened from',()=>{
+ const lecturer=actor('LECTURER'),search='?status=ACTIVE&returnAttendance=1';
+ assert.deepEqual(paths(initialBreadcrumbTrail('/screens/FaceAttendance/'+record+search,lecturer,grants('LECTURER'))),
+  [dashboardPath(lecturer),'/screens/ListAttendance','/screens/ClassAttendance/'+record+search,'/screens/FaceAttendance/'+record+search]);
 });

@@ -25,7 +25,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @AutoConfigureMockMvc @ActiveProfiles("test") @Transactional
 class AdmissionForwardingIntegrationTest {
     static final List<String> COURSES=List.of("Sửa chữa máy tính Laptop chuyên nghiệp","Sửa chữa máy tính PC & máy in","Sửa chữa Điện tử","Sửa chữa Điện lạnh & Inverter");
-    static final String PATH="/api/workspace/screens/ListAdmissionEnrollment/new/actions/forward-profiles";
+    static final String PATH="/api/workspace/screens/ListAdmissionApplication/new/actions/forward-profiles";
     static final List<String> TYPES=List.of("IDENTITY_CARD","BIRTH_CERTIFICATE","CURRICULUM_VITAE","ID_PHOTO","HEALTH_CERTIFICATE","HIGH_SCHOOL_DIPLOMA");
     /** Number of PDFs that makes a complete admission file: one per required paper. */
     static final int COMPLETE=TYPES.size();
@@ -48,35 +48,24 @@ class AdmissionForwardingIntegrationTest {
     Map<String,Object> input(Map<String,Object>...items){return Map.of("admissions",List.of(items));}
     ResultActions forward(User actor,Map<String,Object> input)throws Exception{return mvc.perform(post(PATH).with(user(actor.email).roles(actor.getRoleCode())).with(csrf()).contentType("application/json").content(json.writeValueAsString(input)));}
     JsonNode body(MvcResult result)throws Exception{return json.readTree(result.getResponse().getContentAsString(StandardCharsets.UTF_8));}
-    JsonNode page(String tab)throws Exception{return body(mvc.perform(get("/api/workspace/screens/ListAdmissionEnrollment").param("q",term).param("tab",tab).with(user(hr.email).roles("HR"))).andExpect(status().isOk()).andReturn());}
+    JsonNode page(String tab)throws Exception{return body(mvc.perform(get("/api/workspace/screens/ListAdmissionApplication").param("q",term).param("status",tab.equals("waiting")?"DOCUMENTS_COMPLETE":"FORWARDED").with(user(hr.email).roles("HR"))).andExpect(status().isOk()).andReturn());}
     JsonNode queue()throws Exception{return body(mvc.perform(get("/api/workspace/student-accounts").param("q",term).with(user(manager.email).roles("MANAGER"))).andExpect(status().isOk()).andReturn());}
     JsonNode detail(UUID id)throws Exception{return body(mvc.perform(get("/api/workspace/screens/ListAdmissionApplicationDetail/"+id).with(user(hr.email).roles("HR"))).andExpect(status().isOk()).andReturn());}
     String coursePath(UUID id){return "/api/workspace/screens/ListAdmissionApplicationDetail/"+id+"/actions/update-course";}
     ResultActions changeCourse(User actor,UUID id,Object course,long version)throws Exception{
         return mvc.perform(post(coursePath(id)).with(user(actor.email).roles(actor.getRoleCode())).with(csrf()).contentType("application/json").content(json.writeValueAsString(Map.of("enrollmentCourse",course,"version",version))));
     }
-    Map<String,Object> contract(UUID admission){
-        UUID course=UUID.randomUUID();jdbc.update("INSERT INTO training_courses(id,code,name,profession,duration_months,total_sessions,tuition_fee,objectives,status,manager_id,class_capacity) VALUES (?,?,?,'Điện',3,20,1000,'Training','OPEN',?,20)",course,course.toString(),COURSES.get(0),manager.id);
-        return ClassPlanTestFixtures.withClass(jdbc,manager.id,Map.of("consultationId",admission.toString(),"courseId",course.toString(),"startsOn","2026-12-20","paymentDueOn","2026-12-19","tuitionDue",1000,"depositDue",0,"terms","Điều khoản"));
-    }
-
-    @Test void completeProfilesWaitForHrBeforeAcademicQueueDocumentsContractsAndAccountsBecomeAvailable()throws Exception{
+    @Test void completeProfilesWaitForHrBeforeAcademicQueueAndDocumentsBecomeAvailable()throws Exception{
         UUID id=admission(hr,COMPLETE);String file=detail(id).path("related").path("documents").get(0).path("fileId").asText();
         assertEquals(1,page("waiting").path("total").asInt());assertEquals(0,page("forwarded").path("total").asInt());assertEquals(0,queue().path("total").asInt());
         mvc.perform(get("/api/workspace/files/"+file).with(user(manager.email).roles("MANAGER"))).andExpect(status().isNotFound());
-        var contract=contract(id);
-        mvc.perform(post("/api/workspace/screens/AddTrainingContract").with(user(manager.email).roles("MANAGER")).with(csrf()).contentType("application/json").content(json.writeValueAsString(contract))).andExpect(status().isBadRequest()).andExpect(jsonPath("$.fields.consultationId").exists());
         mvc.perform(post("/api/workspace/student-accounts/"+id).with(user(manager.email).roles("MANAGER")).with(csrf()).contentType("application/json").content(json.writeValueAsString(Map.of("expectedEmail",id+"@gmail.com","version",0)))).andExpect(status().isConflict());
         forward(hr,input(item(id,0))).andExpect(status().isOk()).andExpect(jsonPath("$.forwardedCount").value(1));
         var record=detail(id).path("record");assertFalse(record.path("forwardedAt").isNull());assertEquals(hr.id.longValue(),record.path("forwardedBy").asLong());assertEquals(1,record.path("version").asLong());
         assertEquals(0,page("waiting").path("total").asInt());assertEquals(1,page("forwarded").path("total").asInt());assertEquals(1,queue().path("total").asInt());
         assertEquals(COURSES.get(0),queue().path("items").get(0).path("enrollmentCourse").asText());
-        mvc.perform(get("/api/workspace/screens/AddTrainingContract").with(user(manager.email).roles("MANAGER")))
-                .andExpect(status().isOk()).andExpect(jsonPath("$.options.admissions[?(@.id == '"+id+"')].enrollmentCourse").value(org.hamcrest.Matchers.hasItem(COURSES.get(0))));
+        assertTrue(queue().path("items").get(0).path("canCreate").asBoolean());
         mvc.perform(get("/api/workspace/files/"+file).with(user(manager.email).roles("MANAGER"))).andExpect(status().isOk());
-        var saved=body(mvc.perform(post("/api/workspace/screens/AddTrainingContract").with(user(manager.email).roles("MANAGER")).with(csrf()).contentType("application/json").content(json.writeValueAsString(contract))).andExpect(status().isOk()).andReturn());
-        mvc.perform(get("/api/workspace/screens/TrainingContractDetail/"+saved.path("id").asText()).with(user(manager.email).roles("MANAGER")))
-                .andExpect(status().isOk()).andExpect(jsonPath("$.record.enrollmentCourse").value(COURSES.get(0)));
         assertEquals(1,jdbc.queryForObject("SELECT COUNT(*) FROM consultation_notes WHERE consultation_id=? AND outcome='FORWARDED'",Integer.class,id));
     }
 
@@ -99,7 +88,7 @@ class AdmissionForwardingIntegrationTest {
         mvc.perform(post(PATH).with(user(hr.email).roles("HR")).contentType("application/json").content(json.writeValueAsString(input))).andExpect(status().isForbidden());
         jdbc.update("DELETE FROM role_function WHERE role_id=7 AND function_code='AdmissionConsultation'");forward(hr,input).andExpect(status().isForbidden());assertFalse(page("waiting").path("canForward").asBoolean());
         jdbc.update("INSERT INTO role_function(role_id,function_code) VALUES (7,'AdmissionConsultation')");
-        jdbc.update("DELETE FROM role_function WHERE role_id=7 AND function_code='ListAdmissionEnrollment'");forward(hr,input).andExpect(status().isForbidden());
+        jdbc.update("DELETE FROM role_function WHERE role_id=7 AND function_code='ListAdmissionApplication'");forward(hr,input).andExpect(status().isForbidden());
         assertNull(jdbc.queryForObject("SELECT forwarded_at FROM consultation_followups WHERE consultation_id=?",Object.class,id));
     }
 
@@ -110,7 +99,7 @@ class AdmissionForwardingIntegrationTest {
         mvc.perform(post("/api/workspace/screens/ListAdmissionApplicationDetail/"+id+"/actions/update-profile").with(user(hr.email).roles("HR")).with(csrf()).contentType("application/json").content(json.writeValueAsString(Map.of("version",1,"documents",documents)))).andExpect(status().isOk());
         assertEquals(date,detail(id).path("record").path("forwardedAt").asText());assertEquals("DOCUMENTS_INCOMPLETE",detail(id).path("record").path("documentStatus").asText());
         assertEquals(1,page("forwarded").path("total").asInt());assertEquals(0,page("waiting").path("total").asInt());assertEquals(1,queue().path("total").asInt());
-        mvc.perform(get("/api/workspace/screens/ListAdmissionApplication").param("q",term).with(user(hr.email).roles("HR"))).andExpect(status().isOk()).andExpect(jsonPath("$.total").value(0));
+        mvc.perform(get("/api/workspace/screens/ListAdmissionApplication").param("q",term).with(user(hr.email).roles("HR"))).andExpect(status().isOk()).andExpect(jsonPath("$.total").value(1));
     }
 
     @Test void allFourCoursesCanBeChangedOnASubmittedProfileWithoutChangingItsOriginalInterestOrDocuments()throws Exception{
@@ -166,87 +155,5 @@ class AdmissionForwardingIntegrationTest {
         assertEquals(0,queue().path("total").asInt());assertEquals(0,page("forwarded").path("total").asInt());
         changeCourse(hr,missing,COURSES.get(2),0).andExpect(status().isOk());
         forward(hr,input(item(ready,0),item(missing,1))).andExpect(status().isOk()).andExpect(jsonPath("$.forwardedCount").value(2));
-    }
-
-    ResultActions saveContract(String code,String id,Map<String,Object> values)throws Exception{
-        values=ClassPlanTestFixtures.withClass(jdbc,manager.id,values);
-        return mvc.perform(post("/api/workspace/screens/"+code+(id==null?"":"/"+id)).with(user(manager.email).roles("MANAGER")).with(csrf()).contentType("application/json").content(json.writeValueAsString(values)));
-    }
-    JsonNode contractView(String id)throws Exception{
-        return body(mvc.perform(get("/api/workspace/screens/TrainingContractDetail/"+id).with(user(manager.email).roles("MANAGER"))).andExpect(status().isOk()).andReturn()).path("record");
-    }
-
-    @Test void registeredCourseAndBaseTuitionAreResolvedForAllFourProgramsWithoutTakingAnotherManagersCourses()throws Exception{
-        long[] prices={14200000,13000000,11000000,21900000};int[] months={4,4,4,7};
-        var options=body(mvc.perform(get("/api/workspace/screens/AddTrainingContract").with(user(manager.email).roles("MANAGER"))).andExpect(status().isOk()).andReturn()).path("options");
-        var catalog=options.path("enrollmentCourseCatalog");assertEquals(4,catalog.size());
-        for(int index=0;index<COURSES.size();index++){
-            assertEquals(COURSES.get(index),catalog.get(index).path("name").asText());assertEquals(prices[index],catalog.get(index).path("tuitionFee").asLong());assertEquals(months[index],catalog.get(index).path("durationMonths").asInt());
-            UUID admission=admission(hr,COMPLETE);jdbc.update("UPDATE consultation_registrations SET enrollment_course=? WHERE id=?",COURSES.get(index),admission);
-            forward(hr,input(item(admission,0))).andExpect(status().isOk());
-            var values=new LinkedHashMap<>(contract(admission));String course=values.get("courseId").toString();
-            jdbc.update("UPDATE training_courses SET name=? WHERE id=?",COURSES.get(index),UUID.fromString(course));
-            values.remove("courseId");values.remove("tuitionDue");
-            var saved=body(saveContract("AddTrainingContract",null,values).andExpect(status().isOk()).andReturn());
-            var record=contractView(saved.path("id").asText());assertEquals(course,record.path("courseId").asText());assertEquals(prices[index],record.path("tuitionDue").asLong());
-            assertEquals(COURSES.get(index),record.path("enrollmentCourse").asText());
-            assertEquals(COURSES.get(index),record.path("courseName").asText());assertEquals(months[index],record.path("durationMonths").asInt());
-        }
-    }
-
-    @Test void negotiatedTuitionIsPreservedWhenTheDraftIsOpenedAndEdited()throws Exception{
-        UUID admission=admission(hr,COMPLETE);forward(hr,input(item(admission,0))).andExpect(status().isOk());
-        var values=new LinkedHashMap<>(contract(admission));values.put("tuitionDue",13500000);
-        String id=body(saveContract("AddTrainingContract",null,values).andExpect(status().isOk()).andReturn()).path("id").asText();
-        // Historical drafts keep their agreed price and course even if the catalog name later changes.
-        jdbc.update("UPDATE training_courses SET name='Legacy course name' WHERE id=?",UUID.fromString(values.get("courseId").toString()));
-        mvc.perform(get("/api/workspace/screens/EditTrainingContract/"+id).with(user(manager.email).roles("MANAGER")))
-                .andExpect(status().isOk()).andExpect(jsonPath("$.record.tuitionDue").value(13500000));
-        values.remove("tuitionDue");values.put("version",0);values.put("terms","Điều khoản được bổ sung");
-        saveContract("EditTrainingContract",id,values).andExpect(status().isOk());assertEquals(13500000,contractView(id).path("tuitionDue").asLong());
-        assertEquals(COURSES.get(0),contractView(id).path("courseName").asText());
-    }
-
-    @Test void mismatchedCoursesAndCoursesOutsideTheManagerScopeCannotBeUsedForTheRegisteredProgram()throws Exception{
-        UUID admission=admission(hr,COMPLETE);forward(hr,input(item(admission,0))).andExpect(status().isOk());
-        var values=new LinkedHashMap<>(contract(admission));UUID course=UUID.fromString(values.get("courseId").toString());
-        jdbc.update("UPDATE training_courses SET name=? WHERE id=?",COURSES.get(1),course);
-        saveContract("AddTrainingContract",null,values).andExpect(status().isBadRequest()).andExpect(jsonPath("$.fields.courseId").exists());
-        jdbc.update("UPDATE training_courses SET name=?,manager_id=? WHERE id=?",COURSES.get(0),actor("MANAGER").id,course);
-        saveContract("AddTrainingContract",null,values).andExpect(status().isNotFound());
-        values.remove("courseId");values.remove("classId");String id=body(saveContract("AddTrainingContract",null,values).andExpect(status().isOk()).andReturn()).path("id").asText();
-        assertFalse(contractView(id).path("courseId").isNull());assertEquals(manager.id.longValue(),contractView(id).path("managerId").asLong());
-        assertEquals(COURSES.get(0),contractView(id).path("courseName").asText());
-    }
-
-    @Test void selectingAPlannedClassResolvesDuplicateCourseNamesAndDuplicateContractsAreStillRejected()throws Exception{
-        UUID admission=admission(hr,COMPLETE);forward(hr,input(item(admission,0))).andExpect(status().isOk());
-        var values=new LinkedHashMap<>(contract(admission));contract(admission);
-        values.remove("courseId");values.put("tuitionDue",0);
-        String id=body(saveContract("AddTrainingContract",null,values).andExpect(status().isOk()).andReturn()).path("id").asText();
-        assertEquals(0,contractView(id).path("tuitionDue").asLong());assertFalse(contractView(id).path("courseId").isNull());
-        // Leave intake eligible so this specifically exercises duplicate contract detection.
-        jdbc.update("UPDATE consultation_followups SET status='PROFILE_PENDING' WHERE consultation_id=?",admission);
-        saveContract("AddTrainingContract",null,values).andExpect(status().isBadRequest()).andExpect(jsonPath("$.fields.consultationId").exists());
-    }
-
-    @Test void allFourAdmissionProgramsRetainTheirPricesWhenAPlannedClassSuppliesTheOperationalCourse()throws Exception{
-        long[] prices={14200000,13000000,11000000,21900000};int[] months={4,4,4,7};
-        assertEquals(0,jdbc.queryForObject("SELECT COUNT(*) FROM training_courses WHERE manager_id=?",Integer.class,manager.id));
-        for(int index=0;index<COURSES.size();index++){
-            UUID admission=admission(hr,COMPLETE);jdbc.update("UPDATE consultation_registrations SET enrollment_course=? WHERE id=?",COURSES.get(index),admission);
-            forward(hr,input(item(admission,0))).andExpect(status().isOk());
-            var values=new LinkedHashMap<String,Object>(Map.of("consultationId",admission.toString(),"startsOn","2026-12-20","paymentDueOn","2026-12-19","depositDue",0,"terms","Điều khoản"));
-            values.put("registeredCourseName","Client must not choose the snapshot");values.put("registeredDurationMonths",99);
-            String id=body(saveContract("AddTrainingContract",null,values).andExpect(status().isOk()).andReturn()).path("id").asText();
-            var record=contractView(id);assertFalse(record.path("courseId").isNull());assertFalse(record.path("classId").isNull());assertEquals(COURSES.get(index),record.path("courseName").asText());
-            assertEquals(months[index],record.path("durationMonths").asInt());assertEquals(prices[index],record.path("tuitionDue").asLong());assertEquals(manager.id.longValue(),record.path("managerId").asLong());
-            mvc.perform(get("/api/workspace/screens/TrainingContractDetail/"+id).with(user(actor("MANAGER").email).roles("MANAGER"))).andExpect(status().isNotFound());
-            values.put("version",0);values.put("tuitionDue",prices[index]-1000000);
-            saveContract("EditTrainingContract",id,values).andExpect(status().isOk());
-            values.remove("tuitionDue");values.put("version",1);
-            saveContract("EditTrainingContract",id,values).andExpect(status().isOk());assertEquals(prices[index]-1000000,contractView(id).path("tuitionDue").asLong());
-        }
-        assertEquals(4,jdbc.queryForObject("SELECT COUNT(*) FROM training_courses WHERE manager_id=?",Integer.class,manager.id));
     }
 }

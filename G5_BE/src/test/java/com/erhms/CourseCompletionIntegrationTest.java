@@ -54,7 +54,7 @@ class CourseCompletionIntegrationTest {
     @Autowired CourseCompletion completion;
 
     @Test
-    void completionBeforeTheLastLessonIssuesTheCertificateOnceAfterDeviceReturnAndTuitionPayment() throws Exception {
+    void completionBeforeTheLastLessonIssuesTheCertificateOnceAfterDeviceReturn() throws Exception {
         var manager = actor("MANAGER", "Quản lý đào tạo");
         var learner = actor("STUDENT", "Trần Văn Hoàn");
         UUID classId = classroom(course(manager), actor("LECTURER", "Giảng viên"), manager, LocalDate.now(ZONE).plusDays(3));
@@ -70,7 +70,7 @@ class CourseCompletionIntegrationTest {
         jdbc.update("INSERT INTO equipment_loans(id,asset_id,student_id,class_id,contract_id) VALUES (?,?,?,?,?)",
                 loan, asset, learner.id, classId, contract);
 
-        // The device and unpaid tuition hold up completion even after the grades pass.
+        // The outstanding loan holds up completion even after the grades pass.
         var awaiting = item(body(read(learner, "/api/workspace/certificates")), enrollment);
         assertEquals("AWAITING", awaiting.path("state").asText());
         var conditions = awaiting.path("completion");
@@ -78,16 +78,11 @@ class CourseCompletionIntegrationTest {
         assertTrue(conditions.path("academicPassed").asBoolean());
         assertFalse(conditions.path("equipmentReturned").asBoolean());
         assertEquals(1, conditions.path("outstandingEquipment").asInt());
-        assertFalse(conditions.path("tuitionSettled").asBoolean());
-        assertEquals(1000, conditions.path("tuitionOutstanding").asInt());
-        assertTrue(conditions.path("compensationSettled").asBoolean());
-        assertEquals(0, completion.sweep(), "the result is recorded, but the loan and tuition remain outstanding");
+        assertEquals(0, completion.sweep(), "the result is recorded, but the loan remains outstanding");
         assertNotNull(jdbc.queryForObject("SELECT academic_completed_at FROM training_enrollments WHERE id=?", Object.class, enrollment));
         assertEquals("RETURN_DUE", jdbc.queryForObject("SELECT return_status FROM equipment_loans WHERE id=?", String.class, loan));
         assertEquals(0, jdbc.queryForObject("SELECT COUNT(*) FROM training_certificates WHERE enrollment_id=?", Integer.class, enrollment));
 
-        jdbc.update("INSERT INTO financial_transactions(id,contract_id,kind,amount,status,bank_reference) VALUES (?,?,'TUITION',1000,'CONFIRMED',?)",
-                UUID.randomUUID(), contract, "REF-" + UUID.randomUUID());
         jdbc.update("UPDATE equipment_loans SET returned_at=CURRENT_TIMESTAMP,return_status='RETURNED' WHERE id=?", loan);
         assertEquals(1, completion.sweep());
         assertEquals(0, completion.sweep(), "a completion is recognised once");
@@ -101,7 +96,7 @@ class CourseCompletionIntegrationTest {
                 String.class, enrollment, learner.id);
         assertFalse(body.contains("Thời gian khóa học đã kết thúc"));
         for (String part : List.of("Chúc mừng bạn đã hoàn thành khóa Sửa chữa máy tính Laptop chuyên nghiệp",
-                "✓ Điểm học phần đạt (điểm tổng kết 8,1)", "✓ Đã trả đủ thiết bị", "✓ Đã tất toán học phí và bồi thường thiết bị",
+                "✓ Điểm học phần đạt (điểm tổng kết 8,1)", "✓ Đã trả đủ thiết bị",
                 "Chứng chỉ số " + number, "http://localhost:8082/login"))
             assertTrue(body.contains(part), part + " in " + body);
 
@@ -122,7 +117,7 @@ class CourseCompletionIntegrationTest {
     }
 
     @Test
-    void failedWithdrawnAndOpenIncidentsAreNeverCompleted() throws Exception {
+    void openIncidentsDoNotBlockCompletionAfterDeviceReturn() throws Exception {
         var manager = actor("MANAGER", "Quản lý đào tạo");
         var lecturer = actor("LECTURER", "Giảng viên");
         UUID course = course(manager);
@@ -141,11 +136,8 @@ class CourseCompletionIntegrationTest {
         jdbc.update("INSERT INTO equipment_incidents(id,asset_id,reported_by,description,status,loan_id,compensation_due) VALUES (?,?,?,'Hỏng bàn phím','IN_PROGRESS',?,500000)",
                 incident, asset, lecturer.id, loan);
 
-        assertEquals(0, completion.sweep());
-        assertEquals(0, jdbc.queryForObject("SELECT COUNT(*) FROM training_enrollments WHERE course_completed_at IS NOT NULL AND class_id=?", Integer.class, ended));
-        // Once the accountant has recorded the settlement, the learner who damaged the device completes too.
-        jdbc.update("UPDATE equipment_incidents SET approved_amount=500000,approval_reference='Phê duyệt',status='RESOLVED' WHERE id=?", incident);
         assertEquals(1, completion.sweep());
+        assertEquals("IN_PROGRESS",jdbc.queryForObject("SELECT status FROM equipment_incidents WHERE id=?",String.class,incident));
         assertNotNull(jdbc.queryForObject("SELECT course_completed_at FROM training_enrollments WHERE id=?", Object.class, waiting));
         assertEquals(0, jdbc.queryForObject("SELECT COUNT(*) FROM training_enrollments WHERE course_completed_at IS NOT NULL AND id IN (?,?)", Integer.class, failed, withdrawn));
     }

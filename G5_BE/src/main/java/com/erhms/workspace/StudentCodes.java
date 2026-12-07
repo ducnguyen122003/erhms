@@ -3,13 +3,9 @@ package com.erhms.workspace;
 import com.erhms.user.StudentCode;
 import org.springframework.jdbc.core.JdbcTemplate;
 
-import java.time.LocalDate;
-import java.time.ZoneId;
 import java.util.BitSet;
-import java.util.List;
 import java.util.Locale;
 import java.util.Map;
-import java.util.UUID;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -21,7 +17,6 @@ import java.util.regex.Pattern;
  */
 public final class StudentCodes {
     public static final Pattern FORMAT = Pattern.compile("^(LT|PC|DT|DL)(\\d{2})(\\d{4})$");
-    private static final ZoneId ZONE = ZoneId.of("Asia/Ho_Chi_Minh");
     /** Major prefix of each fixed course, keyed by its current catalogue name. */
     private static final Map<String, String> PREFIXES = Map.of(
             "Sửa chữa máy tính Laptop chuyên nghiệp", "LT",
@@ -93,30 +88,6 @@ public final class StudentCodes {
         String code = String.format(Locale.ROOT, "%s%02d%04d", prefix, year, next);
         jdbc.update("UPDATE m_user SET student_code=? WHERE user_id=? AND student_code IS NULL", code, studentId);
         return code;
-    }
-
-    /**
-     * Assigns the code of a student from their contract: the major of the registered course and the year the class
-     * (or the contract) starts. Used when the manager creates the student's account from a signed contract.
-     */
-    static String assignFromContracts(JdbcTemplate jdbc, long studentId, List<Map<String, Object>> contracts) {
-        for (var contract : contracts) {
-            String prefix = prefix(contract.get("registeredCourseName") == null ? null : contract.get("registeredCourseName").toString());
-            if (prefix == null) continue;
-            Object starts = contract.get("startsOn");
-            int year = starts == null ? LocalDate.now(ZONE).getYear() : LocalDate.parse(starts.toString()).getYear();
-            return assign(jdbc, studentId, prefix, year);
-        }
-        return null;
-    }
-
-    /** Contracts of an admission with the fields {@link #assignFromContracts} needs, newest first. */
-    static List<Map<String, Object>> admissionContracts(WorkflowData data, UUID admission) {
-        return data.rows("""
-                SELECT c.registered_course_name,COALESCE(cl.starts_on,c.starts_on) AS starts_on FROM training_contracts c
-                LEFT JOIN training_classes cl ON cl.id=c.class_id
-                WHERE c.consultation_id=? AND c.status<>'CANCELLED' ORDER BY c.created_at DESC,c.id
-                """, admission);
     }
 
     /** The code shown for an account: stored, or the legacy code when none was assigned. */

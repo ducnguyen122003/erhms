@@ -1,9 +1,10 @@
 import catalog from './catalog.json' with {type:'json'};
 import {incidentRequestLabels} from './equipmentReplacement.js';
+import {admissionTabLabels} from './admissionDashboard.js';
 
 export const screens=Object.fromEntries(catalog.map(screen=>[screen.code,screen]));
 const legacy={ListUser:'/admin/users',RolePermission:'/admin/permissions',SystemConfiguration:'/admin/settings',SystemAuditLog:'/admin/audit-logs',UserProfile:'/profile',ChangePassword:'/screens/ChangePassword'};
-const dashboards={Dashboard_Admin:'admin',Dashboard_Lecturer:'lecturer',Dashboard_Student:'student',Dashboard_Accountant:'accountant',Dashboard_IT_Support:'it-support',Dashboard_Student_Manager:'manager',Dashboard_Admissions:'hr'};
+const dashboards={Dashboard_Admin:'admin',Dashboard_Lecturer:'lecturer',Dashboard_Student:'student',Dashboard_IT_Support:'it-support',Dashboard_Student_Manager:'manager',Dashboard_Admissions:'hr'};
 export function screenPath(code,id){
  if(legacy[code])return legacy[code];
  if(code==='EditUser')return id?'/admin/users/'+id+'/edit':'/admin/users/new';
@@ -14,15 +15,31 @@ export function screenPath(code,id){
 }
 export function screenRoute(path){
  const match=/^\/screens\/([A-Za-z0-9_]+)(?:\/([1-9][0-9]*|[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}))?$/.exec(path);
- if(match?.[2]&&['InitialEquipmentRequests','ListOtherEquipmentRequests_IT','EquipmentHandoverDashboard'].includes(match[1]))return null;
+ if(match?.[2]&&['InitialEquipmentRequests','ListOtherEquipmentRequests_IT','EquipmentHandoverDashboard','AdmissionStudentAccounts'].includes(match[1]))return null;
+ if(match?.[1]==='ClassLearnerDetail'&&!/^[1-9]\d*$/.test(match[2]||''))return null;
  return match&&screens[match[1]]&&!screens[match[1]].public?{screen:screens[match[1]],id:match[2]||null}:null;
 }
 export function canScreen(code,user,functions=[]){
  const s=screens[code];
  if(code==='InitialEquipmentRequests'&&!functions.includes('AddEquipmentRequest'))return false;
+ if(code==='AdmissionStudentAccounts'&&!functions.includes('AdmissionConsultation'))return false;
+ if(code==='ClassLearnerDetail'&&!functions.includes('ClassProgressDetail'))return false;
  return Boolean(s&&(s.public||(s.roles.includes(user?.role)&&functions.includes(s.functionCode))));
 }
 export function screenTitle(code,user){return code==='ClassGradebook'&&user?.role==='LECTURER'?'Nhập điểm':screens[code]?.title;}
+export function classLearnerPath(classId,studentId){
+ return screenPath('ClassLearnerDetail',studentId)+'?'+new URLSearchParams({classId});
+}
+export function fromAdmissionAccounts(params){
+ return params.get('returnTo')==='admission-accounts';
+}
+export function admissionPath(code,tab,id,view,returnToAccounts=false){
+ const query=new URLSearchParams();
+ if(tab&&tab!=='intake'&&Object.hasOwn(admissionTabLabels,tab))query.set('tab',tab);
+ if(view==='documents')query.set('view',view);
+ if(returnToAccounts)query.set('returnTo','admission-accounts');
+ return screenPath(code,id)+(query.size?'?'+query:'');
+}
 export function equipmentRequestFolderPath(folder,params=new URLSearchParams()){
  const handover=folder!=='unassigned'&&params.get('equipmentView')==='handover';
  const list=screenPath(handover?'EquipmentHandoverDashboard':'ListEquipmentRequest_IT');
@@ -41,7 +58,7 @@ export function equipmentRequestFolderPath(folder,params=new URLSearchParams()){
 }
 export const otherEquipmentTypes={SUPPLEMENT:'Cấp bổ sung',...incidentRequestLabels,REPLACEMENT:'Thay thế',LEGACY:'Chưa phân loại'};
 export const equipmentRequestStatuses={NEW:'Chờ tiếp nhận',PREPARING:'Đã tiếp nhận',READY:'Sẵn sàng bàn giao',DELIVERED:'Đã bàn giao',REJECTED:'Từ chối'};
-export const otherEquipmentStatuses={...equipmentRequestStatuses,COMPENSATION_PAYMENT_PENDING:'Chờ thanh toán bồi thường'};
+export const otherEquipmentStatuses={...equipmentRequestStatuses,COMPENSATION_PAYMENT_PENDING:'Chờ xử lý sự cố'};
 export function otherEquipmentFilters(params){
  const status=params.get('equipmentStatus'),type=params.get('equipmentType');
  return {q:(params.get('equipmentSearch')||'').trim().slice(0,200),page:studentAccountPage(params.get('equipmentPage')),
@@ -59,39 +76,13 @@ export function otherEquipmentPath(params=new URLSearchParams()){
 export function studentAccountPage(value) {
  return /^[1-9][0-9]{0,5}$/.test(value) && Number(value)<=100000 ? Number(value) : 0;
 }
-export function contractPreparationPath(search='',page=0) {
- const query=new URLSearchParams({tab:'preparation'});
- const term=search.trim().slice(0,200);
- if(term)query.set('q',term);
- if(studentAccountPage(page))query.set('page',page);
- return screenPath('ListTrainingContract')+'?'+query;
-}
-export function contractPreparationReturnPath(params) {
- return params.get('returnContractQueue')==='1'
-  ?contractPreparationPath(params.get('returnQuery')||'',params.get('returnPage')):null;
-}
-export function contractQueueReturnPath(params,previousHref) {
- const path = screenPath('ListStudentAccount');
- const returnStage = params.get('returnStage');
- const explicit = ['ALL','NEEDS_CONTRACT'].includes(returnStage);
- if (!explicit && previousHref?.split(/[?#]/,1)[0] !== path) return null;
- const previous = explicit ? null : new URL(previousHref,'https://workspace.invalid').searchParams;
- const query = new URLSearchParams();
- if ((explicit ? returnStage : previous.get('stage')) === 'NEEDS_CONTRACT') query.set('stage','NEEDS_CONTRACT');
- const search = ((explicit ? params.get('returnQuery') : previous.get('q')) || '').trim().slice(0,200);
- const page = studentAccountPage(explicit ? params.get('returnPage') : previous.get('page'));
- if (search) query.set('q',search);
- if (page) query.set('page',page);
- return query.size ? path+'?'+query : path;
-}
 const menu={
  ADMIN:['CourseSchedules','TimeTable_Manager','ListClassroom','Reports_Admin'],
- HR:['ListAdmissionApplication','ListAdmissionEnrollment','AdmissionContractSigning','FaceEnrollment','Reports_Admissions'],
- MANAGER:['ListTrainingContract','ListStudentAccount','ListStudent','ListClass','AutoAssignmentReview','TimeTable_Manager','ListAttendance','AttendanceReport','PaymentStatus_Admissions','ListAssetRecovery','ListTrainingClosure','Reports_Student_Manager'],
- LECTURER:['ListClass_Lecturer','TimeTable_Lecturer','ListAttendance','FaceAttendance','AttendanceReport','ClassGradebook','ListEquipmentRequest','Reports_Lecturer'],
- STUDENT:['StudentProfileDetail_Student','TimeTable_Student','StudentCheckIn','StudentResults','StudentCertificates','TuitionDetail_Student','StudentDepositRefund','StudentAssets'],
- ACCOUNTANT:['ListPayment','ListTuitionManagement','DepositList','ListTrainingContract','ListAssetIncident','ListAssetRecovery','ListTrainingClosure','Reports_Accountant'],
- IT_SUPPORT:['ListAsset','ListEquipmentRequest_IT','EquipmentHandoverDashboard','ListAssetRecovery','ListAssetIncident','ListTrainingClosure','Reports_IT_Support']
+ HR:['ListAdmissionApplication','AdmissionStudentAccounts','FaceEnrollment'],
+ MANAGER:['ListClass','ListClassProgress','ListTrainingClosure'],
+ LECTURER:['ListClass_Lecturer','TimeTable_Lecturer','ListAttendance','ClassGradebook','ListEquipmentRequest','Reports_Lecturer'],
+ STUDENT:['StudentProfileDetail_Student','TimeTable_Student','StudentCheckIn','StudentResults','StudentCertificates','StudentAssets'],
+ IT_SUPPORT:['ListAsset','ListEquipmentRequest_IT','EquipmentHandoverDashboard','ListAssetRecovery','ListAssetIncident','Reports_IT_Support']
 };
 export const equipmentRecoveryTitle='Thu hồi & sự cố thiết bị';
 export function hasEquipmentRecoveryTabs(user,functions){
@@ -101,12 +92,18 @@ export function screenNavigation(user,functions){
  const recoveryTabs=hasEquipmentRecoveryTabs(user,functions);
  return (menu[user?.role]||[])
   .filter(code=>canScreen(code,user,functions)&&!(recoveryTabs&&code==='ListAssetIncident'))
-  .map(code=>({code,label:recoveryTabs&&code==='ListAssetRecovery'?equipmentRecoveryTitle:screenTitle(code,user),path:screenPath(code),fe:screens[code].fe}));
+  .flatMap(code=>{
+   const item={code,label:recoveryTabs&&code==='ListAssetRecovery'?equipmentRecoveryTitle:screenTitle(code,user),path:screenPath(code),fe:screens[code].fe};
+   if(code!=='ListAdmissionApplication')return [item];
+   return [{...item,admissionTab:'intake'},...['appointments','cancelled'].map(tab=>({...item,admissionTab:tab,label:admissionTabLabels[tab],path:admissionPath(code,tab)}))];
+  });
 }
 export function dashboardLink(user,detail,functions){
- const panels={ADMIN:{activity:'SystemAuditLog'},LECTURER:{schedule:'TimeTable_Lecturer',classes:'ClassDetail_Lecturer'},STUDENT:{schedule:'TimeTable_Student',grades:'StudentResults',equipment:'StudentAssetReceipt',loans:'StudentAssetReceipt',payments:'TuitionDetail_Student'},ACCOUNTANT:{transactions:'PaymentDetail',payments:'TuitionDetail'},IT_SUPPORT:{requests:'EquipmentRequestDetail_IT',loans:'ListAssetDetail'},MANAGER:{assignments:'AutoAssignmentDetail',attention:'ListStudent',contracts:'TrainingContractDetail'},HR:{registrations:'ListAdmissionApplicationDetail'}};
- const tasks={ADMIN:{disabled:'ListUser',locked:'ListUser',roles:'RolePermission'},LECTURER:{today:'TimeTable_Lecturer',attendance:'ListAttendance',grades:'ClassGradebook',requests:'ListEquipmentRequest'},STUDENT:{attendance:'StudentAttendance',grades:'StudentResults',tuition:'TuitionDetail_Student',equipment:'StudentAssets'},ACCOUNTANT:{pending:'ListPayment',mismatch:'ListPayment',refunds:'DepositList',compensation:'ListAssetIncident'},IT_SUPPORT:{pending:'ListEquipmentRequest_IT',otherRequests:'ListOtherEquipmentRequests_IT',handovers:'EquipmentHandoverDashboard',returns:'ListAssetRecovery',incidents:'ListAssetIncident'},MANAGER:{drafts:'ListTrainingContract',assignments:'AutoAssignmentReview',conflicts:'TimeTable_Manager',incomplete:'ListTrainingClosure',withdrawn:'ListTrainingClosure'},HR:{appointments:'ListAdmissionApplication',contacted:'ListAdmissionApplication',contracted:'ListAdmissionEnrollment',fresh:'ListAdmissionApplication',payments:'ListAdmissionEnrollment'}};
+ const panels={ADMIN:{activity:'SystemAuditLog'},LECTURER:{schedule:'TimeTable_Lecturer',classes:'ClassDetail_Lecturer'},STUDENT:{schedule:'TimeTable_Student',grades:'StudentResults',equipment:'StudentAssetReceipt',loans:'StudentAssetReceipt'},IT_SUPPORT:{requests:'EquipmentRequestDetail_IT',loans:'ListAssetDetail'},MANAGER:{classes:'ClassDetail'},HR:{registrations:'ListAdmissionApplicationDetail'}};
+ const tasks={ADMIN:{disabled:'ListUser',locked:'ListUser',roles:'RolePermission'},LECTURER:{today:'TimeTable_Lecturer',attendance:'ListAttendance',grades:'ClassGradebook',requests:'ListEquipmentRequest'},STUDENT:{attendance:'StudentAttendance',grades:'StudentResults',equipment:'StudentAssets',returns:'StudentAssets'},IT_SUPPORT:{pending:'ListEquipmentRequest_IT',otherRequests:'ListOtherEquipmentRequests_IT',handovers:'EquipmentHandoverDashboard',returns:'ListAssetRecovery',incidents:'ListAssetIncident'},HR:{appointments:'ListAdmissionApplication',contacted:'ListAdmissionApplication',fresh:'ListAdmissionApplication'}};
  const code=detail.taskKey?tasks[user.role]?.[detail.taskKey]:panels[user.role]?.[detail.panelKey];if(!code||!canScreen(code,user,functions))return null;
+ if(user.role==='HR'&&code==='ListAdmissionApplication'&&['appointments','contacted'].includes(detail.taskKey))
+  return admissionPath(code,detail.taskKey==='appointments'?'appointments':'follow-up');
  const key=!detail.taskKey&&!['list','notifications','report','results','student_attendance'].includes(screens[code]?.kind)?detail.row?.id:null;
  return screenPath(code,key);
 }

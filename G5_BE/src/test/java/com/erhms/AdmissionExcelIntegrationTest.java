@@ -97,7 +97,7 @@ class AdmissionExcelIntegrationTest {
                 .andExpect(status().isOk()).andReturn().getResponse().getContentAsByteArray();
         try (var workbook = new XSSFWorkbook(new ByteArrayInputStream(template))) {
             put(workbook.getSheetAt(0), 1, "  Nguyễn Văn An  ", " 0912.345-678 ",
-                    " AN@EXAMPLE.COM ", " Điện công nghiệp ", "Buổi sáng", " Cần tư vấn học phí. ");
+                    " AN@GMAIL.COM ", " Điện công nghiệp ", "Buổi sáng", " Cần tư vấn học phí. ");
             put(workbook.getSheetAt(0), 3, "Trần Thị Bình", "+84987654321", "binh@gmail.com", "May công nghiệp", "", "");
             upload(workbook).andExpect(status().isOk())
                     .andExpect(jsonPath("$.importedCount").value(2))
@@ -106,7 +106,7 @@ class AdmissionExcelIntegrationTest {
         assertEquals(3, registrations.count());
         var saved = registrations.findAll().stream().filter(row -> row.fullName.equals("Nguyễn Văn An")).findFirst().orElseThrow();
         assertEquals("0912345678", saved.phone);
-        assertEquals("an@example.com", saved.email);
+        assertEquals("an@gmail.com", saved.email);
         assertEquals("Điện công nghiệp", saved.programName);
         assertEquals("morning", saved.contactTime);
         assertEquals("Cần tư vấn học phí.", saved.description);
@@ -143,7 +143,7 @@ class AdmissionExcelIntegrationTest {
     void beanValidationRulesAlsoApplyToImportedNamesEmailsProgramsAndContactTimes() throws Exception {
         for (var invalid : List.of(Map.entry(0, "A"), Map.entry(0, "A".repeat(121)),
                 Map.entry(1, "09123abc78"), Map.entry(2, "invalid-email"), Map.entry(2, ""),
-                Map.entry(2, "   "), Map.entry(2, "student @gmail.com"), Map.entry(3, ""),
+                Map.entry(2, "   "), Map.entry(2, "student @gmail.com"), Map.entry(2, "student@gmail.com.example"), Map.entry(3, ""),
                 Map.entry(3, "Đ".repeat(256)), Map.entry(4, "midnight"), Map.entry(5, "A".repeat(2001)))) {
             try (var workbook = workbook()) {
                 valid(workbook.getSheetAt(0), 1);
@@ -159,7 +159,7 @@ class AdmissionExcelIntegrationTest {
     void duplicateRowsUseCanonicalPhoneAndNamesAndNeverInsert() throws Exception {
         try (var workbook = workbook()) {
             valid(workbook.getSheetAt(0), 1);
-            put(workbook.getSheetAt(0), 2, " nguyễn văn an ", "+84912345678", "new@example.com",
+            put(workbook.getSheetAt(0), 2, " nguyễn văn an ", "+84912345678", "new@gmail.com",
                     " điện công nghiệp ", "Buổi chiều", "Khác nội dung");
             upload(workbook).andExpect(status().isBadRequest())
                     .andExpect(jsonPath("$.fields['row.3.phone']").isString());
@@ -231,7 +231,7 @@ class AdmissionExcelIntegrationTest {
             upload(workbook).andExpect(status().isOk()).andExpect(jsonPath("$.importedCount").value(1));
             assertEquals(2,registrations.count());
             var fresh=registrations.findAll().stream().filter(row->!row.id.equals(old)).findFirst().orElseThrow();
-            assertEquals("an@example.com",fresh.email);assertEquals("0912345678",fresh.phone);
+            assertEquals("an@gmail.com",fresh.email);assertEquals("0912345678",fresh.phone);
             mvc.perform(get("/api/workspace/screens/ListAdmissionApplicationDetail/"+fresh.id).with(user(hr.email).roles("HR")))
                     .andExpect(status().isOk()).andExpect(jsonPath("$.record.status").value("NEW")).andExpect(jsonPath("$.canConsult").value(true));
             assertEquals("NOT_PROCEEDING",jdbc.queryForObject("SELECT status FROM consultation_followups WHERE consultation_id=?",String.class,old));
@@ -245,8 +245,8 @@ class AdmissionExcelIntegrationTest {
 
     @Test
     void anActiveAdmissionStillBlocksImportEvenWhenAnotherMatchingAdmissionWasDiscontinued() throws Exception {
-        storedRegistration("NOT_PROCEEDING"," AN@EXAMPLE.COM ");
-        storedRegistration(null,"an@example.com");
+        storedRegistration("NOT_PROCEEDING"," AN@GMAIL.COM ");
+        storedRegistration(null,"an@gmail.com");
         try (var workbook = workbook()) {
             valid(workbook.getSheetAt(0), 1);
             upload(workbook).andExpect(status().isBadRequest()).andExpect(jsonPath("$.fields['row.2.email']").isString()).andExpect(jsonPath("$.fields['row.2.phone']").isString());
@@ -256,10 +256,10 @@ class AdmissionExcelIntegrationTest {
 
     @Test
     void aDiscontinuedAdmissionDoesNotPermitDuplicateEmailsInsideTheSameNewFile() throws Exception {
-        storedRegistration("NOT_PROCEEDING","an@example.com");
+        storedRegistration("NOT_PROCEEDING","an@gmail.com");
         try (var workbook = workbook()) {
             valid(workbook.getSheetAt(0), 1);
-            put(workbook.getSheetAt(0), 2, "Người khác", "0987654321", " AN@EXAMPLE.COM ", "Khóa khác", "", "");
+            put(workbook.getSheetAt(0), 2, "Người khác", "0987654321", " AN@GMAIL.COM ", "Khóa khác", "", "");
             upload(workbook).andExpect(status().isBadRequest()).andExpect(jsonPath("$.fields['row.3.email']").value(org.hamcrest.Matchers.containsString("dòng 2")));
         }
         assertEquals(1,registrations.count());
@@ -267,8 +267,8 @@ class AdmissionExcelIntegrationTest {
 
     @Test
     void accountsRemainUniqueWhenAnAdmissionWithTheSameEmailHasBeenDiscontinued() throws Exception {
-        storedRegistration("NOT_PROCEEDING","an@example.com");User existing=actor("STUDENT");
-        jdbc.update("UPDATE m_user SET email='an@example.com' WHERE user_id=?",existing.id);
+        storedRegistration("NOT_PROCEEDING","an@gmail.com");User existing=actor("STUDENT");
+        jdbc.update("UPDATE m_user SET email='an@gmail.com' WHERE user_id=?",existing.id);
         try (var workbook = workbook()) {
             valid(workbook.getSheetAt(0), 1);
             upload(workbook).andExpect(status().isBadRequest()).andExpect(jsonPath("$.fields['row.2.email']").value(org.hamcrest.Matchers.containsString("tài khoản")));
@@ -293,12 +293,12 @@ class AdmissionExcelIntegrationTest {
             upload(workbook).andExpect(status().isOk());
             var row = workbook.getSheetAt(0).getRow(1);
             row.getCell(1).setCellValue("84912345678");
-            row.getCell(2).setCellValue("changed@example.com");
+            row.getCell(2).setCellValue("changed@gmail.com");
             upload(workbook).andExpect(status().isBadRequest())
                     .andExpect(jsonPath("$.fields['row.2.phone']").isString());
         }
         assertEquals(1, registrations.count());
-        assertEquals("an@example.com", registrations.findAll().get(0).email);
+        assertEquals("an@gmail.com", registrations.findAll().get(0).email);
     }
 
     @Test
@@ -417,7 +417,7 @@ class AdmissionExcelIntegrationTest {
     }
 
     private void valid(Sheet sheet, int row) {
-        put(sheet, row, "Nguyễn Văn An", "0912345678", "an@example.com", "Điện công nghiệp", "Bất kỳ", "Cần tư vấn");
+        put(sheet, row, "Nguyễn Văn An", "0912345678", "an@gmail.com", "Điện công nghiệp", "Bất kỳ", "Cần tư vấn");
     }
 
     private void put(Sheet sheet, int index, String... values) {

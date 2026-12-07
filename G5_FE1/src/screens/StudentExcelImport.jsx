@@ -13,7 +13,7 @@ const modes={
  },
  studentAccounts:{
   endpoint:'/api/workspace/student-accounts',filename:'mau-nhap-hoc-vien.xlsx',title:'Nhập học viên từ Excel',sheet:'Hoc vien',people:'học viên',
-  description:<>Thêm học viên trực tiếp vào danh sách cấp tài khoản, không cần chuyển hồ sơ từ tuyển sinh. Sau khi nhập, chọn <strong>Lập hợp đồng</strong>, sau đó <strong>Tạo tài khoản</strong>. Hợp đồng sẽ tự gắn với tài khoản theo email học viên.</>,
+  description:<>Thêm học viên trực tiếp vào danh sách cấp tài khoản, không cần chuyển hồ sơ từ tuyển sinh. Sau khi nhập, chọn <strong>Tạo tài khoản</strong> để cấp tài khoản theo email học viên.</>,
   fields:'Bắt buộc điền họ tên, số điện thoại, email và khóa quan tâm.'
  }
 };

@@ -1,10 +1,11 @@
 import {dashboardPath,firstAllowedPath,resolveRole,workspaceRoute} from './roles.js';
-import {contractPreparationReturnPath,contractQueueReturnPath,equipmentRequestFolderPath,hasEquipmentRecoveryTabs,otherEquipmentPath,screenNavigation,screenPath,screenRoute,screens,screenTitle} from './screens/access.js';
+import {admissionPath,equipmentRequestFolderPath,fromAdmissionAccounts,hasEquipmentRecoveryTabs,otherEquipmentPath,screenNavigation,screenPath,screenRoute,screens,screenTitle} from './screens/access.js';
+import {admissionTab,admissionTabLabels} from './screens/admissionDashboard.js';
 
 const origin='https://workspace.invalid';
 const forbiddenSections=new Set(['unsupported','redirect','forbidden','missing']);
 const sectionLabels={dashboard:'Dashboard',users:'Tài khoản', 'user-create':'Thêm tài khoản', 'user-detail':'Chi tiết tài khoản', 'user-edit':'Chỉnh sửa tài khoản',permissions:'Vai trò & phân quyền',settings:'Cấu hình hệ thống',audit:'Nhật ký hệ thống',profile:'Thông tin tài khoản',recruitment:'Tuyển dụng'};
-const sameRecordParents={AdmissionConsultation:'ListAdmissionApplicationDetail',EditStudentProfile:'StudentProfileDetail',EditTrainingContract:'TrainingContractDetail',ContractSignature:'TrainingContractDetail',EditCourse:'CourseDetail',EditClass:'ClassDetail',Attendance_Correction:'ClassAttendance',AssetHandover:'EquipmentRequestDetail_IT',EditAsset:'AssetDetail',AssetMaintenance:'AssetDetail',PaymentInstruction:'TuitionDetail',RecordWithdrawal:'TrainingClosureDetail_Withdrawal'};
+const sameRecordParents={AdmissionConsultation:'ListAdmissionApplicationDetail',EditStudentProfile:'StudentProfileDetail',EditCourse:'CourseDetail',EditClass:'ClassDetail',Attendance_Correction:'ClassAttendance',AssetHandover:'EquipmentRequestDetail_IT',EditAsset:'AssetDetail',AssetMaintenance:'AssetDetail',RecordWithdrawal:'TrainingClosureDetail_Withdrawal'};
 const listKinds=new Set(['list','notifications','timetable','report','results','student_attendance','student_accounts','master_list','gradebook']);
 
 /** History may only supply same-origin workspace locations, never arbitrary URLs. */
@@ -24,14 +25,16 @@ function item(href,user,functions){
  let label=sectionLabels[section];
  if(section==='screen'){
   const {screen,id}=route;
-  if(screen.code==='AdmissionContractSigning'&&id)label='Chi tiết hợp đồng cần ký';
-  else if(screen.code==='ClassGradebook'&&id)label='Bảng điểm lớp';
+  if(screen.code==='ClassGradebook'&&id)label='Bảng điểm lớp';
   else if(screen.code==='FaceEnrollment'&&id)label='Mẫu khuôn mặt học viên';
   else if(screen.code==='FaceAttendance'&&id)label='Quét khuôn mặt';
   else if(screen.code==='AttendanceReport'&&id)label='Thống kê lớp học';
+  else if(screen.code==='ListAdmissionApplication'){
+   const tab=admissionTab(new URL(href,origin).searchParams);
+   label=tab==='intake'?screenTitle(screen.code,user):admissionTabLabels[tab];
+  }
+  else if(screen.code==='ListAdmissionApplicationDetail'&&id&&new URL(href,origin).searchParams.get('view')==='documents')label='Giấy tờ hồ sơ';
   else if(screen.code==='StudentCertificates'&&id)label='Chi tiết chứng chỉ';
-  else if(screen.code==='StudentDepositRefund'&&id)label='Chi tiết hoàn tiền cọc';
-  else if(screen.code==='StudentRetake'&&!id)label='Lời mời học lại';
   else if(['ListEquipmentRequest_IT','EquipmentHandoverDashboard'].includes(screen.code)){
    const params=new URL(href,origin).searchParams,folder=equipmentRequestFolderPath(params.get('folder'),params);
    label=folder.includes('equipmentView=handover')?'Bàn giao theo học viên':folder.includes('?')?'Thư mục lớp':screenTitle(screen.code,user);
@@ -55,6 +58,14 @@ function ancestor(href,user,functions){
  if(path==='/admin/users/new'||/^\/admin\/users\/[1-9][0-9]*\/view$/.test(path))return '/admin/users';
  if(!route)return null;
  const {screen,id}=route,code=screen.code;
+ if(id&&['ListAdmissionApplicationDetail','FaceEnrollment'].includes(code)&&fromAdmissionAccounts(url.searchParams)){
+  const accounts=screenPath('AdmissionStudentAccounts');
+  if(permitted(accounts,user,functions))return accounts;
+ }
+ if(code==='ListAdmissionApplicationDetail'){
+  const list=admissionPath('ListAdmissionApplication',admissionTab(url.searchParams));
+  if(permitted(list,user,functions))return list;
+ }
  if(code==='ListAssetIncident'&&hasEquipmentRecoveryTabs(user,functions))return screenPath('ListAssetRecovery');
  if(code==='ListOtherEquipmentRequests_IT'&&permitted(screenPath('ListEquipmentRequest_IT'),user,functions))return screenPath('ListEquipmentRequest_IT');
  if(['EquipmentRequestDetail_IT','AssetHandover','AssetHandover_Receipt'].includes(code)){
@@ -70,18 +81,18 @@ function ancestor(href,user,functions){
   if(folder.includes('?')&&permitted(folder,user,functions))return folder;
   if(code==='AssetHandover_Receipt'&&permitted(screenPath('EquipmentHandoverDashboard'),user,functions))return screenPath('EquipmentHandoverDashboard');
  }
- if(['StudentRetake','StudentDepositRefund'].includes(code)&&id)return screenPath(code);
- if(code==='AddTrainingContract'){
-  const queue=contractPreparationReturnPath(url.searchParams)||contractQueueReturnPath(url.searchParams);
-  if(queue&&permitted(queue,user,functions))return queue;
- }
  if(user.role==='ADMIN'&&code==='ClassDetail')return screenPath('CourseSchedules');
- if(code==='ListAdmissionApplicationDetail'){
-  const from=url.searchParams.get('from');
-  if(from==='ListAdmissionEnrollment'){
-   const parent=screenPath(from)+'?tab='+(url.searchParams.get('tab')==='forwarded'?'forwarded':'waiting');
+ if(code==='ClassLearnerDetail'){
+  const classId=url.searchParams.get('classId');
+  if(/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(classId||'')){
+   const parent=screenPath('ClassProgressDetail',classId);
    if(permitted(parent,user,functions))return parent;
   }
+ }
+ // Face scanning is opened from a session's attendance, which keeps the attendance list filters.
+ if(code==='FaceAttendance'&&id){
+  const parent=screenPath('ClassAttendance',id)+url.search;
+  if(permitted(parent,user,functions))return parent;
  }
  if(code==='TimeTable_EditSession'){
   const record=url.searchParams.get('returnClassId');
@@ -91,10 +102,9 @@ function ancestor(href,user,functions){
  if(screen.kind==='master_add'||screen.kind==='master_edit')return screenPath('List'+screen.masterSuffix);
  let back=sameRecordParents[code]||screen.back;
  if(!back)return null;
- if(code==='PaymentInstruction')back=user.role==='STUDENT'?'TuitionDetail_Student':user.role==='HR'?'PaymentStatus_Admissions':back;
- if(id&&(sameRecordParents[code]===back||code==='PaymentInstruction')){
+ if(id&&(sameRecordParents[code]===back)){
   let parent=screenPath(back,id);
-  if(back==='ListAdmissionApplicationDetail'&&url.search)parent+=url.search;
+  if(back==='ListAdmissionApplicationDetail')parent=admissionPath(back,admissionTab(url.searchParams),id);
   if(permitted(parent,user,functions))return parent;
  }
  // Some .back targets refer to another record type (loan -> request, contract ->
@@ -154,7 +164,6 @@ export function updateBreadcrumbTrail(trail,target,user,functions=[],{replace=fa
  const previous=(Array.isArray(trail)&&trail.length?restoreBreadcrumbTrail(trail,trail.at(-1)?.href,user,functions):[]).filter(entry=>permitted(entry.href,user,functions));
  if(Number.isInteger(trailIndex)&&trailIndex>=0&&trailIndex<previous.length&&pathname(previous[trailIndex].href)===pathname(location))return withHome([...previous.slice(0,trailIndex),item(location,user,functions)],user,functions);
  const last=previous.at(-1),from=last&&screenRoute(pathname(last.href)),to=screenRoute(pathname(location));
- if(to?.screen.code==='StudentRetake'&&from?.screen.code!=='StudentRetake')return initialBreadcrumbTrail(location,user,functions);
  if(to?.screen.code==='ViewNotification'&&!['ListNotification','ViewNotification'].includes(from?.screen.code)){
   return initialBreadcrumbTrail(location,user,functions);
  }

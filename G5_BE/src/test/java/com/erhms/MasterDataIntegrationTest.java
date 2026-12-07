@@ -105,14 +105,14 @@ class MasterDataIntegrationTest {
    write(role,"Add"+suffix,null,input("FORBIDDEN","Sai quyền","ACTIVE",0)).andExpect(status().isForbidden());write(role,"Edit"+suffix,id,input("FORBIDDEN","Sai quyền","ACTIVE",0)).andExpect(status().isForbidden());remove(role,"List"+suffix,id,0).andExpect(status().isForbidden());
   }
  }
- @Test void professionAndClassroomChoicesComeFromTheirMastersAndBankSeedsAreAvailable()throws Exception{
+ @Test void classroomChoicesAreAvailableAndLegacyBankSeedsArePreserved()throws Exception{
   var createRoom=Map.<String,Object>of("code","th01","status","ACTIVE");
   String room=body(write("ADMIN","AddClassroom",null,createRoom).andExpect(status().isOk()).andReturn()).path("id").asText();
   mvc.perform(get("/api/workspace/screens/AddCourse").with(user(actors.get("ADMIN").email).roles("ADMIN"))).andExpect(status().isForbidden());
   mvc.perform(get("/api/workspace/screens/TimeTable_EditSession").with(user(actors.get("ADMIN").email).roles("ADMIN")))
    .andExpect(status().isOk()).andExpect(jsonPath("$.options.classrooms[0].id").value(room))
    .andExpect(jsonPath("$.options.classrooms[0].name").value("Phòng TH01"));
-  mvc.perform(get("/api/workspace/screens/ListPayment").with(user(actors.get("ACCOUNTANT").email).roles("ACCOUNTANT"))).andExpect(status().isOk()).andExpect(jsonPath("$.options.banks.length()").value(10));
+  mvc.perform(get("/api/workspace/screens/ListPayment").with(user(actors.get("ADMIN").email).roles("ADMIN"))).andExpect(status().isNotFound());
   assertEquals(10,jdbc.queryForObject("SELECT COUNT(*) FROM m_bank",Integer.class));
   var course=Map.<String,Object>of("name","Khóa học","code","KH-01","durationMonths",3,"totalSessions",20,"classCapacity",20,"tuitionFee",1000,"objectives","Thực hành","status","DRAFT","assessments",List.of());
   var payload=new HashMap<>(course);payload.put("lecturers",List.of());payload.put("managerId",actors.get("MANAGER").id);business("ADMIN","AddCourse",null,payload).andExpect(status().isForbidden());

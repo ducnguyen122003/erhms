@@ -19,7 +19,7 @@ import java.time.format.DateTimeFormatter;
  * <pre>mvn spring-boot:run -Dspring-boot.run.profiles=import
  *   -Dspring-boot.run.arguments="--server.port=0 --erhms.import.students-file=D:\ds.xlsx"</pre>
  * Optional: --erhms.import.password (default 12312345), --erhms.import.starts-on=yyyy-MM-dd (default next Monday),
- * --erhms.import.class-size (default 30), --erhms.import.manager-email / accountant-email / it-email,
+ * --erhms.import.class-size (default 30), --erhms.import.manager-email / it-email,
  * --erhms.import.equipment-group, --erhms.import.lecturer-domain, --erhms.import.dry-run=true.
  * Runs once, prints a report and stops the application.
  */
@@ -48,7 +48,7 @@ class CohortImportRunner implements ApplicationRunner {
                     property("password", "12312345"),
                     startsOn.isBlank() ? null : LocalDate.parse(startsOn),
                     Integer.parseInt(property("class-size", "30")),
-                    property("manager-email", ""), property("accountant-email", ""), property("it-email", ""),
+                    property("manager-email", ""), property("it-email", ""),
                     property("equipment-group", ""), property("lecturer-domain", ""),
                     Boolean.parseBoolean(property("dry-run", "false")));
             print(service.run(options), options);

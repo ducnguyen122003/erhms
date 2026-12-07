@@ -1,5 +1,5 @@
 import {useEffect,useRef,useState} from 'react';
-import {Activity,BookOpen,BriefcaseBusiness,Building2,CalendarDays,CircleHelp,FileText,LayoutDashboard,LogOut,Menu,RefreshCw,Settings2,ShieldCheck,UserRound,Users,Wallet,Wrench,X} from 'lucide-react';
+import {Activity,BookOpen,BriefcaseBusiness,Building2,CalendarDays,CircleHelp,FileText,LayoutDashboard,LogOut,Menu,RefreshCw,Settings2,ShieldCheck,UserRound,Users,Wrench,X} from 'lucide-react';
 import {api,logout} from './api';
 import {dashboardPath,dashboardRoles,firstAllowedPath,resolveRole,roleError,workspaceRoute} from './roles';
 import UserProfile from './UserProfile';
@@ -14,22 +14,21 @@ import SystemSettingsPage from './admin/SystemSettingsPage';
 import AdminDashboard from './dashboards/AdminDashboard';
 import LecturerDashboard from './dashboards/LecturerDashboard';
 import StudentDashboard from './dashboards/StudentDashboard';
-import AccountantDashboard from './dashboards/AccountantDashboard';
 import ITSupportDashboard from './dashboards/ITSupportDashboard';
 import ManagerDashboard from './dashboards/ManagerDashboard';
 import HRDashboard from './dashboards/HRDashboard';
 import './workspace.css';
 import ScreenRouter from './screens/ScreenRouter';
 import {DashboardNavigationContext} from './dashboards/DashboardUI';
-import {canScreen,dashboardLink,hasEquipmentRecoveryTabs,screenNavigation,screenRoute} from './screens/access';
-import {admissionDashboardCodes,admissionMenuActive} from './screens/admissionDashboard';
+import {canScreen,dashboardLink,fromAdmissionAccounts,hasEquipmentRecoveryTabs,screenNavigation,screenRoute} from './screens/access';
+import {admissionMenuActive,admissionTab} from './screens/admissionDashboard';
 import WorkspaceBreadcrumbs from './WorkspaceBreadcrumbNav.jsx';
 import {breadcrumbHome,breadcrumbLocation,restoreBreadcrumbTrail,updateBreadcrumbTrail} from './workspaceBreadcrumbs.js';
 import NotificationBell from './NotificationBell';
 import ThemeToggle from './ThemeToggle';
 
-const dashboards={ADMIN:AdminDashboard,LECTURER:LecturerDashboard,STUDENT:StudentDashboard,ACCOUNTANT:AccountantDashboard,IT_SUPPORT:ITSupportDashboard,MANAGER:ManagerDashboard,HR:HRDashboard};
-const roleIcons={ADMIN:ShieldCheck,LECTURER:BookOpen,STUDENT:CalendarDays,ACCOUNTANT:Wallet,IT_SUPPORT:Wrench,MANAGER:Users,HR:BriefcaseBusiness};
+const dashboards={ADMIN:AdminDashboard,LECTURER:LecturerDashboard,STUDENT:StudentDashboard,IT_SUPPORT:ITSupportDashboard,MANAGER:ManagerDashboard,HR:HRDashboard};
+const roleIcons={ADMIN:ShieldCheck,LECTURER:BookOpen,STUDENT:CalendarDays,IT_SUPPORT:Wrench,MANAGER:Users,HR:BriefcaseBusiness};
 const initials=name=>(name||'').trim().split(/\s+/).slice(-2).map(part=>part[0]).join('').toUpperCase()||'ER';
 const administration=[['USER_ACCOUNTS','/admin/users','Tài khoản',Users,['users','user-detail','user-edit','user-create'],'FE-02'],['ROLE_PERMISSIONS','/admin/permissions','Vai trò & phân quyền',ShieldCheck,['permissions'],'FE-02'],['SYSTEM_CONFIG','/admin/settings','Cấu hình hệ thống',Settings2,['settings'],'FE-02'],['SYSTEM_AUDIT_LOG','/admin/audit-logs','Nhật ký hệ thống',Activity,['audit'],'FE-02']];
 const workspaceLocation=()=>breadcrumbLocation(window.location.pathname+window.location.search+window.location.hash)||'/';
@@ -54,7 +53,8 @@ export default function RoleWorkspace({user,onUserUpdate,onLogout,theme,onToggle
  const businessRoute=screenRoute(path),businessNavigation=screenNavigation(user,functions||[]);
  const menuActive=item=>{
   const current=businessRoute?.screen;
-  if(item.code==='StudentDepositRefund')return current?.code===item.code;
+  if(current?.code==='ListAdmissionApplicationDetail'&&fromAdmissionAccounts(new URLSearchParams(window.location.search))
+    &&canScreen('AdmissionStudentAccounts',user,functions||[]))return item.code==='AdmissionStudentAccounts';
   if(item.code==='ListAssetRecovery'&&hasEquipmentRecoveryTabs(user,functions)&&current?.fe==='FE-18')return true;
   if(item.code==='ListEquipmentRequest_IT'&&current?.code==='ListOtherEquipmentRequests_IT')return true;
   if(['ListEquipmentRequest_IT','EquipmentHandoverDashboard'].includes(item.code)&&['EquipmentRequestDetail_IT','AssetHandover','AssetHandover_Receipt'].includes(current?.code)){
@@ -62,7 +62,7 @@ export default function RoleWorkspace({user,onUserUpdate,onLogout,theme,onToggle
    const handover=view==='handover'||(view!=='other'&&current.code==='AssetHandover_Receipt');
    return item.code===(handover?'EquipmentHandoverDashboard':'ListEquipmentRequest_IT');
   }
-  return admissionDashboardCodes.includes(item.code)?admissionMenuActive(current?.code,item.code,window.location.search):current?.fe===item.fe&&(item.fe==='FE-09'?current.code.startsWith('AutoAssignment')===item.code.startsWith('AutoAssignment'):item.fe==='FE-15'?current.code.startsWith('Deposit')===item.code.startsWith('Deposit'):true);
+  return item.admissionTab?admissionMenuActive(current?.code,admissionTab(new URLSearchParams(window.location.search)),item.admissionTab):current?.fe===item.fe;
  };
  function navigate(next,{replace=false,notice='',trailIndex=null}={}){
   if(!window.dispatchEvent(new Event('erhms-before-navigate',{cancelable:true})))return;
@@ -124,14 +124,14 @@ export default function RoleWorkspace({user,onUserUpdate,onLogout,theme,onToggle
   <aside className="erhms-sidebar" aria-label="Điều hướng chính"><div className="erhms-brand-row"><Brand/><button className="erhms-mobile-close icon-btn" onClick={()=>setMenuOpen(false)} aria-label="Đóng menu"><X size={19}/></button></div><div className="erhms-sidebar-scroll"><p className="erhms-nav-label">KHÔNG GIAN LÀM VIỆC</p><nav>
    {has('DASHBOARD')&&<button className={section==='dashboard'?'active':''} aria-current={section==='dashboard'?'page':undefined} onClick={()=>navigate(dashboardPath(user))}><LayoutDashboard size={17}/>Dashboard</button>}
    {administration.filter(item=>has(item[0])).map(([code,target,label,Icon,sections])=><button key={code} className={sections.includes(section)?'active':''} aria-current={sections.includes(section)?'page':undefined} onClick={()=>navigate(target)}><Icon size={17}/>{label}</button>)}
-   {businessNavigation.map(item=><button key={item.code} className={menuActive(item)?'active':''} onClick={()=>navigate(item.path)}><FileText size={17}/><span>{item.label}</span></button>)}
+   {businessNavigation.map(item=>{const active=menuActive(item);return <button key={item.path} className={active?'active':''} aria-current={active?'page':undefined} onClick={()=>navigate(item.path)}><FileText size={17}/><span>{item.label}</span></button>;})}
   </nav><p className="erhms-nav-label erhms-personal-label">CÁ NHÂN</p><nav>{has('PROFILE')&&<button className={section==='profile'?'active':''} onClick={()=>navigate('/profile')}><UserRound size={17}/>Thông tin tài khoản</button>}</nav>
    <div className="erhms-sidebar-note-wrap"><div className="erhms-sidebar-note"><b><i/>Một hành trình học nghề</b><p>Kết nối tuyển sinh, đào tạo<br/>và quản lý thiết bị.</p></div></div></div><div className="erhms-sidebar-bottom"><div className="erhms-account"><button className="erhms-account-user" disabled={!has('PROFILE')} onClick={()=>navigate('/profile')}><span className="erhms-avatar">{initials(user.fullName)}</span><span><b>{user.fullName}</b><small>{config?.label||'Vai trò không hợp lệ'}</small></span></button><button className="icon-btn" onClick={signout} disabled={signingOut} aria-label="Đăng xuất"><LogOut size={17}/></button></div></div>
   </aside><div className="erhms-main-wrap"><header className="erhms-topbar"><button className="erhms-mobile-toggle icon-btn" onClick={()=>setMenuOpen(value=>!value)} aria-expanded={menuOpen} aria-label="Mở menu"><Menu size={21}/></button><WorkspaceBreadcrumbs trail={breadcrumbs} home={functions?breadcrumbHome(user,functions):null} onNavigate={navigate}/><span className="erhms-screen-code">{businessRoute?.screen.fe||adminSection?.[5]|| (section==='profile'?'FE-06':'FE-01')}</span><div className="erhms-topbar-actions"><time className="erhms-date">{new Intl.DateTimeFormat('vi-VN',{weekday:'long',day:'numeric',month:'long',year:'numeric',timeZone:'Asia/Ho_Chi_Minh'}).format(new Date())}</time>
    <ThemeToggle theme={theme} onToggle={onToggleTheme}/>
    <NotificationBell canList={canScreen('ListNotification',user,functions||[])} canView={canScreen('ViewNotification',user,functions||[])}
-    canRetake={canScreen('StudentRetake',user,functions||[])} canOpenConsultation={canScreen('ListAdmissionApplicationDetail',user,functions||[])}
-    canOpenCompensation={canScreen('AssetIncidentDetail_Accountant',user,functions||[])} canOpenCertificate={canScreen('StudentCertificates',user,functions||[])}
+    canOpenConsultation={canScreen('ListAdmissionApplicationDetail',user,functions||[])}
+    canOpenCertificate={canScreen('StudentCertificates',user,functions||[])}
     route={location} revision={reload} onNavigate={navigate} onLogout={onLogout}/>
    <button className="erhms-avatar" onClick={()=>has('PROFILE')&&navigate('/profile')} aria-label="Mở thông tin tài khoản">{initials(user.fullName)}</button></div></header>
    <main id="workspace-main" className="erhms-main" ref={mainRef} tabIndex={-1}>{logoutError&&<div role="alert" className="error">{logoutError}</div>}{content}</main><footer className="erhms-footer"><span><ShieldCheck size={13}/>BK-VTCMS · Kết nối tuyển sinh, đào tạo và quản lý thiết bị.</span><span>{data?.updatedAt?'Cập nhật: '+new Date(data.updatedAt).toLocaleString('vi-VN',{timeZone:'Asia/Ho_Chi_Minh'}):''}</span></footer>

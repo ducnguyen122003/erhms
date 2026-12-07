@@ -2,7 +2,7 @@ import {useEffect,useRef,useState} from 'react';
 import {Download} from 'lucide-react';
 import {api} from '../api';
 import {AdminMessage} from '../admin/AdminUI';
-import {savePdfBlob as saveBlob} from './contractPdf';
+import {downloadBlob as saveBlob} from './downloadBlob';
 
 export default function EquipmentHandoverDownload({id,disabled,onLogout}) {
  const [busy,setBusy]=useState(false);

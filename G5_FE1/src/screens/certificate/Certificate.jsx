@@ -8,7 +8,7 @@ const ROSETTE = rosettePaths();
 
 function Seal({center}) {
  const ring = `${center.toUpperCase()} · CHỨNG CHỈ HOÀN THÀNH · `;
- // The screen copy and the hidden print copy are both in the page, so each seal needs its own path id.
+ // Each certificate on a page needs its own path id for the seal's ring text.
  const id = 'cert-seal-' + useId().replace(/[^A-Za-z0-9_-]/g, '');
  return <svg className="cert-seal" viewBox="0 0 200 200" aria-hidden="true">
   <defs><path id={id} d="M100 100 m-74 0 a74 74 0 1 1 148 0 a74 74 0 1 1 -148 0"/></defs>
@@ -34,7 +34,7 @@ function VerifyCode({url}) {
  return svg ? <span className="cert-qr" role="img" aria-label="Mã QR xác minh chứng chỉ" dangerouslySetInnerHTML={{__html: svg}}/> : <span className="cert-qr"/>;
 }
 
-/** The printable completion certificate. Sizes scale with the sheet width, so the same markup prints on A4 landscape. */
+/** The completion certificate. Sizes scale with the sheet width, so the same markup fills the A4 landscape PDF. */
 export default function Certificate({certificate, verifyHref}) {
  const center = certificate.centerName || 'Trung tâm đào tạo BK-VTCMS';
  const signature = signatureName(certificate.signerName);

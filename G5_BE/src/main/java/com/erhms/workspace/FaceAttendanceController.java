@@ -18,6 +18,7 @@ import org.springframework.web.bind.annotation.RestController;
 
 import java.nio.charset.StandardCharsets;
 import java.util.Map;
+import java.util.UUID;
 
 /** Face registration, face check-in and end-of-course attendance statistics. */
 @RestController
@@ -54,15 +55,26 @@ public class FaceAttendanceController {
 
     @GetMapping("/face/students/{id}")
     @Transactional(readOnly = true)
-    public Map<String, Object> student(@PathVariable String id) {
-        return faces.student(id, workspace.access(ENROLLMENT));
+    public Map<String, Object> student(@PathVariable String id, @RequestParam(required = false) UUID admissionId) {
+        return faces.student(id, enrollmentActor(id, admissionId));
     }
 
     @PostMapping("/face/students/{id}/samples")
     @Transactional
-    public Map<String, Object> addSamples(@PathVariable String id, @RequestBody Map<String, Object> input, HttpServletRequest request) {
+    public Map<String, Object> addSamples(@PathVariable String id, @RequestParam(required = false) UUID admissionId,
+                                           @RequestBody Map<String, Object> input, HttpServletRequest request) {
+        User actor = enrollmentActor(id, admissionId);
         audit(request, ENROLLMENT, "Đăng ký mẫu khuôn mặt", id);
-        return faces.addSamples(id, input, workspace.access(ENROLLMENT));
+        return faces.addSamples(id, input, actor);
+    }
+
+    private User enrollmentActor(String studentId, UUID admissionId) {
+        User actor = workspace.access(ENROLLMENT);
+        if (admissionId != null) {
+            workspace.access("ListAdmissionApplicationDetail");
+            faces.requireAdmissionStudent(admissionId, studentId, actor);
+        }
+        return actor;
     }
 
     /** Registered face crops are shown on the registration screen and on the check-in kiosk. */

@@ -3,7 +3,8 @@ import {ArrowLeft, ArrowUpRight, CheckCircle2, ImagePlus, Images, ScanFace, Tria
 import {api} from '../../api';
 import {AdminLoading, AdminMessage, AdminPage, AdminPagination, formatTime} from '../../admin/AdminUI';
 import {dashboardRoles} from '../../roles';
-import {screenPath} from '../access';
+import {admissionPath, canScreen, fromAdmissionAccounts, screenPath} from '../access';
+import {admissionTab} from '../admissionDashboard';
 import {useUnsavedChanges} from '../ScreenForm';
 import {analyzePhoto, cropFace, imageFileToCanvas, loadFaceEngine} from '../face/faceEngine';
 import {playBeep, unlockSound} from '../face/feedback';
@@ -15,7 +16,12 @@ import '../face/face.css';
 const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export default function FaceEnrollment(props) {
- return props.accountId ? <StudentFaces {...props} studentId={props.accountId}/> : <StudentList {...props}/>;
+ if (!props.accountId) return <StudentList {...props}/>;
+ const params = new URLSearchParams(window.location.search);
+ const admissionId = params.get('admissionId');
+ const accountsOrigin = fromAdmissionAccounts(params) && canScreen('AdmissionStudentAccounts', props.user, props.functions);
+ return <StudentFaces key={JSON.stringify([props.accountId, admissionId])} {...props}
+  studentId={props.accountId} admissionId={admissionId} returnTab={admissionTab(params)} accountsOrigin={accountsOrigin}/>;
 }
 
 function Page({user, children}) {
@@ -110,18 +116,27 @@ function StudentList({user, onNavigate, onLogout}) {
  </Page>;
 }
 
-function StudentFaces({user, studentId, onNavigate, onLogout}) {
+function StudentFaces({user, studentId, admissionId, returnTab, accountsOrigin, onNavigate, onLogout, initialNotice}) {
+ const context = admissionId ? '?' + new URLSearchParams({admissionId}) : '';
+ const admissionHref = uuidPattern.test(admissionId || '')
+  ? admissionPath('ListAdmissionApplicationDetail', returnTab, admissionId)
+  : null;
+ const endpoint = '/api/workspace/face/students/' + encodeURIComponent(studentId);
+ const backHref = accountsOrigin ? screenPath('AdmissionStudentAccounts') : admissionHref || screenPath('FaceEnrollment');
+ const back = () => onNavigate(backHref);
+ const backLabel = accountsOrigin ? 'Quay lại danh sách tạo tài khoản'
+  : admissionHref ? 'Quay lại hồ sơ tuyển sinh' : 'Danh sách học viên';
  const [data, setData] = useState(null), [loadError, setLoadError] = useState(''), [revision, setRevision] = useState(0);
  const [mode, setMode] = useState('camera'), [pending, setPending] = useState(null), [dragging, setDragging] = useState(false);
  const [processing, setProcessing] = useState(false), [saving, setSaving] = useState(false);
- const [error, setError] = useState(''), [notice, setNotice] = useState('');
+ const [error, setError] = useState(''), [notice, setNotice] = useState(initialNotice || '');
  const [engine, setEngine] = useState({state: 'idle', error: ''});
  const engineRef = useRef(null), inFlight = useRef(false), dirty = useUnsavedChanges();
 
  useEffect(() => {
   const controller = new AbortController();
   setLoadError('');
-  api('/api/workspace/face/students/' + studentId, {signal: controller.signal}).then(result => {
+  api(endpoint + context, {signal: controller.signal}).then(result => {
    if (controller.signal.aborted) return;
    setData(result);
    if (!result.canWrite) {
@@ -133,7 +148,7 @@ function StudentFaces({user, studentId, onNavigate, onLogout}) {
    if (cause.status === 401) onLogout(); else setLoadError(cause.message);
   });
   return () => controller.abort();
- }, [studentId, revision, onLogout]);
+ }, [endpoint, context, revision, onLogout]);
 
  const record = data?.record, samples = data?.samples || [], classes = data?.classes || [];
  const canEnroll = Boolean(data?.canWrite && !samples.length);
@@ -213,7 +228,7 @@ function StudentFaces({user, studentId, onNavigate, onLogout}) {
   setError('');
   setNotice('');
   try {
-   const result = await api('/api/workspace/face/students/' + studentId + '/samples', {method: 'POST', body: JSON.stringify({samples: items})});
+   const result = await api(endpoint + '/samples' + context, {method: 'POST', body: JSON.stringify({samples: items})});
    setData(result);
    setNotice(result.notice);
    discard();
@@ -228,7 +243,10 @@ function StudentFaces({user, studentId, onNavigate, onLogout}) {
   }
  }
 
- if (!record) return <Page user={user}><AdminLoading error={loadError} onRetry={() => setRevision(value => value + 1)}/></Page>;
+ if (!record) return <Page user={user}>
+  <AdminLoading error={loadError} onRetry={() => setRevision(value => value + 1)}/>
+  {loadError && <button type="button" className="admin-secondary" onClick={back}><ArrowLeft size={14}/>{backLabel}</button>}
+ </Page>;
  const frontal = samples.find(sample => sample.pose === 'FRONT') || samples[0];
 
  return <Page user={user}>
@@ -243,8 +261,9 @@ function StudentFaces({user, studentId, onNavigate, onLogout}) {
      {(!record.accountEnabled || record.accountLocked) && <span className="face-chip is-danger">Tài khoản đang khóa</span>}
      {classes.map(entry => <span key={entry.id} className="face-chip">{entry.code}</span>)}
     </div>
+    {data.plannedClass && <p className="face-muted face-planned-class" role="note">Lớp đã chọn khi hẹn nộp hồ sơ: <b>{data.plannedClass.code} · {data.plannedClass.name}</b>. Học viên sẽ được tự động xếp vào lớp này ngay sau khi lưu khuôn mặt.</p>}
    </div>
-   <button type="button" className="admin-secondary" onClick={() => onNavigate(screenPath('FaceEnrollment'))}><ArrowLeft size={14}/>Danh sách học viên</button>
+   <button type="button" className="admin-secondary" onClick={back}><ArrowLeft size={14}/>{backLabel}</button>
   </section>
   <AdminMessage error={loadError || error} notice={notice}/>
 

@@ -1,5 +1,6 @@
 package com.erhms.admin.service;
 
+import com.erhms.user.validation.GmailAddress;
 import com.erhms.admin.dto.AdminAccountInput;
 import com.erhms.admin.dto.AdminAccountEditInput;
 import com.erhms.admin.dto.AdminAccountLockInput;
@@ -37,51 +38,24 @@ import org.springframework.web.context.request.ServletRequestAttributes;
 
 @Service
 public class AdminAccountsService {
-    // Keep business history intact even when foreign-key actions are changed in a future migration.
-    private static final String BUSINESS_REFERENCES = """
-            SELECT COUNT(*) FROM (
-                SELECT created_by AS user_id FROM recruitment_requests WHERE created_by = :id
-                UNION ALL SELECT actor_id FROM request_events WHERE actor_id = :id
-                UNION ALL SELECT lecturer_id FROM training_classes WHERE lecturer_id = :id
-                UNION ALL SELECT student_id FROM training_enrollments WHERE student_id = :id
-                UNION ALL SELECT student_id FROM training_attendance WHERE student_id = :id
-                UNION ALL SELECT student_id FROM training_contracts WHERE student_id = :id
-                UNION ALL SELECT requested_by FROM equipment_requests WHERE requested_by = :id
-                UNION ALL SELECT student_id FROM equipment_loans WHERE student_id = :id
-                UNION ALL SELECT reported_by FROM equipment_incidents WHERE reported_by = :id
-                UNION ALL SELECT assigned_to FROM consultation_followups WHERE assigned_to = :id
-                UNION ALL SELECT imported_by FROM consultation_registrations WHERE imported_by = :id
-                UNION ALL SELECT manager_id FROM training_courses WHERE manager_id = :id
-                UNION ALL SELECT lecturer_id FROM course_lecturers WHERE lecturer_id = :id
-                UNION ALL SELECT user_id FROM student_profiles WHERE user_id = :id OR manager_id = :id
-                UNION ALL SELECT manager_id FROM training_classes WHERE manager_id = :id
-                UNION ALL SELECT created_by FROM training_contracts WHERE created_by = :id OR manager_id = :id OR accountant_id = :id
-                UNION ALL SELECT actor_id FROM consultation_notes WHERE actor_id = :id
-                UNION ALL SELECT created_by FROM payment_instructions WHERE created_by = :id
-                UNION ALL SELECT confirmed_by FROM financial_transactions WHERE confirmed_by = :id
-                UNION ALL SELECT student_id FROM equipment_requests WHERE student_id = :id
-                UNION ALL SELECT handed_over_by FROM equipment_loans WHERE handed_over_by = :id
-                UNION ALL SELECT reported_by FROM asset_maintenance WHERE reported_by = :id OR owner_id = :id
-                UNION ALL SELECT created_by FROM deposit_settlements WHERE created_by = :id
-                UNION ALL SELECT recipient_id FROM user_notifications WHERE recipient_id = :id OR sender_id = :id
-                UNION ALL SELECT uploaded_by FROM workflow_files WHERE uploaded_by = :id
-            ) related_accounts
-            """;
     private final CurrentUser current;
     private final UserRepository users;
     private final RoleRepository roles;
     private final PasswordEncoder passwords;
     private final EntityManager entities;
     private final ScreenPermissionsService permissions;
+    private final AccountDataDeletion dataDeletion;
 
     public AdminAccountsService(CurrentUser current, UserRepository users, RoleRepository roles,
-                                PasswordEncoder passwords, EntityManager entities, ScreenPermissionsService permissions) {
+                                PasswordEncoder passwords, EntityManager entities, ScreenPermissionsService permissions,
+                                AccountDataDeletion dataDeletion) {
         this.current = current;
         this.users = users;
         this.roles = roles;
         this.passwords = passwords;
         this.entities = entities;
         this.permissions = permissions;
+        this.dataDeletion = dataDeletion;
     }
 
     @Transactional(readOnly = true)
@@ -146,6 +120,7 @@ public class AdminAccountsService {
         lockAndRequireAdmin();
         Role role = validRole(input.roleId());
         validatePassword(input, true);
+        requireGmail(input.email(), null);
         ensureUniqueEmail(input.email(), null);
         var account = new User();
         apply(account, input, role);
@@ -171,6 +146,7 @@ public class AdminAccountsService {
                 && users.countUsableAdministrators() <= 1) {
             throw error(HttpStatus.CONFLICT, "Cần giữ ít nhất một quản trị viên đang hoạt động", "roleId");
         }
+        requireGmail(input.email(), account.email);
         ensureUniqueEmail(input.email(), account.id);
         boolean passwordChanged = validatePassword(input, false);
         if (!Objects.equals(account.email, input.email()) || !Objects.equals(account.getRoleId(), role.getId())
@@ -197,6 +173,7 @@ public class AdminAccountsService {
         if (DashboardRole.resolve(account.getRoleId(),account.getRoleCode()).orElse(null)==DashboardRole.ADMIN
                 && account.accountEnabled&&!account.accountLocked && (!enabled||locked||role.getId()!=1)
                 && users.countUsableAdministrators()<=1) throw error(HttpStatus.CONFLICT,"Cần giữ ít nhất một quản trị viên đang hoạt động.","status");
+        requireGmail(input.email(), account.email);
         ensureUniqueEmail(input.email(),id);
         boolean passwordChanged=validatePassword(input,false);
         if (!Objects.equals(account.email,input.email())||!Objects.equals(account.getRoleId(),role.getId())
@@ -256,6 +233,9 @@ public class AdminAccountsService {
     @Transactional
     public void delete(Long id) {
         User administrator = lockAndRequireAdmin();
+        if (DashboardRole.resolve(administrator.getRoleId(), administrator.getRoleCode()).orElse(null) != DashboardRole.ADMIN) {
+            throw new AccessDeniedException("Chỉ quản trị viên được xóa tài khoản.");
+        }
         if (Objects.equals(administrator.id, id)) {
             throw error(HttpStatus.CONFLICT, "Bạn không thể xóa tài khoản đang đăng nhập của chính mình", null);
         }
@@ -265,21 +245,13 @@ public class AdminAccountsService {
                 && account.accountEnabled && !account.accountLocked && users.countUsableAdministrators() <= 1) {
             throw error(HttpStatus.CONFLICT, "Cần giữ ít nhất một quản trị viên đang hoạt động", null);
         }
-        long related = ((Number) entities.createNativeQuery(BUSINESS_REFERENCES)
-                .setParameter("id", id).getSingleResult()).longValue();
-        if (related > 0) throw relatedData();
         try {
-            // Only authentication records (login history and reset challenges) cascade at the database level.
+            dataDeletion.deleteRelatedData(account);
             users.delete(account);
             users.flush();
         } catch (DataIntegrityViolationException exception) {
-            // A foreign key also protects against a related record inserted concurrently.
-            throw relatedData();
+            throw error(HttpStatus.CONFLICT, "Dữ liệu liên quan vừa thay đổi. Vui lòng tải lại rồi thử xóa tài khoản.", null);
         }
-    }
-
-    private static AdminAccountException relatedData() {
-        return error(HttpStatus.CONFLICT, "Không thể xóa: tài khoản đang có dữ liệu liên quan. Hãy giữ tài khoản để bảo toàn lịch sử nghiệp vụ.", null);
     }
 
     private static boolean validatePassword(AdminAccountInput input, boolean required) {
@@ -317,6 +289,11 @@ public class AdminAccountsService {
     private Role validRole(Long id) {
         return roles.findById(id).filter(role -> DashboardRole.resolve(role.getId(), role.getCode()).isPresent())
                 .orElseThrow(() -> error(HttpStatus.BAD_REQUEST, "Vai trò không hợp lệ", "roleId"));
+    }
+
+    private static void requireGmail(String email, String currentEmail) {
+        if (!email.equalsIgnoreCase(currentEmail) && !GmailAddress.isValid(email))
+            throw error(HttpStatus.BAD_REQUEST, GmailAddress.MESSAGE, "email");
     }
 
     private void ensureUniqueEmail(String email, Long exceptId) {

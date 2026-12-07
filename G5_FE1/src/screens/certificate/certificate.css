@@ -1,6 +1,7 @@
-/* Printable course completion certificate. Text rules are scoped under .cert-sheet so page-level heading styles
-   (for example .face-ui h2) cannot shrink them. Every size is relative to the sheet width (cqw), so the same layout
-   renders on screen, on a phone and on an A4 landscape page. The sheet is a paper document: it stays white in dark mode. */
+/* Course completion certificate. Text rules are scoped under .cert-sheet and set their own line height and letter
+   spacing, so page-level rules (for example .face-ui h2 or p) cannot change them and the downloaded PDF matches the
+   screen. Every size is relative to the sheet width (cqw), so the same layout renders on screen, on a phone and in the
+   A4 landscape PDF the learner downloads. The sheet is a paper document: it stays white in dark mode. */
 .cert-frame{container-type:inline-size;width:100%;max-width:1120px;margin-inline:auto}
 .cert-sheet{position:relative;display:grid;grid-template-columns:20.5cqw 1fr;padding-left:3.4cqw;aspect-ratio:297/210;overflow:hidden;
  background:#fff;color:#000;border:1px solid #d6dfdb;box-shadow:0 1.2cqw 3.6cqw rgba(19,52,42,.14);
@@ -47,9 +48,9 @@
 .cert-signature b{font-weight:500}
 
 .cert-body{align-self:start;padding-top:2.6cqw;max-width:45cqw}
-.cert-sheet .cert-date{margin:0 0 1.2cqw;font-size:1.22cqw;color:#000}
-.cert-sheet .cert-name{margin:0;font-size:2.35cqw;font-weight:500;line-height:1.25;color:#000}
-.cert-sheet .cert-lead{margin:.9cqw 0 1.5cqw;font-size:1.22cqw;color:#000}
+.cert-sheet .cert-date{margin:0 0 1.2cqw;font-size:1.22cqw;line-height:1.65;color:#000}
+.cert-sheet .cert-name{margin:0;font-size:2.35cqw;font-weight:500;line-height:1.25;letter-spacing:-.4px;color:#000}
+.cert-sheet .cert-lead{margin:.9cqw 0 1.5cqw;font-size:1.22cqw;line-height:1.65;color:#000}
 .cert-sheet .cert-course{margin:0 0 1.7cqw;font-size:3.6cqw;font-weight:500;line-height:1.22;letter-spacing:-.01em;color:#000}
 .cert-sheet .cert-text{margin:0;font-size:1.26cqw;line-height:1.48;color:#000}
 
@@ -62,17 +63,6 @@
 .cert-sheet .cert-verify a{color:#000!important;text-decoration:underline;overflow-wrap:anywhere}
 .cert-qr{flex:none;display:block;width:7.2cqw;height:7.2cqw;padding:.4cqw;background:#fff;border:1px solid #dbe4e0}
 .cert-qr svg{display:block;width:100%;height:100%}
-
-/* Print only the certificate, one A4 landscape page. The learner's page adds .cert-print-mode while printing. */
-.cert-print-portal{display:none}
-@page certificate{size:A4 landscape;margin:0}
-@media print{
- html:has(body.cert-print-mode),body.cert-print-mode{background:#fff!important;margin:0!important;padding:0!important}
- body.cert-print-mode>*:not(.cert-print-portal){display:none!important}
- body.cert-print-mode .cert-print-portal{display:block;page:certificate}
- .cert-print-portal .cert-frame{max-width:none;width:297mm}
- .cert-print-portal .cert-sheet{width:297mm;height:209.5mm;aspect-ratio:auto;border:0;box-shadow:none}
-}
 
 /* Learner's certificate list (inside .face-ui, which supplies the light/dark tokens). */
 .certs-overview{display:flex;align-items:center;justify-content:space-between;gap:12px 24px;flex-wrap:wrap;padding:16px 20px;border:1px solid var(--face-line);border-radius:10px;background:var(--face-accent-bg);color:var(--sys-text)}

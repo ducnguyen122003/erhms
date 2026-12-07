@@ -46,7 +46,7 @@ class ConsultationIntegrationTest {
         var data = input();
         data.put("fullName", "  Nguyễn Văn An  ");
         data.put("phone", " 0912.345-678 ");
-        data.put("email", "  an@example.com  ");
+        data.put("email", "  an@gmail.com  ");
         data.put("program_name", "  Điện công nghiệp nền tảng  ");
         data.put("description", "  Tôi muốn học điện công nghiệp.  ");
         var result = submit(data).andExpect(status().isCreated())
@@ -62,7 +62,7 @@ class ConsultationIntegrationTest {
         var saved = registrations.findById(UUID.fromString(receipt.get("id").asText())).orElseThrow();
         assertEquals("Nguyễn Văn An", saved.fullName);
         assertEquals("0912345678", saved.phone);
-        assertEquals("an@example.com", saved.email);
+        assertEquals("an@gmail.com", saved.email);
         assertEquals("Điện công nghiệp nền tảng", saved.programName);
         assertEquals("morning", saved.contactTime);
         assertEquals("Tôi muốn học điện công nghiệp.", saved.description);
@@ -102,7 +102,7 @@ class ConsultationIntegrationTest {
                 Map.entry("email", "invalid-email"),
                 Map.entry("contactTime", "midnight"),
                 Map.entry("fullName", "A".repeat(121)),
-                Map.entry("email", "a".repeat(180) + "@example.com"),
+                Map.entry("email", "a".repeat(181) + "@gmail.com"),
                 Map.entry("description", "A".repeat(2001)))) {
             var data = input();
             data.put(invalid.getKey(), invalid.getValue());
@@ -161,7 +161,7 @@ class ConsultationIntegrationTest {
     private Map<String, Object> input() {
         return new HashMap<>(Map.of(
                 "fullName", "Nguyễn Văn An", "phone", "0912345678",
-                "email", "an@example.com", "program_name", "Điện công nghiệp nền tảng", "contactTime", "morning",
+                "email", "an@gmail.com", "program_name", "Điện công nghiệp nền tảng", "contactTime", "morning",
                 "description", "Tôi muốn học điện công nghiệp."));
     }
 }

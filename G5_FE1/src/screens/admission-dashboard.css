@@ -1,15 +1,5 @@
-.admission-dashboard-switch{display:flex;gap:12px;flex-wrap:wrap;margin-bottom:24px}
-.admission-dashboard-switch button{min-height:42px}
-.admission-dashboard-switch .is-active{box-shadow:0 0 0 2px #155d4714}
-.admission-enrollment-tabs{display:flex;gap:8px;border-bottom:1px solid #dce7df;margin-bottom:24px}
-.admission-enrollment-tabs button{background:transparent;color:#000;border-radius:6px 6px 0 0;border:0;border-bottom:3px solid transparent;padding:13px 18px;font-size:12px}
-.admission-enrollment-tabs button[aria-selected=true]{color:#000;border-bottom-color:#155d47;background:#edf5f0}
-.admission-enrollment-tabs button span{padding:3px 7px;background:#e7efea;border-radius:5px;font-size:11px}
 .screen-toolbar.admission-dashboard-toolbar{grid-template-columns:minmax(0,2.4fr) minmax(180px,1fr) auto}
 .screen-toolbar.admission-dashboard-toolbar.has-no-filter{grid-template-columns:minmax(0,1fr) auto}
-.admission-dashboard-table .admission-forward-select{width:46px!important;min-width:46px;padding-inline:15px}
-.admission-forward-select input[type=checkbox]{width:17px;height:17px;min-height:0;padding:0;accent-color:#155d47}
-.admission-dashboard-table.is-waiting{min-width:900px}
 .admission-row-actions{display:flex;flex-direction:column;align-items:flex-start;gap:6px}
 .admission-forward-row{font-size:11px!important;white-space:nowrap;padding:8px 10px}
 .admission-forward-missing{color:#ad7b2a!important}
@@ -19,10 +9,21 @@
 .admission-dashboard-table{white-space:normal}
 .admission-dashboard-table td:first-child{width:23%}
 .admission-dashboard-table td{min-width:120px}
-.admission-dashboard-table.is-enrollment{min-width:1000px}
-.admission-dashboard-table.is-enrollment td:first-child{width:22%}
 .admission-dashboard-table .admin-badge{white-space:normal}
 .admission-dashboard-table small{max-width:240px;overflow-wrap:anywhere}
 .admission-dashboard-table .admin-text-button{margin-top:6px}
 .admission-dashboard-table td:last-child{white-space:nowrap}
-@media(max-width:600px){.admission-dashboard-switch{gap:9px}.admission-dashboard-switch button{width:100%;justify-content:flex-start}.admission-dashboard-list .admin-card-heading{gap:15px}.admission-dashboard-list .admin-card-heading>div{width:100%}.admission-enrollment-tabs button{flex:1;padding:12px 8px;font-size:11px}.screen-toolbar.admission-dashboard-toolbar,.screen-toolbar.admission-dashboard-toolbar.has-no-filter{grid-template-columns:minmax(0,1fr)}.admission-forward-bulk{width:100%}}
+@media(max-width:600px){.admission-dashboard-list .admin-card-heading{gap:15px}.admission-dashboard-list .admin-card-heading>div{width:100%}.screen-toolbar.admission-dashboard-toolbar,.screen-toolbar.admission-dashboard-toolbar.has-no-filter{grid-template-columns:minmax(0,1fr)}}
+.admission-list-tabs{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));width:min(100%,520px);gap:5px;padding:5px;margin-bottom:20px;border:1px solid var(--admin-border,#dce8e0);border-radius:12px;background:var(--theme-field,#eaf1ed)}
+.admission-list-tabs a{display:grid;place-items:center;min-height:44px;padding:8px 12px;border:1px solid transparent;border-radius:8px;color:var(--sys-text);font-size:13px;text-align:center;text-decoration:none}
+.admission-list-tabs a:hover{background:var(--theme-hover,#f6faf7)}
+.admission-list-tabs a[aria-current="page"]{border-color:var(--admin-border,#dce8e0);background:var(--theme-accent-bg,#fff);font-weight:700}
+.admission-list-tabs a:focus-visible{outline:2px solid var(--theme-accent,#318d6b);outline-offset:2px}
+.admission-dashboard-table :is(td,th).admission-select-cell{padding-right:4px;width:44px;min-width:44px;text-align:center}
+.admission-dashboard-table .admission-select-cell input{width:17px;height:17px;min-height:0;padding:0;margin:0;accent-color:var(--theme-accent,#318d6b);cursor:pointer}
+.admission-dashboard-table .admission-select-cell input:disabled{cursor:not-allowed;opacity:.45}
+.admission-dashboard-table tr.is-selected td{background:var(--theme-hover,#f6faf7)}
+.admission-dashboard-list .admin-card-heading p{margin:4px 0 0;color:var(--sys-text);font-size:12px}
+.admission-delete-selected{display:inline-flex;align-items:center;gap:7px;white-space:nowrap}
+.admission-delete-selected:disabled{opacity:.5;cursor:not-allowed}
+.admission-cancel-reason{display:block;max-width:260px;overflow-wrap:anywhere}

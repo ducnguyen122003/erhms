@@ -2,8 +2,6 @@ package com.erhms.workspace;
 
 import com.erhms.user.entity.User;
 import com.erhms.user.repository.UserRepository;
-import com.fasterxml.jackson.core.JsonProcessingException;
-import com.fasterxml.jackson.databind.ObjectMapper;
 import org.apache.poi.ss.usermodel.Cell;
 import org.apache.poi.ss.usermodel.CellType;
 import org.apache.poi.ss.usermodel.DataFormatter;
@@ -48,8 +46,7 @@ import java.util.stream.IntStream;
  * Số điện thoại, Email, CCCD) as fully onboarded students, the same state the normal workflow ends in:
  * <ul>
  *   <li>a student account (the e-mail in the file, one fixed password) with the code from the file and a profile;</li>
- *   <li>an Excel intake record, completed, with a signed and approved contract for the course of the code's major;</li>
- *   <li>tuition and the equipment deposit confirmed by the accountant;</li>
+ *   <li>an Excel intake record and active class enrollment;</li>
  *   <li>a place in a new class of that course: classes of at most {@code classSize} learners, each with its own new
  *       lecturer, a room and a fixed weekly timetable created by the normal class planning;</li>
  *   <li>one practice kit handed over by IT, with its initial equipment request.</li>
@@ -80,7 +77,7 @@ public class CohortImportService {
             "Bình", "Cường", "Khoa", "Trung", "Quân", "Việt", "Hiếu", "Kiên", "Thành", "Lâm"};
 
     public record Options(Path file, String password, LocalDate startsOn, int classSize, String managerEmail,
-                          String accountantEmail, String itEmail, String equipmentGroupCode, String lecturerDomain, boolean dryRun) {}
+                          String itEmail, String equipmentGroupCode, String lecturerDomain, boolean dryRun) {}
 
     public record Learner(int row, String code, String fullName, LocalDate dateOfBirth, String gender, String address,
                           String phone, String email, String identityNumber) {
@@ -100,16 +97,14 @@ public class CohortImportService {
     private final PasswordEncoder passwords;
     private final UserRepository users;
     private final AdminClassPlanningService planning;
-    private final ObjectMapper json;
 
     public CohortImportService(WorkflowData d, PlatformTransactionManager manager, PasswordEncoder passwords, UserRepository users,
-                               AdminClassPlanningService planning, ObjectMapper json) {
+                               AdminClassPlanningService planning) {
         this.d = d;
         this.transactions = new TransactionTemplate(manager);
         this.passwords = passwords;
         this.users = users;
         this.planning = planning;
-        this.json = json;
     }
 
     // ------------------------------------------------------------------ reading the file
@@ -226,7 +221,6 @@ public class CohortImportService {
     private Result importLearners(List<Learner> learners, List<String> hashes, Options options) {
         if (alreadyImported(learners)) return new Result(true, options.dryRun(), learners.size(), 0, List.of());
         User manager = staff("MANAGER", options.managerEmail());
-        User accountant = staff("ACCOUNTANT", options.accountantEmail());
         User it = staff("IT_SUPPORT", options.itEmail());
         Map<String, Course> courses = courses();
         UUID equipmentGroup = equipmentGroup(options.equipmentGroupCode());
@@ -284,7 +278,7 @@ public class CohortImportService {
                 LocalDate classEnd = LocalDate.parse(created.get("endsOn").toString());
                 for (var learner : members) {
                     enroll(learner, hashes.get(learners.indexOf(learner)), course, classId, slot.first(), classEnd, lecturer,
-                            manager, accountant, it, equipmentGroup, kitName, kitCodes.get(kit++), now);
+                            manager, it, equipmentGroup, kitName, kitCodes.get(kit++), now);
                 }
                 classes.add(new ClassResult(created.get("code").toString(), className, slot.room().name(), weekdays(slot.weekdays()),
                         TIMES.get(prefix)[0] + "–" + TIMES.get(prefix)[1], slot.first(), classEnd,
@@ -415,7 +409,7 @@ public class CohortImportService {
     }
 
     private void enroll(Learner learner, String hash, Course course, UUID classId, LocalDate classStart, LocalDate classEnd, long lecturer,
-                        User manager, User accountant, User it, UUID equipmentGroup, String kitName, String kitCode, OffsetDateTime now) {
+                        User manager, User it, UUID equipmentGroup, String kitName, String kitCode, OffsetDateTime now) {
         long student = createAccount(learner.email(), learner.fullName(), learner.phone(), 3, hash, learner.code());
         String[] names = learner.fullName().split(" ");
         String[] place = place(learner.address());
@@ -427,7 +421,7 @@ public class CohortImportService {
                 names.length > 1 ? names[names.length - 1] : null, learner.gender(), "Việt Nam", place[1], place[0], course.name(),
                 "K" + learner.code().substring(2, 4));
 
-        // The manager's Excel intake, completed: contract signed and account created.
+        // The manager's Excel intake with the created student account.
         UUID admission = UUID.randomUUID();
         d.jdbc.update("""
                 INSERT INTO consultation_registrations(id,full_name,phone,email,program_name,contact_time,description,created_date,intake_source,imported_by,enrollment_course)
@@ -440,41 +434,8 @@ public class CohortImportService {
         d.jdbc.update("INSERT INTO consultation_notes(id,consultation_id,actor_id,channel,outcome,content) VALUES (?,?,?,'IN_PERSON','PROFILE_CREATED',?)",
                 UUID.randomUUID(), admission, manager.id, SOURCE_NOTE + ": đã lập hợp đồng, cấp tài khoản và xếp lớp.");
 
-        UUID contract = UUID.randomUUID();
-        String contractCode = "HD-" + contract.toString().substring(0, 8).toUpperCase(Locale.ROOT);
-        while (d.count("SELECT COUNT(*) FROM training_contracts WHERE code=?", contractCode) > 0) {
-            contract = UUID.randomUUID();
-            contractCode = "HD-" + contract.toString().substring(0, 8).toUpperCase(Locale.ROOT);
-        }
-        Map<String, Object> template = new LinkedHashMap<>();
-        template.put("agreementDate", now.toLocalDate().toString());
-        template.put("effectiveOn", now.toLocalDate().toString());
-        template.put("studentDateOfBirth", learner.dateOfBirth().toString());
-        template.put("studentIdentityNumber", learner.identityNumber());
-        if (learner.address() != null) template.put("studentAddress", learner.address());
-        template.put("endsOn", classEnd.toString());
-        template.put("latestOpeningOn", classStart.toString());
-        d.jdbc.update("""
-                INSERT INTO training_contracts(id,code,student_id,student_email,applicant_name,applicant_phone,consultation_id,course_id,class_id,
-                    registered_course_name,registered_duration_months,tuition_due,deposit_due,status,created_at,created_by,manager_id,accountant_id,
-                    starts_on,payment_due_on,payment_schedule,signed_on,signature_method,signature_evidence,signature_sent_at,signature_submitted_at,
-                    signature_submitted_by,signature_approved_at,signature_approved_by,handed_over_at,template_data)
-                VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,'ACTIVE',?,?,?,?,?,?,'',?,'PAPER',?,?,?,?,?,?,?,?)
-                """, contract, contractCode, student, learner.email(), learner.fullName(), learner.phone(), admission, course.id(), classId,
-                course.name(), course.months(), course.tuition(), TrainingWorkflows.FIXED_EQUIPMENT_DEPOSIT, now, manager.id, manager.id, accountant.id,
-                classStart, classStart, now.toLocalDate(), SOURCE_NOTE + " – bản giấy đã ký", now, now, manager.id, now, manager.id, now, json(template));
-
-        for (var payment : List.of(Map.entry("TUITION", course.tuition()), Map.entry("DEPOSIT", TrainingWorkflows.FIXED_EQUIPMENT_DEPOSIT))) {
-            boolean tuition = payment.getKey().equals("TUITION");
-            d.jdbc.update("""
-                    INSERT INTO financial_transactions(id,contract_id,kind,amount,status,created_at,bank_reference,payer_name,bank_name,memo,evidence,confirmed_by,confirmed_at)
-                    VALUES (?,?,?,?,'CONFIRMED',?,?,?,?,?,?,?,?)
-                    """, UUID.randomUUID(), contract, payment.getKey(), payment.getValue(), now,
-                    "IMPORT-" + learner.code() + (tuition ? "-HP" : "-COC"), learner.fullName(), PaymentReceivingAccount.destination().get("bankName"),
-                    learner.code() + (tuition ? " HOC PHI" : " COC THIET BI"), SOURCE_NOTE, accountant.id, now);
-        }
-        d.jdbc.update("INSERT INTO training_enrollments(id,class_id,student_id,status,assignment_status,contract_id,created_at) VALUES (?,?,?,'ACTIVE','CONFIRMED',?,?)",
-                UUID.randomUUID(), classId, student, contract, now);
+        d.jdbc.update("INSERT INTO training_enrollments(id,class_id,student_id,status,assignment_status,created_at) VALUES (?,?,?,'ACTIVE','CONFIRMED',?)",
+                UUID.randomUUID(),classId,student,now);
 
         UUID asset = UUID.randomUUID(), request = UUID.randomUUID();
         d.jdbc.update("INSERT INTO equipment_assets(id,code,name,status,recorded_value,asset_condition,equipment_group_id) VALUES (?,?,?,'ASSIGNED',?,?,?)",
@@ -484,9 +445,9 @@ public class CohortImportService {
                 VALUES (?,?,?,'Cấp thiết bị ban đầu',1,'DELIVERED',?,?,'INITIAL',?,?,?)
                 """, request, lecturer, classId, now, student, classStart, "Bộ kít thực hành đầu khóa", equipmentGroup);
         d.jdbc.update("""
-                INSERT INTO equipment_loans(id,asset_id,student_id,class_id,received_at,return_due_at,deposit_amount,return_status,request_id,contract_id,handed_over_by,receipt_evidence)
-                VALUES (?,?,?,?,?,?,0,'ACTIVE',?,?,?,?)
-                """, UUID.randomUUID(), asset, student, classId, now, classEnd.atTime(23, 59).atZone(ZONE).toOffsetDateTime(), request, contract, it.id,
+                INSERT INTO equipment_loans(id,asset_id,student_id,class_id,received_at,return_due_at,deposit_amount,return_status,request_id,handed_over_by,receipt_evidence)
+                VALUES (?,?,?,?,?,?,0,'ACTIVE',?,?,?)
+                """, UUID.randomUUID(), asset, student, classId, now, classEnd.atTime(23, 59).atZone(ZONE).toOffsetDateTime(), request, it.id,
                 "Biên bản bàn giao đầu khóa – " + SOURCE_NOTE.toLowerCase(Locale.ROOT));
     }
 
@@ -499,11 +460,4 @@ public class CohortImportService {
         return new String[]{ward.length() > 120 ? null : ward, province.length() > 120 ? null : province};
     }
 
-    private String json(Map<String, Object> value) {
-        try {
-            return json.writeValueAsString(value);
-        } catch (JsonProcessingException failure) {
-            throw new IllegalStateException(failure);
-        }
-    }
 }

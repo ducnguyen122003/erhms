@@ -171,5 +171,52 @@
     "functionCode": "CertificateVerify",
     "description": "Kiểm tra tính hợp lệ của chứng chỉ hoàn thành khóa học.",
     "sections": []
+  },
+  {
+    "code": "ListClassProgress",
+    "fe": "FE-09A",
+    "title": "Theo dõi lớp học",
+    "roles": [
+      "MANAGER"
+    ],
+    "proposedRoles": [],
+    "public": false,
+    "scope": "Kế hoạch lớp dùng chung của trung tâm; chỉ hiện học viên thuộc phạm vi quản lý.",
+    "actions": "Quản lý học viên chọn lớp để xem thông tin lớp, điểm danh và điểm số của học viên. Màn chỉ để xem, không tạo hay sửa lớp.",
+    "variant": "Màn hình chính",
+    "kind": "list",
+    "functionCode": "ListClassProgress",
+    "description": "Chọn lớp để xem thông tin lớp, điểm danh và điểm số của từng học viên.",
+    "headers": [
+      "LỚP / KHÓA",
+      "GIẢNG VIÊN",
+      "SĨ SỐ",
+      "TRẠNG THÁI",
+      "THAO TÁC"
+    ],
+    "target": "ClassProgressDetail",
+    "filter": [
+      "Tất cả năm kế hoạch",
+      "Tất cả trạng thái"
+    ],
+    "sections": []
+  },
+  {
+    "code": "ClassProgressDetail",
+    "fe": "FE-09A",
+    "title": "Thông tin lớp & học viên",
+    "roles": [
+      "MANAGER"
+    ],
+    "proposedRoles": [],
+    "public": false,
+    "scope": "Kế hoạch lớp dùng chung của trung tâm; chỉ hiện học viên thuộc phạm vi quản lý.",
+    "actions": "Xem thông tin lớp, tỷ lệ có mặt và điểm đã công bố của từng học viên; mở chi tiết từng học viên.",
+    "variant": "Màn hình chính",
+    "kind": "detail",
+    "functionCode": "ClassProgressDetail",
+    "description": "Thông tin lớp, điểm danh và điểm số của học viên trong lớp.",
+    "back": "ListClassProgress",
+    "sections": []
   }
 ]

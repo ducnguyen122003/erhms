@@ -57,7 +57,7 @@ public class AdminClassPlanningService {
                 key,nextCode(),name,teacher,first,last,dates.size(),courseId,capacity,year,csv(weekdays),start,end,roomId);
         int index=0;
         for(var day:dates){String title="Buổi "+(++index)+" - "+name;if(title.length()>160)title=title.substring(0,160);d.jdbc.update("INSERT INTO training_sessions(id,class_id,title,starts_at,ends_at,room,classroom_id,change_note) VALUES (?,?,?,?,?,?,?,?)",UUID.randomUUID(),key,title,day.atTime(start).atZone(ZONE).toOffsetDateTime(),day.atTime(end).atZone(ZONE).toOffsetDateTime(),room,roomId,"Lịch cố định theo kế hoạch năm "+year);}
-        return TrainingWorkflows.saved("ClassDetail",key);
+        return Map.of("screen","ClassDetail","id",key.toString(),"notice","Đã tạo lớp học và xếp lịch "+dates.size()+" buổi.");
     }
 
     @Transactional

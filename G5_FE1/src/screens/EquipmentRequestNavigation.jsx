@@ -8,7 +8,7 @@ const supportTabs = [
 ];
 const recoveryTabs = [
   {code: 'ListAssetRecovery', label: 'Trả & thu hồi'},
-  {code: 'ListAssetIncident', label: 'Hỏng, mất & bồi thường'},
+  {code: 'ListAssetIncident', label: 'Hỏng & mất thiết bị'},
 ];
 
 export default function EquipmentRequestNavigation({activeCode, user, functions, onNavigate}) {

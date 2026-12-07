@@ -1,5 +1,6 @@
 package com.erhms.workspace;
 
+import com.erhms.user.validation.GmailAddress;
 import com.erhms.admin.service.ScreenPermissionsService;
 import com.erhms.role.DashboardRole;
 import com.erhms.role.entity.Role;
@@ -31,21 +32,27 @@ import static com.erhms.workspace.WorkflowData.*;
 @Service
 public class StudentAccountsService {
     private static final String SCREEN = "ListStudentAccount";
+    private static final String ADMISSION_DETAIL = "ListAdmissionApplicationDetail";
+    private static final String ADMISSION_CONSULTATION = "AdmissionConsultation";
     private static final SecureRandom RANDOM = new SecureRandom();
     private static final char[] PASSWORD_CHARS = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789!@#$%".toCharArray();
-    private static final String CONTRACT_READY = "(f.status IN ('PROFILE_PENDING','PROFILE_CREATED') OR (r.intake_source='EXCEL' AND f.status='CONTACTED'))";
+    private static final String QUEUE_SEARCH = " AND LOWER(r.full_name||' '||COALESCE(r.email,'')||' '||r.phone||' '||r.program_name||' '||COALESCE(r.enrollment_course,'')) LIKE ? ESCAPE '!'";
+    private static final String READY_FOR_ACCOUNT = "(f.status IN ('PROFILE_PENDING','PROFILE_CREATED') OR (r.intake_source='EXCEL' AND f.status='CONTACTED'))";
     private static final String QUEUE = """
             FROM consultation_registrations r
             JOIN consultation_followups f ON f.consultation_id=r.id
             WHERE (r.intake_source='EXCEL' OR f.forwarded_at IS NOT NULL) AND (f.status='CONTRACTED' OR %s)
-            AND LOWER(r.full_name||' '||COALESCE(r.email,'')||' '||r.phone||' '||r.program_name||' '||COALESCE(r.enrollment_course,'')) LIKE ? ESCAPE '!'
-            """.formatted(CONTRACT_READY);
-    private static final String CONTRACT_QUEUE = QUEUE + " AND " + CONTRACT_READY + """
-             AND NOT EXISTS (SELECT 1 FROM training_contracts c WHERE c.consultation_id=r.id AND c.status<>'CANCELLED')
-            """;
+            """.formatted(READY_FOR_ACCOUNT)+QUEUE_SEARCH;
     private static final String PENDING_ACCOUNTS = QUEUE + """
              AND f.status<>'PROFILE_CREATED' AND f.profile_student_id IS NULL AND f.profile_created_at IS NULL
             """;
+    private static final String PENDING_ADMISSIONS = """
+            FROM consultation_registrations r
+            JOIN consultation_followups f ON f.consultation_id=r.id
+            WHERE r.intake_source='ADMISSION' AND (f.assigned_to=? OR f.assigned_to IS NULL) AND f.status='PROFILE_PENDING'
+                AND f.profile_student_id IS NULL AND f.profile_created_at IS NULL
+                AND (%s)='DOCUMENTS_COMPLETE'
+            """.formatted(AdmissionProfiles.DOCUMENT_STATUS_SQL)+QUEUE_SEARCH;
     private final WorkflowData data;
     private final CurrentUser current;
     private final ScreenCatalog catalog;
@@ -77,31 +84,37 @@ public class StudentAccountsService {
         requireAccess(current.get());
     }
 
-    @Transactional(readOnly=true)
-    public Map<String,Object> contractQueue(String query,int page) {
-        User actor=current.get();
-        role(actor,"MANAGER");
-        permissions.require(actor,"ListTrainingContract");
-        int size=10;
-        String search=queueSearch(query,page,size);
-        long total=data.count("SELECT COUNT(*) "+CONTRACT_QUEUE,search);
-        var rows=data.rows("""
-                SELECT r.id,r.full_name,r.email,r.phone,r.program_name,r.enrollment_course
-                """+CONTRACT_QUEUE+" ORDER BY r.created_date DESC,r.id LIMIT ? OFFSET ?",search,size,page*size);
-        return Map.of("items",rows,"total",total,"totalPages",(total+size-1)/size,"page",page,"size",size);
+    private void requireAdmissionCreateAccess(User actor) {
+        role(actor,"HR");
+        requireScreenAccess(actor,ADMISSION_DETAIL);
+        requireScreenAccess(actor,ADMISSION_CONSULTATION);
+    }
+
+    private void requireScreenAccess(User actor,String screenCode) {
+        var screen=catalog.get(screenCode);
+        catalog.requireRole(screen,actor.getRoleCode());
+        permissions.require(actor,screen.functionCode());
+    }
+
+    static boolean canCreateAdmissionAccount(Map<String,Object> registration,User actor) {
+        return canHandleAdmission(registration,actor)
+                &&"PROFILE_PENDING".equals(registration.get("status"))
+                &&"DOCUMENTS_COMPLETE".equals(registration.get("documentStatus"))
+                &&!profileAlreadyCreated(registration);
+    }
+
+    private static boolean canHandleAdmission(Map<String,Object> registration,User actor) {
+        Object owner=registration.get("assignedTo");
+        return actor.hasRole("HR")&&"ADMISSION".equals(registration.get("intakeSource"))
+                &&(owner==null||Objects.equals(owner,actor.id));
     }
 
     @Transactional(readOnly=true)
-    public Map<String,Object> list(String query,int page,int size,String stage) {
+    public Map<String,Object> list(String query,int page,int size) {
         User actor=current.get();requireAccess(actor);
         String search=queueSearch(query,page,size);
-        boolean needsContractView="NEEDS_CONTRACT".equals(stage);
-        if(!stage.isEmpty()&&!needsContractView)throw invalid("stage","Bộ lọc hồ sơ không hợp lệ");
-        boolean canAddContract=permissions.codes(actor).contains("AddTrainingContract");
-        String queue=needsContractView?CONTRACT_QUEUE:PENDING_ACCOUNTS;
-        long total=data.count("SELECT COUNT(*) "+queue,search);
-        long needsContractCount=needsContractView?total:data.count("SELECT COUNT(*) "+CONTRACT_QUEUE,search);
-        var rows=data.rows("SELECT r.id,r.full_name,r.email,r.phone,r.program_name,r.enrollment_course,r.created_date,r.contact_time,r.intake_source AS source,f.status AS profile_status,"+AdmissionProfiles.DOCUMENT_STATUS_SQL+" AS document_status,f.version,f.profile_submitted_at,f.profile_created_at,(SELECT CONCAT('file:',w.id,':',w.filename) FROM workflow_files w WHERE w.id=f.scan_file_id) AS profile_evidence, CASE WHEN "+CONTRACT_READY+" THEN TRUE ELSE FALSE END AS can_contract "+queue
+        long total=data.count("SELECT COUNT(*) "+PENDING_ACCOUNTS,search);
+        var rows=data.rows("SELECT r.id,r.full_name,r.email,r.phone,r.program_name,r.enrollment_course,r.created_date,r.contact_time,r.intake_source AS source,f.status AS profile_status,"+AdmissionProfiles.DOCUMENT_STATUS_SQL+" AS document_status,f.version,f.profile_submitted_at,f.profile_created_at,(SELECT CONCAT('file:',w.id,':',w.filename) FROM workflow_files w WHERE w.id=f.scan_file_id) AS profile_evidence "+PENDING_ACCOUNTS
                 +" ORDER BY r.created_date DESC,r.id LIMIT ? OFFSET ?",search,size,page*size);
         for(var row:rows) {
             row.put("profileDocuments",profiles.documents(uuid(row.get("id").toString())));
@@ -110,30 +123,43 @@ public class StudentAccountsService {
             var accounts=matchingAccounts(email);
             Map<String,Object> account=accounts.isEmpty()?null:accounts.get(0);
             String status=accountStatus(email,account);
-            var contracts=data.rows("SELECT id,code,student_email,manager_id,status,signature_approved_at FROM training_contracts WHERE consultation_id=? AND status<>'CANCELLED' ORDER BY id",uuid(row.get("id").toString()));
-            var ownedContracts=contracts.stream().filter(c->ownedContract(c,actor)).toList();
-            boolean hasContract=!ownedContracts.isEmpty()&&contracts.stream().allMatch(c->ownedContract(c,actor)&&email.equals(normalizedEmail(c.get("studentEmail"))));
-            String contractIssue=contractIssue(contracts,email,actor);
-            row.put("hasContract",hasContract);
-            row.put("hasApprovedContract",contractIssue.isEmpty());
-            row.put("contractSigningStatus",ownedContracts.isEmpty()?null:ownedContracts.get(0).get("status"));
-            row.put("contractId",ownedContracts.isEmpty()?null:ownedContracts.get(0).get("id"));
-            row.put("contractCode",ownedContracts.isEmpty()?null:ownedContracts.get(0).get("code"));
-            row.put("canContract",canAddContract&&Boolean.TRUE.equals(row.get("canContract"))&&contracts.isEmpty());
             boolean pending=!"PROFILE_CREATED".equals(row.get("profileStatus"));
             boolean reuse=pending&&status.equals("STUDENT")&&canUseExistingProfile(((Number)account.get("id")).longValue(),actor);
             String reason=reuse?"":blockedReason(status);
             if(status.equals("STUDENT")&&pending&&!reuse)reason="Hồ sơ học viên đã thuộc quản lý khác. Vui lòng liên hệ quản lý phụ trách.";
             if(!pending)reason="Đã tạo hồ sơ học viên.";
             if(reason.isEmpty())reason=profileIssue(row);
-            if(pending&&!contractIssue.isEmpty())reason=contractIssue;
             row.put("accountId",account==null?null:account.get("id"));
             row.put("studentCode",account!=null&&"STUDENT".equals(account.get("roleCode"))&&((Number)account.get("roleId")).longValue()==3 ? StudentCode.of((String)account.get("studentCode"),((Number)account.get("id")).longValue()) : null);
             row.put("accountStatus",status);
-            row.put("canCreate",pending&&contractIssue.isEmpty()&&(status.equals("NONE")||reuse)&&reason.isEmpty());
+            row.put("canCreate",pending&&(status.equals("NONE")||reuse)&&reason.isEmpty());
             row.put("blockedReason",reason);
         }
-        return Map.of("items",rows,"total",total,"totalPages",(total+size-1)/size,"page",page,"size",size,"needsContractCount",needsContractCount);
+        return Map.of("items",rows,"total",total,"totalPages",(total+size-1)/size,"page",page,"size",size);
+    }
+
+    @Transactional(readOnly=true)
+    public Map<String,Object> listForAdmissions(String query,int page,int size) {
+        User actor=current.get();
+        requireAdmissionCreateAccess(actor);
+        String search=queueSearch(query,page,size);
+        long total=data.count("SELECT COUNT(*) "+PENDING_ADMISSIONS,actor.id,search);
+        var rows=data.rows("""
+                SELECT r.id,r.full_name,r.email,r.phone,r.enrollment_course,f.version,f.profile_submitted_at,
+                    EXISTS (SELECT 1 FROM m_user u WHERE LOWER(TRIM(u.email))=LOWER(TRIM(r.email))) AS email_has_account
+                """+PENDING_ADMISSIONS+" ORDER BY f.profile_submitted_at DESC NULLS LAST,r.created_date DESC,r.id LIMIT ? OFFSET ?",
+                actor.id,search,size,page*size);
+        for(var row:rows) {
+            String email=normalizedEmail(row.get("email"));
+            row.put("email",email);
+            String reason;
+            if(!validEmail(email))reason=blockedReason("INVALID_EMAIL");
+            else if(Boolean.TRUE.equals(row.get("emailHasAccount")))reason="Email này đã có tài khoản. Hãy kiểm tra lại email trên hồ sơ.";
+            else reason=profileIssue(row);
+            row.put("canCreate",reason.isEmpty());
+            row.put("blockedReason",reason);
+        }
+        return Map.of("items",rows,"total",total,"totalPages",(total+size-1)/size,"page",page,"size",size);
     }
 
     private static String queueSearch(String query,int page,int size) {
@@ -146,6 +172,16 @@ public class StudentAccountsService {
     @Transactional
     public Map<String,Object> create(String admissionId,Map<String,Object> input) {
         requireCreateAccess();
+        return provision(admissionId,input,false);
+    }
+
+    @Transactional
+    public Map<String,Object> createForAdmission(String admissionId,Map<String,Object> input) {
+        requireAdmissionCreateAccess(current.get());
+        return provision(admissionId,input,true);
+    }
+
+    private Map<String,Object> provision(String admissionId,Map<String,Object> input,boolean admissions) {
         if(!input.keySet().equals(Set.of("expectedEmail","version")))throw invalid("request","Chỉ gửi email và phiên bản hồ sơ đã chọn");
         String expectedEmail=normalizedEmail(text(input,"expectedEmail",190,true));
         long version=number(input,"version",0,Long.MAX_VALUE);
@@ -153,29 +189,28 @@ public class StudentAccountsService {
         // Use the same lock order as AdminAccountsService for case-insensitive email uniqueness.
         entities.find(Role.class,DashboardRole.ADMIN.id(),LockModeType.PESSIMISTIC_WRITE);
         entities.clear();
-        User actor=current.getForUpdate();requireAccess(actor);
-        // HR consultation changes and contract creation also lock the registration first.
+        User actor=current.getForUpdate();
+        if(admissions)requireAdmissionCreateAccess(actor);
+        else requireAccess(actor);
+        // Admissions updates lock the same registration.
         data.one("SELECT id FROM consultation_registrations WHERE id=? FOR UPDATE",admission);
         var registration=data.one("""
-                SELECT r.id,r.full_name,r.email,r.phone,r.intake_source,f.forwarded_at,f.profile_student_id,f.profile_created_at,COALESCE(f.status,'NEW') AS status,COALESCE(f.version,0) AS version
+                SELECT r.id,r.full_name,r.email,r.phone,r.enrollment_course,r.preferred_class_id,r.intake_source,
+                       f.assigned_to,f.forwarded_at,f.profile_student_id,f.profile_created_at,
+                       COALESCE(f.status,'NEW') AS status,COALESCE(f.version,0) AS version,%s AS document_status
                 FROM consultation_registrations r LEFT JOIN consultation_followups f ON f.consultation_id=r.id WHERE r.id=?
-                """,admission);
-        requireAccess(actor);
-        if("ADMISSION".equals(registration.get("intakeSource"))&&registration.get("forwardedAt")==null)throw conflict("Chờ tuyển sinh chuyển hồ sơ sang quản lý học vụ trước khi cấp tài khoản.");
-        if("PROFILE_CREATED".equals(registration.get("status"))||registration.get("profileStudentId")!=null||registration.get("profileCreatedAt")!=null)
-            throw conflict("Hồ sơ đã hoàn tất cấp tài khoản. Hãy tải lại danh sách.");
-        if(!"CONTRACTED".equals(registration.get("status")))throw conflict("Cần lập hợp đồng trước khi tạo tài khoản học viên. Hãy tải lại danh sách.");
+                """.formatted(AdmissionProfiles.DOCUMENT_STATUS_SQL),admission);
+        if(admissions)requireAdmissionProvisionable(registration,actor);
+        else requireManagerProvisionable(registration,actor);
         String email=normalizedEmail(registration.get("email"));
         if(((Number)registration.get("version")).longValue()!=version||!email.equals(expectedEmail))
             throw conflict("Hồ sơ hoặc email vừa được cập nhật. Hãy tải lại và kiểm tra trước khi tạo tài khoản.");
-        if(!validEmail(email))throw invalid("email","Hồ sơ chưa có email hợp lệ. Bộ phận tuyển sinh cần cập nhật trước khi tạo tài khoản.");
-        var contracts=data.rows("SELECT id,student_id,student_email,manager_id,status,signature_approved_at FROM training_contracts WHERE consultation_id=? AND status<>'CANCELLED' ORDER BY id FOR UPDATE",admission);
-        String contractIssue=contractIssue(contracts,email,actor);
-        if(!contractIssue.isEmpty())throw conflict(contractIssue);
+        if(!validEmail(email))throw invalid("email","Hồ sơ cần địa chỉ @gmail.com hợp lệ trước khi tạo tài khoản.");
         String profileIssue=profileIssue(registration);
         if(!profileIssue.isEmpty())throw invalid("admission",profileIssue);
         var matches=matchingAccounts(email);
         if(!matches.isEmpty()) {
+            if(admissions)throw conflict("Email này đã có tài khoản. Hãy kiểm tra lại email trên hồ sơ.");
             var existing=matches.get(0);long accountId=((Number)existing.get("id")).longValue();
             data.one("SELECT user_id FROM m_user WHERE user_id=? FOR UPDATE",accountId);
             matches=matchingAccounts(email);
@@ -184,8 +219,8 @@ public class StudentAccountsService {
             if(data.count("SELECT COUNT(*) FROM student_profiles WHERE user_id=?",accountId)==0)
                 data.jdbc.update("INSERT INTO student_profiles(user_id,manager_id) VALUES (?,?)",accountId,actor.id);
             else data.jdbc.update("UPDATE student_profiles SET manager_id=?,version=version+1 WHERE user_id=?",actor.id,accountId);
-            completeProfile(admission,accountId,email,actor);
-            return Map.of("accountId",accountId,"studentCode",StudentCodes.display(data.jdbc,accountId),"email",email,"created",false,"notice","Đã gắn hợp đồng với tài khoản học viên hiện có theo email đã cung cấp. Trạng thái: Đã tạo hồ sơ.");
+            completeProfile(admission,accountId,registration,actor);
+            return Map.of("accountId",accountId,"studentCode",StudentCodes.display(data.jdbc,accountId),"email",email,"created",false,"notice","Đã liên kết hồ sơ với tài khoản học viên hiện có. Trạng thái: Đã tạo hồ sơ.");
         }
         Role studentRole=roles.findById(DashboardRole.STUDENT.id())
                 .filter(r->DashboardRole.resolve(r.id,r.code).orElse(null)==DashboardRole.STUDENT)
@@ -204,8 +239,8 @@ public class StudentAccountsService {
         account.phone=Objects.toString(registration.get("phone"),"").strip();
         account.role=studentRole;account.passwordHash=passwords.encode(password);account.adminVersion=1;
         users.saveAndFlush(account);
-        data.jdbc.update("INSERT INTO student_profiles(user_id,manager_id) VALUES (?,?)",account.id,actor.id);
-        completeProfile(admission,account.id,email,actor);
+        data.jdbc.update("INSERT INTO student_profiles(user_id,manager_id) VALUES (?,?)",account.id,admissions?null:actor.id);
+        completeProfile(admission,account.id,registration,actor);
         // The student code is written with SQL; reload it so this transaction does not keep a stale account.
         entities.refresh(account);
         try {
@@ -217,34 +252,49 @@ public class StudentAccountsService {
             throw new WorkflowException(HttpStatus.BAD_GATEWAY,"MAIL_DELIVERY_FAILED",
                     "Chưa gửi được email tài khoản. Tài khoản chưa được lưu; vui lòng thử lại sau.",Map.of());
         }
-        return Map.of("accountId",account.id,"studentCode",StudentCodes.display(data.jdbc,account.id),"email",email,"created",true,"notice","Đã tạo tài khoản, gắn hợp đồng theo email học viên và gửi thông tin đăng nhập. Trạng thái: Đã tạo hồ sơ.");
+        return Map.of("accountId",account.id,"studentCode",StudentCodes.display(data.jdbc,account.id),"email",email,"created",true,"notice","Đã tạo tài khoản và gửi thông tin đăng nhập. Trạng thái: Đã tạo hồ sơ.");
+    }
+
+    private void requireAdmissionProvisionable(Map<String,Object> registration,User actor) {
+        requireAdmissionCreateAccess(actor);
+        if(!canHandleAdmission(registration,actor))throw missing();
+        if(profileAlreadyCreated(registration))throw conflict("Hồ sơ đã hoàn tất cấp tài khoản. Hãy tải lại hồ sơ.");
+        if(!canCreateAdmissionAccount(registration,actor))
+            throw conflict("Chỉ cấp tài khoản khi hồ sơ đã được lưu đủ 6 loại giấy tờ.");
+    }
+
+    private void requireManagerProvisionable(Map<String,Object> registration,User actor) {
+        requireAccess(actor);
+        if("ADMISSION".equals(registration.get("intakeSource"))&&registration.get("forwardedAt")==null)
+            throw conflict("Chờ tuyển sinh chuyển hồ sơ sang quản lý học vụ trước khi cấp tài khoản.");
+        if(profileAlreadyCreated(registration))throw conflict("Hồ sơ đã hoàn tất cấp tài khoản. Hãy tải lại danh sách.");
+        String status=Objects.toString(registration.get("status"),"");
+        if(!Set.of("PROFILE_PENDING","CONTRACTED").contains(status)
+                &&!("EXCEL".equals(registration.get("intakeSource"))&&"CONTACTED".equals(status)))
+            throw conflict("Hồ sơ chưa đến bước cấp tài khoản học viên.");
+    }
+
+    private static boolean profileAlreadyCreated(Map<String,Object> registration) {
+        return "PROFILE_CREATED".equals(registration.get("status"))
+                ||registration.get("profileStudentId")!=null||registration.get("profileCreatedAt")!=null;
     }
 
     private boolean canUseExistingProfile(long student,User actor) {
         return data.count("SELECT COUNT(*) FROM student_profiles WHERE user_id=? AND manager_id IS NOT NULL AND manager_id<>?",student,actor.id)==0;
     }
 
-    private static boolean ownedContract(Map<String,Object> contract,User actor) {
-        return contract.get("managerId") instanceof Number owner&&owner.longValue()==actor.id;
-    }
-
-    private static String contractIssue(List<Map<String,Object>> contracts,String email,User actor) {
-        if(contracts.isEmpty())return "Cần lập hợp đồng bằng email học viên trước khi tạo tài khoản.";
-        if(contracts.stream().anyMatch(c->!ownedContract(c,actor)))return "Hợp đồng của hồ sơ đang thuộc quản lý khác. Vui lòng liên hệ quản lý phụ trách.";
-        if(contracts.stream().anyMatch(c->!email.equals(normalizedEmail(c.get("studentEmail")))))return "Email hồ sơ không khớp email đã cung cấp trên hợp đồng. Hãy kiểm tra lại hồ sơ.";
-        if(contracts.stream().anyMatch(c->!List.of("SIGNED","ACTIVE","COMPLETED").contains(c.get("status"))||c.get("signatureApprovedAt")==null))
-            return "Cần quản lý học vụ xác nhận bản hợp đồng đã ký trước khi tạo tài khoản.";
-        return "";
-    }
-
-    private void completeProfile(UUID admission,long student,String email,User actor) {
-        if(data.count("SELECT COUNT(*) FROM training_contracts WHERE consultation_id=? AND status<>'CANCELLED' AND student_id IS NOT NULL AND student_id<>?",admission,student)>0)
-            throw conflict("Hợp đồng đã gắn với tài khoản học viên khác. Cần kiểm tra lại email.");
-        data.jdbc.update("UPDATE training_contracts SET student_id=?,handed_over_at=COALESCE(handed_over_at,CURRENT_TIMESTAMP),version=version+1 WHERE consultation_id=? AND manager_id=? AND LOWER(TRIM(student_email))=? AND (student_id IS NULL OR student_id=?) AND status IN ('SIGNED','ACTIVE','COMPLETED') AND signature_approved_at IS NOT NULL",student,admission,actor.id,email,student);
-        data.jdbc.update("UPDATE consultation_followups SET status='PROFILE_CREATED',profile_student_id=?,profile_created_at=CURRENT_TIMESTAMP,version=version+1,updated_at=CURRENT_TIMESTAMP WHERE consultation_id=?",student,admission);
-        // Major + intake year + number (e.g. LT260001), taken from the signed contract of this admission.
-        StudentCodes.assignFromContracts(data.jdbc,student,StudentCodes.admissionContracts(data,admission));
-        data.jdbc.update("INSERT INTO consultation_notes(id,consultation_id,actor_id,channel,outcome,content) VALUES (?,?,?,'IN_PERSON','PROFILE_CREATED','Quản lý đã cấp tài khoản và gắn hợp đồng theo email học viên cung cấp.')",UUID.randomUUID(),admission,actor.id);
+    private void completeProfile(UUID admission,long student,Map<String,Object> registration,User actor) {
+        data.jdbc.update("""
+                UPDATE consultation_followups SET status='PROFILE_CREATED',profile_student_id=?,profile_created_at=CURRENT_TIMESTAMP,
+                  assigned_to=COALESCE(assigned_to,?),version=version+1,updated_at=CURRENT_TIMESTAMP WHERE consultation_id=?
+                """,student,actor.hasRole("HR")?actor.id:null,admission);
+        var planned=registration.get("preferredClassId")==null?List.<Map<String,Object>>of():data.rows(
+                "SELECT starts_on FROM training_classes WHERE id=?",uuid(registration.get("preferredClassId").toString()));
+        Object starts=planned.isEmpty()?null:planned.get(0).get("startsOn");
+        int year=starts==null?java.time.LocalDate.now(java.time.ZoneId.of("Asia/Ho_Chi_Minh")).getYear():java.time.LocalDate.parse(starts.toString()).getYear();
+        StudentCodes.assign(data.jdbc,student,StudentCodes.prefix(Objects.toString(registration.get("enrollmentCourse"),"")),year);
+        String note=actor.hasRole("HR")?"Tuyển sinh đã hoàn tất cấp tài khoản học viên.":"Quản lý đã hoàn tất cấp tài khoản học viên.";
+        data.jdbc.update("INSERT INTO consultation_notes(id,consultation_id,actor_id,channel,outcome,content) VALUES (?,?,?,'IN_PERSON','PROFILE_CREATED',?)",UUID.randomUUID(),admission,actor.id,note);
     }
 
     private List<Map<String,Object>> matchingAccounts(String email) {
@@ -267,7 +317,7 @@ public class StudentAccountsService {
 
     private static String blockedReason(String status) {
         return switch(status) {
-            case "INVALID_EMAIL"->"Hồ sơ chưa có email hợp lệ; cần cập nhật qua bộ phận tuyển sinh.";
+            case "INVALID_EMAIL"->"Hồ sơ cần địa chỉ @gmail.com hợp lệ.";
             case "OTHER_ROLE"->"Email đã thuộc tài khoản có vai trò khác. Liên hệ quản trị viên để kiểm tra.";
             case "DISABLED"->"Tài khoản học viên đã bị vô hiệu hóa. Liên hệ quản trị viên.";
             case "LOCKED"->"Tài khoản học viên đang bị khóa. Liên hệ quản trị viên.";
@@ -283,7 +333,7 @@ public class StudentAccountsService {
         return "";
     }
 
-    private record EmailValue(@NotBlank @Email @Size(max=190) String value) {}
+    private record EmailValue(@NotBlank @Email(regexp=GmailAddress.REGEXP) @Size(max=190) String value) {}
     private boolean validEmail(String email) {return validator.validate(new EmailValue(email)).isEmpty()&&!email.chars().anyMatch(Character::isWhitespace);}
     private static String normalizedEmail(Object value) {return Objects.toString(value,"").strip().toLowerCase(Locale.ROOT);}
     private static String initialPassword() {

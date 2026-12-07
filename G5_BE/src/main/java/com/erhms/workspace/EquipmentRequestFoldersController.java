@@ -115,6 +115,16 @@ public class EquipmentRequestFoldersController {
         return equipment.acceptFolder(classKey(id),number(input,"pendingCount",0,Long.MAX_VALUE),token,actor);
     }
 
+    @PostMapping("/{id}/accept-requests")
+    public Map<String,Object> acceptRequests(@PathVariable String id,@RequestBody Map<String,Object> input,HttpServletRequest request) {
+        User actor=support();
+        permissions.require(actor,"EquipmentRequestDetail_IT");
+        request.setAttribute("workflow.action","EQUIPMENT_REQUEST_FOLDER_ACCEPT");
+        request.setAttribute("workflow.label","Tiếp nhận các yêu cầu thiết bị đã chọn");
+        request.setAttribute("admin.targetId",id);
+        return equipment.acceptSelected(classKey(id),input,actor);
+    }
+
     private User support() {
         User actor=current.get();
         role(actor,"IT_SUPPORT");

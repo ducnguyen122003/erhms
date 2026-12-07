@@ -80,6 +80,76 @@ class FaceAttendanceIntegrationTest {
     }
 
     @Test
+    void registrationFromAdmissionsUsesOnlyTheAccountLinkedToTheAssignedDossier() throws Exception {
+        User admissions = actor("HR"), otherAdmissions = actor("HR");
+        User student = actor("STUDENT"), otherStudent = actor("STUDENT");
+        UUID admission = UUID.randomUUID();
+        jdbc.update("""
+                INSERT INTO consultation_registrations(id,full_name,phone,email,contact_time,program_name,created_date)
+                VALUES (?,?,'0912345678',?,'any','Khóa thực hành',CURRENT_TIMESTAMP)
+                """, admission, student.fullName, student.email);
+        jdbc.update("""
+                INSERT INTO consultation_followups(id,consultation_id,assigned_to,status,profile_student_id,profile_created_at)
+                VALUES (?,?,?,'PROFILE_CREATED',?,CURRENT_TIMESTAMP)
+                """, UUID.randomUUID(), admission, admissions.id, student.id);
+        String context = "?admissionId=" + admission;
+        String detail = "/api/workspace/face/students/" + student.id;
+        var sampleSet = Map.of("samples", List.of(sample(face(0), "UPLOAD")));
+
+        read(admissions, detail + context).andExpect(status().isOk()).andExpect(jsonPath("$.record.id").value(student.id));
+        read(otherAdmissions, detail + context).andExpect(status().isNotFound());
+        read(admissions, "/api/workspace/face/students/" + otherStudent.id + context).andExpect(status().isNotFound());
+        write(admissions, samples(otherStudent) + context, sampleSet).andExpect(status().isNotFound());
+        write(otherAdmissions, samples(student) + context, sampleSet).andExpect(status().isNotFound());
+        write(admissions, samples(student) + context, sampleSet).andExpect(status().isOk())
+                .andExpect(jsonPath("$.canWrite").value(false));
+        read(admissions, "/api/workspace/screens/ListAdmissionApplicationDetail/" + admission)
+                .andExpect(status().isOk()).andExpect(jsonPath("$.faceRegistered").value(true));
+        write(admissions, samples(student) + context, sampleSet).andExpect(status().isConflict());
+        assertEquals(0, jdbc.queryForObject("SELECT COUNT(*) FROM face_samples WHERE user_id=?", Long.class, otherStudent.id));
+    }
+
+    @Test
+    void faceRegistrationPlacesTheLearnerInTheClassChosenAtTheAppointment() throws Exception {
+        User admissions = actor("HR"), teacher = actor("LECTURER"), manager = actor("MANAGER");
+        User learner = actor("STUDENT"), late = actor("STUDENT"), seated = actor("STUDENT");
+        UUID chosen = classroom(teacher, manager), full = classroom(teacher, manager);
+        jdbc.update("UPDATE training_classes SET capacity=1 WHERE id=?", full);
+        enroll(full, seated, "ACTIVE");
+        UUID admission = createdProfile(admissions, learner, chosen), lateAdmission = createdProfile(admissions, late, full);
+        String detail = "/api/workspace/face/students/" + learner.id + "?admissionId=" + admission;
+
+        read(admissions, detail).andExpect(status().isOk()).andExpect(jsonPath("$.plannedClass.id").value(chosen.toString()));
+        var saved = body(write(admissions, samples(learner) + "?admissionId=" + admission, Map.of("samples", List.of(sample(face(0), "UPLOAD"))))
+                .andExpect(status().isOk()));
+        assertTrue(saved.path("notice").asText().contains("Đã tự động xếp học viên vào lớp FACE-"), saved.path("notice").asText());
+        assertEquals(chosen.toString(), saved.path("classes").get(0).path("id").asText());
+        assertTrue(saved.path("plannedClass").isNull());
+        assertEquals("ACTIVE", jdbc.queryForObject("SELECT status FROM training_enrollments WHERE class_id=? AND student_id=?", String.class, chosen, learner.id));
+        assertEquals(1, jdbc.queryForObject("SELECT COUNT(*) FROM consultation_notes WHERE consultation_id=? AND outcome='CLASS_ASSIGNED'", Long.class, admission));
+
+        // A class that filled up meanwhile does not block the face registration; the class is chosen by hand later.
+        var waiting = body(write(admissions, samples(late) + "?admissionId=" + lateAdmission, Map.of("samples", List.of(sample(face(1), "UPLOAD"))))
+                .andExpect(status().isOk()));
+        assertTrue(waiting.path("notice").asText().contains("đã đủ chỗ"), waiting.path("notice").asText());
+        assertEquals(0, jdbc.queryForObject("SELECT COUNT(*) FROM training_enrollments WHERE student_id=?", Long.class, late.id));
+        assertEquals(1, jdbc.queryForObject("SELECT COUNT(*) FROM face_samples WHERE user_id=?", Long.class, late.id));
+    }
+
+    private UUID createdProfile(User admissions, User student, UUID preferredClass) {
+        UUID admission = UUID.randomUUID();
+        jdbc.update("""
+                INSERT INTO consultation_registrations(id,full_name,phone,email,contact_time,program_name,created_date,preferred_class_id)
+                VALUES (?,?,'0912345678',?,'any','Khóa thực hành',CURRENT_TIMESTAMP,?)
+                """, admission, student.fullName, student.email, preferredClass);
+        jdbc.update("""
+                INSERT INTO consultation_followups(id,consultation_id,assigned_to,status,profile_student_id,profile_created_at)
+                VALUES (?,?,?,'PROFILE_CREATED',?,CURRENT_TIMESTAMP)
+                """, UUID.randomUUID(), admission, admissions.id, student.id);
+        return admission;
+    }
+
+    @Test
     void enrollmentListsStudentsAndAcceptsExactlyOneFacePerAccount() throws Exception {
         var teacher = actor("LECTURER");
         var admissions = actor("HR");

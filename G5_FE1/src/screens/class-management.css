@@ -1,2 +1,21 @@
 .class-student-search{margin:18px 0}.class-enrollment .admin-table input[type=checkbox]{width:18px;height:18px;min-height:0;accent-color:#155d47}.class-student-selected{background:#f1f8f3}.class-enrollment-footer{display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap;margin-top:18px}.class-enrollment-footer>span{font-size:12px;color:#000}.class-schedule-heading{display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap}.class-schedule-heading h3{display:flex;align-items:center;gap:8px}.class-schedule-heading button{font-size:12px}.class-enrollment .admin-table td,.class-schedule .admin-table td{overflow-wrap:anywhere}.class-form-hint{padding:14px 16px;border-radius:8px;background:#f1f8f3;color:#000;font-size:13px;line-height:1.7;margin-bottom:20px}.class-form-hint p{margin:0}.class-form-hint p+p{margin-top:6px}@media(max-width:600px){.class-enrollment-footer button{width:100%}.class-enrollment-footer{gap:10px}.class-schedule-heading{gap:0}.class-schedule-heading button{margin-bottom:10px}}
-.class-weekdays{padding:16px;border:1px solid #dce8e0;border-radius:8px;margin:0}.class-weekdays legend{padding:0 5px;font-size:12px;font-weight:600;color:#000}.class-weekdays>div{display:flex;flex-wrap:wrap;gap:12px 20px}.class-weekdays label{display:flex;align-items:center;gap:7px;font-size:13px;color:#000}.class-weekdays input[type=checkbox]{width:17px;height:17px;min-height:0;margin:0;accent-color:#155d47}.class-plan-preview{margin-top:20px}.screen-toolbar.class-plan-toolbar{grid-template-columns:minmax(0,1fr) minmax(160px,220px) minmax(160px,220px)}@media(max-width:900px){.screen-toolbar.class-plan-toolbar{grid-template-columns:minmax(0,1fr)}}
+.class-plan-preview{margin-top:20px}.screen-toolbar.class-plan-toolbar{grid-template-columns:minmax(0,1fr) minmax(160px,220px) minmax(160px,220px)}@media(max-width:900px){.screen-toolbar.class-plan-toolbar{grid-template-columns:minmax(0,1fr)}}
+/* Weekly days: seven toggle chips; the native checkbox stays focusable but hidden. */
+.admin-page fieldset.class-weekdays{margin:0 0 17px;padding:0;border:0;min-width:0}
+.admin-page .class-weekdays legend{padding:0;margin:0 0 9px;font-size:11px;font-weight:600;color:var(--sys-text)}
+.admin-page .class-weekday-options{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:8px}
+.admin-page .class-weekday-options label{position:relative;display:flex;flex-direction:row;align-items:center;justify-content:center;min-height:41px;margin:0;padding:8px 4px;border:1px solid #dce6e0;border-radius:6px;background:#fff;color:var(--sys-text);font-size:13px;font-weight:600;line-height:1;white-space:nowrap;text-align:center;cursor:pointer;user-select:none;transition:background-color .1s,border-color .1s}
+.admin-page .class-weekday-options label:hover{border-color:#4f9478;background:#f2f7f4}
+.admin-page .class-weekday-options input[type=checkbox]{position:absolute;inset:0;width:100%;height:100%;min-height:0;margin:0;opacity:0;cursor:pointer}
+.admin-page .class-weekday-options label:has(input:focus-visible){outline:2px solid #3a87673b;outline-offset:1px;border-color:#4f9478}
+.admin-page .class-weekday-options label.is-checked{background:#155d47;border-color:#155d47;color:#fff}
+.admin-page .class-weekday-options label.is-checked:hover{background:#17674d}
+.admin-page .class-weekdays[aria-invalid=true] .class-weekday-options label:not(.is-checked){border-color:#ce7160}
+.admin-page .class-weekdays:disabled .class-weekday-options label{cursor:not-allowed;opacity:.55}
+.admin-page .class-weekday-summary{margin:8px 0 0;font-size:11px;line-height:1.6;color:var(--sys-text)}
+.admin-page .class-weekdays .field-error{display:block;margin-top:6px}
+@media(max-width:600px){.admin-page .class-weekday-options{gap:6px}}
+[data-theme="dark"] .admin-page .class-weekday-options label{background:var(--theme-surface);border-color:var(--theme-line);color:var(--theme-ink)}
+[data-theme="dark"] .admin-page .class-weekday-options label:hover{border-color:var(--theme-accent)}
+[data-theme="dark"] .admin-page .class-weekday-options label.is-checked{background:var(--theme-accent);border-color:var(--theme-accent);color:#10201a}
+[data-theme="dark"] .admin-page .class-weekdays legend,[data-theme="dark"] .admin-page .class-weekday-summary{color:var(--theme-ink)}

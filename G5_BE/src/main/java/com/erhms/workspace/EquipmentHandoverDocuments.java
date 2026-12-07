@@ -90,9 +90,9 @@ public class EquipmentHandoverDocuments {
             throw conflict("Yêu cầu cần gắn với lớp và học viên để tạo biên bản bàn giao.");
         UUID classId = uuid(value(target, "classId"));
         if (Boolean.TRUE.equals(target.get("damageAssessmentPending")))
-            throw conflict("Cần IT xác nhận tỷ lệ thiệt hại trước khi tải biên bản bàn giao thiết bị mới.");
+            throw conflict("Yêu cầu đang chờ quy trình xử lý mất hoặc hỏng thiết bị.");
         if (Boolean.TRUE.equals(target.get("compensationPaymentPending")))
-            throw conflict("Cần kế toán xác nhận đã nhận đủ tiền bồi thường trước khi tải biên bản bàn giao.");
+            throw conflict("Yêu cầu đang chờ quy trình xử lý mất hoặc hỏng thiết bị.");
         String stageCondition = documentStageCondition("ALL");
         var requests = documentRequests(actor, "r.class_id=? AND r.id=? AND " + stageCondition, List.of(classId, uuid(id)));
         if (requests.isEmpty()) throw conflict("Chỉ tải được biên bản của yêu cầu đã tiếp nhận hoặc đã bàn giao.");

@@ -295,3 +295,4 @@
  .face-scan-line {animation: none; top: 50%}
  .face-camera-badge i, .face-result.is-fresh, .face-guide-arrow, .face-steps li.is-active .face-step-thumb {animation: none}
 }
+.face-profile .face-planned-class {margin-top: 10px; padding: 8px 11px; border-radius: 7px; background: var(--theme-hover, #eef6f1); line-height: 1.6}

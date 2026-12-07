@@ -21,9 +21,9 @@
 .admission-document-upload-button:has(input:disabled){opacity:.55;cursor:not-allowed}
 .admission-document-files ul,.admission-document-groups ul{list-style:none;margin:10px 0 0;padding:0;display:grid;gap:7px}
 .admission-document-files li{display:flex;gap:10px;align-items:center;background:white;border:1px solid #e4ece7;border-radius:5px;padding:6px 9px}
-.admission-document-files li a,.admission-document-groups a{display:flex;align-items:center;gap:7px;color:#000;text-decoration:underline;text-underline-offset:3px;overflow-wrap:anywhere;font-size:12px}
-.admission-document-files li a{flex:1;min-width:0}
-.admission-document-files li svg,.admission-document-groups a svg{flex-shrink:0}
+.admission-document-files li :is(a,.file-preview-open),.admission-document-groups :is(a,.file-preview-open){display:flex;align-items:center;gap:7px;color:#000;text-decoration:underline;text-underline-offset:3px;overflow-wrap:anywhere;font-size:12px}
+.admission-document-files li :is(a,.file-preview-open){flex:1;min-width:0}
+.admission-document-files li svg,.admission-document-groups :is(a,.file-preview-open) svg{flex-shrink:0}
 .admission-document-files .admin-muted{font-size:11px;margin:8px 0 0}
 .admin-page .admission-document-note{margin-top:20px}
 .admission-document-note .admin-field{margin-bottom:0}

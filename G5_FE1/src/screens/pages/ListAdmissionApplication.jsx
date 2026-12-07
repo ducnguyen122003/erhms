@@ -1,2 +1,6 @@
 import AdmissionDashboard from '../AdmissionDashboard.jsx';
-export default function ListAdmissionApplication(props){return <AdmissionDashboard {...props} code="ListAdmissionApplication"/>;}
+import {admissionTab} from '../admissionDashboard';
+export default function ListAdmissionApplication(props){
+ const tab=admissionTab(new URLSearchParams(window.location.search));
+ return <AdmissionDashboard key={tab} {...props} code="ListAdmissionApplication" tab={tab}/>;
+}
