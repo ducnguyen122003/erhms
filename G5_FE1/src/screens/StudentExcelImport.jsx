@@ -15,6 +15,11 @@ const modes={
   endpoint:'/api/workspace/student-accounts',filename:'mau-nhap-hoc-vien.xlsx',title:'Nhập học viên từ Excel',sheet:'Hoc vien',people:'học viên',
   description:<>Thêm học viên trực tiếp vào danh sách cấp tài khoản, không cần chuyển hồ sơ từ tuyển sinh. Sau khi nhập, chọn <strong>Tạo tài khoản</strong> để cấp tài khoản theo email học viên.</>,
   fields:'Bắt buộc điền họ tên, số điện thoại, email và khóa quan tâm.'
+ },
+ consulted:{
+  endpoint:'/api/workspace/admissions/consulted',filename:'mau-nhap-hoc-vien-da-chot-khoa.xlsx',title:'Nhập học viên đã chốt khóa học',sheet:'Hoc vien',people:'học viên',importLabel:'Nhập học viên đã chốt khóa',
+  description:<>Dành cho học viên đã tư vấn xong và chọn khóa học. Hồ sơ vào thẳng <strong>Hẹn nộp hồ sơ</strong>, không cần ghi nhận tư vấn; sau đó chỉ cần tải giấy tờ hồ sơ lên và tạo tài khoản học viên.</>,
+  fields:'Bắt buộc điền họ tên, số điện thoại, email Gmail và khóa học đăng ký; mã lớp dự kiến, ngày hẹn nộp hồ sơ và ghi chú tư vấn không bắt buộc. Mã các lớp còn nhận học viên có trong sheet “Lop hoc”.'
  }
 };
 
@@ -64,7 +69,7 @@ export default function StudentExcelImport({mode='admissions',onImported,onError
  const waiting=busy||downloading;
  return <>
   <button type="button" className="admin-secondary" onClick={downloadTemplate} disabled={waiting||disabled}><Download size={15}/>{downloading?'Đang tải mẫu…':'Tải mẫu Excel'}</button>
-  <button type="button" onClick={()=>{setFile(null);setError('');setErrors({});setOpen(true);}} disabled={waiting||disabled}><Upload size={15}/>Nhập từ Excel</button>
+  <button type="button" onClick={()=>{setFile(null);setError('');setErrors({});setOpen(true);}} disabled={waiting||disabled}><Upload size={15}/>{config.importLabel||'Nhập từ Excel'}</button>
   {open&&<AdminDialog title={config.title} onClose={()=>setOpen(false)} busy={waiting}>
    <form className="admin-dialog-body admission-import" onSubmit={submit} aria-busy={waiting}>
     <p className="admin-muted">{config.description}</p>

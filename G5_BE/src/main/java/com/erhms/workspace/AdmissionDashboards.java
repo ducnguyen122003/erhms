@@ -70,7 +70,7 @@ public class AdmissionDashboards {
                 metric("Cần bổ sung giấy tờ",counts.get("thirdCount")));
         var result=new LinkedHashMap<String,Object>();
         result.put("resource","admissions");result.put("phase","COUNSELING");result.put("items",rows);result.put("filters",filters);
-        result.put("total",total);result.put("page",page);result.put("totalPages",(total+24)/25);result.put("canImport",!dedicated);result.put("canForward",canForward);result.put("canDelete",canManage&&"cancelled".equals(tab));result.put("canWrite",false);
+        result.put("total",total);result.put("page",page);result.put("totalPages",(total+24)/25);result.put("canImport",!dedicated);result.put("canImportConsulted",canManage&&"appointments".equals(tab));result.put("canForward",canForward);result.put("canDelete",canManage&&"cancelled".equals(tab));result.put("canWrite",false);
         result.put("stats",stats);return result;
     }
     private static Map<String,String> filter(String value,String label){return Map.of("value",value,"label",label);}

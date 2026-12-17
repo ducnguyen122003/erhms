@@ -283,7 +283,7 @@ public class AdmissionExcelService {
         return false;
     }
 
-    private static boolean hasValue(Cell cell) {
+    static boolean hasValue(Cell cell) {
         return cell.getCellType() != CellType.BLANK
                 && !(cell.getCellType() == CellType.STRING && cell.getStringCellValue().isBlank());
     }
@@ -301,7 +301,7 @@ public class AdmissionExcelService {
         return new DuplicateKey(name.strip().toLowerCase(Locale.ROOT), normalizePhone(phone), program.strip().toLowerCase(Locale.ROOT));
     }
 
-    private static String normalizePhone(String phone) {
+    static String normalizePhone(String phone) {
         String value = phone.replaceAll("(?U)[\\s().-]", "");
         if (value.startsWith("+84")) return "0" + value.substring(3);
         if (value.startsWith("84")) return "0" + value.substring(2);
@@ -309,7 +309,7 @@ public class AdmissionExcelService {
     }
 
     /** Bound expanded XML before POI allocates its object model; no archive content is extracted. */
-    private static void checkArchive(byte[] bytes) throws IOException {
+    static void checkArchive(byte[] bytes) throws IOException {
         long expanded = 0;
         int entries = 0;
         try (var zip = new ZipInputStream(new ByteArrayInputStream(bytes))) {
@@ -338,7 +338,7 @@ public class AdmissionExcelService {
                 "Chưa nhập dữ liệu. Hãy sửa các lỗi trong file Excel rồi thử lại.", errors);
     }
 
-    private static WorkflowException invalidFile(String message) {
+    static WorkflowException invalidFile(String message) {
         return new WorkflowException(HttpStatus.BAD_REQUEST, "EXCEL_VALIDATION", message, Map.of("file", message));
     }
 

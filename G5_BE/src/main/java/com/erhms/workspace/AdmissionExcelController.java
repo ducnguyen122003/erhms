@@ -17,20 +17,16 @@ import org.springframework.web.multipart.MultipartFile;
 @RequestMapping("/api/workspace/admissions")
 public class AdmissionExcelController {
     private final AdmissionExcelService service;
+    private final AdmissionConsultedImportService consulted;
 
-    public AdmissionExcelController(AdmissionExcelService service) {
+    public AdmissionExcelController(AdmissionExcelService service, AdmissionConsultedImportService consulted) {
         this.service = service;
+        this.consulted = consulted;
     }
 
     @GetMapping("/import-template")
     public ResponseEntity<byte[]> template() {
-        return ResponseEntity.ok()
-                .contentType(MediaType.parseMediaType("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"))
-                .header(HttpHeaders.CONTENT_DISPOSITION,
-                        ContentDisposition.attachment().filename("mau-nhap-hoc-sinh.xlsx").build().toString())
-                .header(HttpHeaders.CACHE_CONTROL, "private, no-store")
-                .header("X-Content-Type-Options", "nosniff")
-                .body(service.template());
+        return workbook("mau-nhap-hoc-sinh.xlsx", service.template());
     }
 
     @PostMapping(value = "/import", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
@@ -41,5 +37,30 @@ public class AdmissionExcelController {
         request.setAttribute("admin.changeNote", "Đã nhập " + count + " hồ sơ từ Excel");
         return Map.of("importedCount", count, "notice",
                 "Đã nhập " + count + " hồ sơ học sinh từ Excel. Trạng thái: Mới tiếp nhận.");
+    }
+
+    /** Learners already counselled, with their course chosen: they skip the consultation step. */
+    @GetMapping("/consulted/import-template")
+    public ResponseEntity<byte[]> consultedTemplate() {
+        return workbook("mau-nhap-hoc-vien-da-chot-khoa.xlsx", consulted.template());
+    }
+
+    @PostMapping(value = "/consulted/import", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
+    public Map<String, Object> importConsulted(@RequestParam(value = "file", required = false) MultipartFile file, HttpServletRequest request) {
+        request.setAttribute("workflow.action", "WORKFLOW_ADMISSIONS_CONSULTED_IMPORT");
+        request.setAttribute("workflow.label", "Nhập học viên đã chốt khóa học từ Excel");
+        int count = consulted.importFile(file);
+        request.setAttribute("admin.changeNote", "Đã nhập " + count + " học viên đã chốt khóa học từ Excel");
+        return Map.of("importedCount", count, "notice",
+                "Đã nhập " + count + " học viên đã chốt khóa học vào Hẹn nộp hồ sơ. Tiếp theo: tải giấy tờ hồ sơ rồi tạo tài khoản học viên.");
+    }
+
+    private static ResponseEntity<byte[]> workbook(String filename, byte[] content) {
+        return ResponseEntity.ok()
+                .contentType(MediaType.parseMediaType("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"))
+                .header(HttpHeaders.CONTENT_DISPOSITION, ContentDisposition.attachment().filename(filename).build().toString())
+                .header(HttpHeaders.CACHE_CONTROL, "private, no-store")
+                .header("X-Content-Type-Options", "nosniff")
+                .body(content);
     }
 }

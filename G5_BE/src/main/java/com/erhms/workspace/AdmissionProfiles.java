@@ -69,16 +69,17 @@ public class AdmissionProfiles {
     }
 
     private static List<Map<String,Object>> appointmentClasses(WorkflowData data,UUID classId) {
+        String occupied=AdminClassPlanningService.occupiedSlotsSql("cl");
         String query="""
                 SELECT cl.id,cl.code,cl.name,co.name AS course_name,cl.starts_on,cl.ends_on,
-                       cl.weekdays,cl.start_time,cl.end_time,room.name AS classroom_name
+                       cl.weekdays,cl.start_time,cl.end_time,room.name AS classroom_name,cl.capacity-%s AS open_seats
                 FROM training_classes cl
                 JOIN training_courses co ON co.id=cl.course_id
                 LEFT JOIN m_classroom room ON room.id=cl.classroom_id
                 WHERE cl.plan_fixed=TRUE AND cl.status IN ('PLANNED','ACTIVE') AND cl.ends_on>=?
                     AND co.status IN ('OPEN','ACTIVE') AND co.id IN (%s)
                     AND cl.capacity>%s
-                """.formatted(FixedCourseCatalog.ID_SQL,AdminClassPlanningService.occupiedSlotsSql("cl"));
+                """.formatted(occupied,FixedCourseCatalog.ID_SQL,occupied);
         LocalDate today=LocalDate.now(ZoneId.of("Asia/Ho_Chi_Minh"));
         var rows=classId==null?data.rows(query+" ORDER BY cl.starts_on,cl.code",today):data.rows(query+" AND cl.id=?",today,classId);
         for(var row:rows)row.put("courseName",EnrollmentCourses.currentName(row.get("courseName").toString()));
